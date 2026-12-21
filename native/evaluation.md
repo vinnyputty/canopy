@@ -7,7 +7,7 @@ Keep Electron installed for regular work. Build the same commit on each machine 
 Use a clean checkout, [Bazelisk](https://github.com/bazelbuild/bazelisk) available as `bazel` and [Rust with Cargo](https://rustup.rs/). We used Rust 1.100.1. The first build downloads dependencies. The tests use synthetic data.
 
 - **Apple Silicon Mac** (`arm64`). Use Apple’s Command Line Tools and a Metal-capable display.
-- **Linux** (`x86_64`). We tested Ubuntu 22.04 with X11. Use a C/C++ toolchain, pkg-config, X11 and xkbcommon development libraries and a working graphics driver. To save accounts, run a Secret Service provider such as GNOME Keyring on the session bus and unlock its default collection. You can also connect for one session.
+- **Linux** (`x86_64`). Start with a Wayland session. We tested Sway on Ubuntu 22.04. The same package also supports X11. Use a C/C++ toolchain, pkg-config, Wayland, X11 and xkbcommon development libraries and a working graphics driver. The build links both display backends. To save accounts, run a Secret Service provider such as GNOME Keyring on the session bus and unlock its default collection. You can also connect for one session.
 
 From the repository root, compare the first command’s output across machines and record the platform and tool versions.
 
@@ -24,6 +24,20 @@ The check ends with `Offline workflow passed`. Packaging uses the local Cargo ca
 
 - **macOS**. Open `native/target/Canopy Pilot.app` in Finder. The app is signed locally. macOS may ask for Keychain access again after a rebuild or relaunch.
 - **Linux**. Run `native/target/canopy-pilot/bin/canopy-pilot` from the repository root. Keep the whole `canopy-pilot` directory together. The executable needs the provider reader and Node in the adjacent `Resources` directory.
+
+### Check native Wayland
+
+Launch normally from a terminal in your Wayland session. The pilot prefers Wayland when both display servers are available. On Sway, run this in a second terminal while the pilot is open.
+
+```sh
+swaymsg -r -t get_tree | jq -r '.. | objects | select(.app_id == "dev.local.canopy-pilot") | .shell'
+```
+
+Expect `xdg_shell`. If the command prints nothing, check that the pilot is open in the same Sway session. To exclude X11 for a single launch, quit the pilot and run the following command from the repository root. It leaves your desktop settings unchanged.
+
+```sh
+env -u DISPLAY native/target/canopy-pilot/bin/canopy-pilot
+```
 
 ### Linux troubleshooting
 
@@ -59,6 +73,7 @@ Keep one copy per machine. Use a short machine label and omit private issue text
 
 ```text
 Machine / OS / architecture / Rust / commit
+Linux compositor / display scale / Wayland or X11
 Build and first launch
 Provider and approximate tree size
 Task and expected result
