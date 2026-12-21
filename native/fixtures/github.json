@@ -1,0 +1,335 @@
+{
+  "/user": {
+    "login": "trial-user"
+  },
+  "/repos/team/relay/issues": [],
+  "/repos/team/storage/issues": [],
+  "/repos/team/relay/issues/400": {
+    "id": 400,
+    "number": 400,
+    "html_url": "https://github.com/team/relay/issues/400",
+    "title": "Relay 2.4",
+    "state": "open",
+    "assignees": [
+      {
+        "login": "mira-chen"
+      }
+    ],
+    "labels": [],
+    "body": "Ship reliable uploads and a signed client update.",
+    "comments": 0
+  },
+  "/repos/team/storage/issues/500": {
+    "id": 500,
+    "number": 500,
+    "html_url": "https://github.com/team/storage/issues/500",
+    "title": "Storage",
+    "state": "open",
+    "assignees": [
+      {
+        "login": "jo-kim"
+      }
+    ],
+    "labels": [],
+    "body": "Manage the lifetime of offline work.",
+    "comments": 0
+  },
+  "/repos/team/relay/issues/400/sub_issues": [
+    [
+      {
+        "id": 402,
+        "number": 402,
+        "html_url": "https://github.com/team/relay/issues/402",
+        "title": "Sync engine",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "mira-chen"
+          }
+        ],
+        "labels": [],
+        "body": "Keep transfers recoverable across network interruptions.",
+        "comments": 0
+      },
+      {
+        "id": 410,
+        "number": 410,
+        "html_url": "https://github.com/team/relay/issues/410",
+        "title": "Client updates",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "sam-lee"
+          }
+        ],
+        "labels": [],
+        "body": "Prepare the signed installer and release announcement.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/relay/issues/402/sub_issues": [
+    [
+      {
+        "id": 417,
+        "number": 417,
+        "html_url": "https://github.com/team/relay/issues/417",
+        "title": "Retry failed uploads",
+        "state": "closed",
+        "assignees": [
+          {
+            "login": "sam-lee"
+          }
+        ],
+        "labels": [],
+        "body": "Retry temporary failures with bounded backoff.",
+        "comments": 0
+      },
+      {
+        "id": 419,
+        "number": 419,
+        "html_url": "https://github.com/team/relay/issues/419",
+        "title": "Recover interrupted transfers",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "mira-chen"
+          }
+        ],
+        "labels": [
+          {
+            "name": "sync"
+          },
+          {
+            "name": "blocked"
+          }
+        ],
+        "body": "Resume from the last confirmed chunk after a connection drops. Keep unsent edits on this device.",
+        "comments": 1
+      }
+    ],
+    [
+      {
+        "id": 421,
+        "number": 421,
+        "html_url": "https://github.com/team/relay/issues/421",
+        "title": "Preserve local edits on reconnect",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "noah-park"
+          }
+        ],
+        "labels": [],
+        "body": "Reconcile queued changes without overwriting newer edits.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/relay/issues/419/sub_issues": [
+    [
+      {
+        "id": 423,
+        "number": 423,
+        "html_url": "https://github.com/team/storage/issues/423",
+        "title": "Verify checksum",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "jo-kim"
+          }
+        ],
+        "labels": [],
+        "body": "Validate every received chunk before confirming a transfer.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/relay/issues/410/sub_issues": [
+    [
+      {
+        "id": 428,
+        "number": 428,
+        "html_url": "https://github.com/team/relay/issues/428",
+        "title": "Verify checksum",
+        "state": "closed",
+        "assignees": [
+          {
+            "login": "ben-wu"
+          }
+        ],
+        "labels": [],
+        "body": "Check the installer digest before distribution.",
+        "comments": 0
+      },
+      {
+        "id": 431,
+        "number": 431,
+        "html_url": "https://github.com/team/relay/issues/431",
+        "title": "Announce release",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "sam-lee"
+          }
+        ],
+        "labels": [],
+        "body": "Send release notes after rollout finishes.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/storage/issues/500/sub_issues": [
+    [
+      {
+        "id": 512,
+        "number": 512,
+        "html_url": "https://github.com/team/storage/issues/512",
+        "title": "Chunk storage",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "jo-kim"
+          }
+        ],
+        "labels": [],
+        "body": "Keep resumable chunks until a transfer is confirmed.",
+        "comments": 0
+      },
+      {
+        "id": 520,
+        "number": 520,
+        "html_url": "https://github.com/team/storage/issues/520",
+        "title": "Cache policy",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "noah-park"
+          }
+        ],
+        "labels": [],
+        "body": "Set a local storage budget for pending edits.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/storage/issues/512/sub_issues": [
+    [
+      {
+        "id": 514,
+        "number": 514,
+        "html_url": "https://github.com/team/storage/issues/514",
+        "title": "Persist upload offsets",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "jo-kim"
+          }
+        ],
+        "labels": [],
+        "body": "Store the last confirmed offset with the upload ID so Relay can resume safely.",
+        "comments": 0
+      },
+      {
+        "id": 515,
+        "number": 515,
+        "html_url": "https://github.com/team/storage/issues/515",
+        "title": "Expire orphaned chunks",
+        "state": "closed",
+        "assignees": [
+          {
+            "login": "sam-lee"
+          }
+        ],
+        "labels": [],
+        "body": "Delete abandoned chunks after seven days.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/storage/issues/520/sub_issues": [
+    [
+      {
+        "id": 522,
+        "number": 522,
+        "html_url": "https://github.com/team/storage/issues/522",
+        "title": "Retain offline drafts",
+        "state": "open",
+        "assignees": [
+          {
+            "login": "mira-chen"
+          }
+        ],
+        "labels": [],
+        "body": "Keep local changes until a successful sync.",
+        "comments": 0
+      }
+    ]
+  ],
+  "/repos/team/relay/issues/419/comments": [
+    [
+      {
+        "user": {
+          "login": "jo"
+        },
+        "body": "The transfer must resume from the last saved offset."
+      }
+    ]
+  ],
+  "/repos/team/relay/issues/419/dependencies/blocked_by": [
+    [
+      {
+        "id": 514,
+        "html_url": "https://github.com/team/storage/issues/514",
+        "number": 514
+      }
+    ]
+  ],
+  "/repos/team/storage/issues/514/dependencies/blocking": [
+    [
+      {
+        "id": 419,
+        "html_url": "https://github.com/team/relay/issues/419",
+        "number": 419
+      }
+    ]
+  ],
+  "relatesTo https://github.com/team/relay/issues/421": {
+    "data": {
+      "repository": {
+        "issue": {
+          "relatesTo": {
+            "nodes": [
+              {
+                "url": "https://github.com/team/storage/issues/522"
+              }
+            ],
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            }
+          }
+        }
+      }
+    }
+  },
+  "relatesTo https://github.com/team/storage/issues/522": {
+    "data": {
+      "repository": {
+        "issue": {
+          "relatesTo": {
+            "nodes": [
+              {
+                "url": "https://github.com/team/relay/issues/421"
+              }
+            ],
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            }
+          }
+        }
+      }
+    }
+  }
+}

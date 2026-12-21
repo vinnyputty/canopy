@@ -1,0 +1,233 @@
+import { createRequire } from 'node:module';
+
+if (!import.meta.bundled) await import('tsx/cjs');
+const { documentMarkdown } = import.meta.bundled
+  ? await import('../src/main/adf.ts')
+  : createRequire(import.meta.url)('../src/main/adf.ts');
+const { JiraProvider } = import.meta.bundled
+  ? await import('../src/main/jira.ts')
+  : createRequire(import.meta.url)('../src/main/jira.ts');
+
+export async function readJira(
+  [provider, site, key, mode, ...extra],
+  input,
+  fetch,
+  { single = false, descriptions = false } = {},
+) {
+  let step = 'expected jira SITE.atlassian.net ISSUE-123 [--scoped]';
+  try {
+    if (
+      provider !== 'jira' ||
+      extra.length ||
+      (mode !== undefined && mode !== '--scoped') ||
+      !/^[a-z0-9][a-z0-9-]*\.atlassian\.net$/.test(site) ||
+      !/^[A-Z][A-Z0-9_]*-[1-9]\d*$/.test(key)
+    )
+      throw Error();
+    step = 'expected Jira email and API token on standard input';
+
+    const [email, token, ...rest] = input().trim().split(/\r?\n/);
+    if (!email?.includes('@') || email.includes(':') || !token || rest.length)
+      throw Error();
+    if (mode === '--scoped') step = 'verify Jira cloud ID';
+    const { base, options, headers } = await jiraConnection(
+      { site, email, token, scoped: mode === '--scoped' },
+      fetch,
+    );
+    const snapshots = [];
+    for (const phase of single
+      ? ['initial read']
+      : ['initial read', 'refresh']) {
+      const bodies = new Map();
+      const rawLinks = new Map();
+      const reader = new JiraProvider(async (path, init = {}) => {
+        step = phase + ' refused unexpected Jira request';
+        if (path === '/rest/api/3/permissions/check')
+          return { projectPermissions: [] };
+        let endpoint;
+        if (
+          path.startsWith('/rest/api/3/issue/' + key + '?fields=') &&
+          (init.method ?? 'GET') === 'GET'
+        ) {
+          endpoint = path;
+        } else if (
+          path === '/rest/api/3/search/jql' &&
+          init.method === 'POST'
+        ) {
+          const { jql, fields, maxResults, nextPageToken } = JSON.parse(
+            init.body,
+          );
+          if (
+            !/^parent in \("[A-Z][A-Z0-9_]*-\d+"(?:, "[A-Z][A-Z0-9_]*-\d+")*\) ORDER BY (Rank|key) ASC$/.test(
+              jql,
+            )
+          )
+            throw Error();
+          const params = new URLSearchParams({
+            jql,
+            fields: fields.join(','),
+            maxResults: String(maxResults),
+          });
+          if (nextPageToken) params.set('nextPageToken', nextPageToken);
+          endpoint = path + '?' + params;
+        } else throw Error();
+        if (descriptions) {
+          const url = new URL(endpoint, 'https://' + site);
+          const fields = url.searchParams.get('fields');
+          url.searchParams.set('fields', fields + ',description');
+          endpoint = url.pathname + url.search;
+        }
+        step = phase + ' Jira GET';
+        const response = await fetch(base + endpoint, { ...options, headers });
+        if (!response.ok) {
+          step += ' HTTP ' + response.status;
+          if (
+            response.status === 400 &&
+            /field ['"]?rank['"]? does not exist|unknown field ['"]?rank/i.test(
+              await response.text(),
+            )
+          )
+            throw Error('Unknown field Rank');
+          throw Error();
+        }
+        const data = await response.json();
+        if (descriptions) {
+          for (const raw of path === '/rest/api/3/search/jql'
+            ? (data.issues ?? [])
+            : [data]) {
+            rawLinks.set(raw.key, raw.fields?.issuelinks);
+            if (raw.fields?.description === null) bodies.set(raw.key, '');
+            else if (raw.fields?.description !== undefined)
+              bodies.set(raw.key, documentMarkdown(raw.fields.description));
+          }
+        }
+        step = phase + ' invalid Jira result';
+        if (
+          path === '/rest/api/3/search/jql' &&
+          data.isLast !== true &&
+          !data.nextPageToken
+        )
+          throw Error();
+        return data;
+      });
+      const tree = await reader.tree(key, {
+        maxIssues: 1000,
+        maxCalls: 64,
+        signal: options.signal,
+      });
+      step = phase + ' incomplete Jira tree';
+      if (
+        tree.rootKey !== key ||
+        tree.warnings.some((w) => !w.startsWith('Rank ordering is unavailable'))
+      )
+        throw Error();
+      const comments = new Map();
+      if (descriptions) {
+        for (const issue of tree.issues) {
+          const items = [];
+          let complete = false;
+          try {
+            for (let page = 0; page < 10; page++) {
+              const startAt = items.length;
+              const response = await fetch(
+                `${base}/rest/api/3/issue/${encodeURIComponent(issue.key)}/comment?startAt=${startAt}&maxResults=100&orderBy=created`,
+                { ...options, headers },
+              );
+              if (!response.ok) throw Error();
+              const data = await response.json();
+              if (
+                !Array.isArray(data.comments) ||
+                data.startAt !== startAt ||
+                !Number.isSafeInteger(data.total) ||
+                data.total < startAt + data.comments.length
+              )
+                throw Error();
+              for (const comment of data.comments) {
+                if (comment.body === undefined) throw Error();
+                items.push(
+                  `${String(comment.author?.displayName ?? 'Unknown author')} · ${String(comment.created ?? '')}\n${documentMarkdown(comment.body)}`,
+                );
+              }
+              if (items.length === data.total) {
+                complete = true;
+                break;
+              }
+              if (!data.comments.length) throw Error();
+            }
+          } catch {
+            /* Keep successfully read comments when a later page fails. */
+          }
+          comments.set(issue.key, {
+            comments: items,
+            commentsIncomplete: !complete,
+          });
+        }
+      }
+      snapshots.push(
+        tree.issues.map((issue, i) => ({
+          id: issue.id,
+          key: issue.key,
+          parent: i === 0 ? null : issue.parentKey,
+          title: issue.summary,
+          status: issue.status.name,
+          done: issue.status.category === 'done',
+          who: issue.assignee?.name ?? 'Unassigned',
+          priority: issue.priority?.name,
+          ...(descriptions
+            ? {
+                ...comments.get(issue.key),
+                linksIncomplete: !issue.linksAvailable,
+                links: issue.links.map((link) => {
+                  const raw = rawLinks
+                    .get(issue.key)
+                    ?.find(
+                      (r) =>
+                        (r.outwardIssue ?? r.inwardIssue)?.key === link.key &&
+                        (r.outwardIssue ? 'outward' : 'inward') ===
+                          link.direction,
+                    );
+                  const target = raw?.outwardIssue ?? raw?.inwardIssue;
+                  return {
+                    id: target?.id == null ? null : String(target.id),
+                    key: link.key,
+                    title: link.summary,
+                    label: link.relationship,
+                    done: link.statusCategory
+                      ? link.statusCategory === 'done'
+                      : null,
+                    direction: link.direction,
+                  };
+                }),
+              }
+            : {}),
+          ...(bodies.has(issue.key) ? { body: bodies.get(issue.key) } : {}),
+        })),
+      );
+    }
+    return snapshots;
+  } catch {
+    throw Error(step);
+  }
+}
+
+export async function jiraConnection({ site, email, token, scoped }, fetch) {
+  let base = 'https://' + site;
+  const options = { redirect: 'error', signal: AbortSignal.timeout(60000) };
+  if (scoped) {
+    const tenant = await fetch(base + '/_edge/tenant_info', options);
+    if (!tenant.ok) throw Error();
+    const cloud = (await tenant.json()).cloudId;
+    if (
+      typeof cloud !== 'string' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(cloud)
+    )
+      throw Error();
+    base = 'https://api.atlassian.com/ex/jira/' + cloud;
+  }
+  const headers = {
+    Authorization:
+      'Basic ' + Buffer.from(email + ':' + token).toString('base64'),
+    Accept: 'application/json',
+  };
+  return { base, options, headers };
+}

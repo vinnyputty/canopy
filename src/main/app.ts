@@ -184,6 +184,8 @@ function childInput(value: unknown): ChildIssueInput {
 }
 
 type Fixture = {
+  workspace?: Workspace;
+  windowSize?: { width: number; height: number };
   updates?: Updates;
   syncStatus?(): { retryAt: number | null };
   disconnect(): Promise<void>;
@@ -234,7 +236,9 @@ async function start(
       process.arch,
       app.isPackaged && !demoMode,
     );
-  let demoWorkspaceState: Workspace = structuredClone(demoWorkspace);
+  let demoWorkspaceState: Workspace = structuredClone(
+    fixture?.workspace ?? demoWorkspace,
+  );
   const connections = () => [
     ...(fixture ? [fixture.connection] : []),
     ...(demoMode ? [] : auth.connections()),
@@ -569,7 +573,7 @@ async function start(
       if (!demoMode || !createFixture)
         throw new Error('Reset is available in the demo workspace.');
       fixture = await createFixture(storage);
-      demoWorkspaceState = structuredClone(demoWorkspace);
+      demoWorkspaceState = structuredClone(fixture?.workspace ?? demoWorkspace);
       window?.webContents.reload();
     },
     connections,
@@ -1015,8 +1019,8 @@ async function start(
           screen.getAllDisplays().map((display) => display.workArea),
         );
     window = new BrowserWindow({
-      width: 1440,
-      height: 920,
+      width: fixture?.windowSize?.width ?? 1440,
+      height: fixture?.windowSize?.height ?? 920,
       minWidth: Math.min(920, saved?.bounds.width ?? 920),
       minHeight: Math.min(600, saved?.bounds.height ?? 600),
       ...(saved?.bounds ?? {}),

@@ -1,0 +1,21 @@
+{
+  "relay": [
+    ["team/relay#400", 0],
+    ["team/relay#402", 1],
+    ["team/relay#417", 2],
+    ["team/relay#419", 2],
+    ["team/storage#423", 3],
+    ["team/relay#421", 2],
+    ["team/relay#410", 1],
+    ["team/relay#428", 2],
+    ["team/relay#431", 2]
+  ],
+  "storage": [
+    ["team/storage#500", 0],
+    ["team/storage#512", 1],
+    ["team/storage#514", 2],
+    ["team/storage#515", 2],
+    ["team/storage#520", 1],
+    ["team/storage#522", 2]
+  ]
+}

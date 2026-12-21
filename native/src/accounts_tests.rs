@@ -1,0 +1,279 @@
+use super::*;
+
+fn github(id: &str, owner: &str, temporary: bool) -> Account {
+    Account {
+        credentials: Credentials {
+            provider: "github".into(),
+            repositories: vec![format!("{owner}/repository")],
+            token: format!("synthetic-{id}"),
+            ..Credentials::default()
+        },
+        id: id.into(),
+        label: format!("Synthetic {id}"),
+        temporary,
+    }
+}
+
+fn jira(id: &str, site: &str) -> Account {
+    Account {
+        credentials: Credentials {
+            provider: "jira".into(),
+            site: site.into(),
+            email: "synthetic@example.invalid".into(),
+            token: "synthetic-jira-token".into(),
+            ..Credentials::default()
+        },
+        id: id.into(),
+        label: "Synthetic Jira".into(),
+        temporary: false,
+    }
+}
+
+fn encoded(accounts: &[Account]) -> Vec<u8> {
+    serde_json::to_vec(accounts).unwrap()
+}
+
+#[test]
+fn decode_refuses_corrupt_invalid_and_duplicate_accounts() {
+    assert!(Book::decode(None).unwrap().entries.is_empty());
+    for bytes in [
+        b"".to_vec(),
+        b"{}".to_vec(),
+        b"null".to_vec(),
+        b"[".to_vec(),
+    ] {
+        assert!(Book::decode(Some(bytes)).is_err());
+    }
+    let account = github("one", "owner", false);
+    assert!(Book::decode(Some(encoded(&[account.clone(), account.clone()]))).is_err());
+    for field in ["id", "label", "token", "unknown"] {
+        let mut value = serde_json::to_value(&account).unwrap();
+        match field {
+            "token" => value["credentials"]["token"] = json!(""),
+            "unknown" => value["unknown"] = json!(true),
+            _ => value[field] = json!(""),
+        }
+        assert!(Book::decode(Some(serde_json::to_vec(&vec![value]).unwrap())).is_err());
+    }
+}
+
+#[test]
+fn failed_storage_preserves_current_book() {
+    let bytes = encoded(&[github("one", "owner", false)]);
+    let current = Book::decode(Some(bytes.clone())).unwrap();
+    let mut candidate = current.clone();
+    candidate.put(github("two", "other", false), None).unwrap();
+    assert!(
+        candidate
+            .commit(|previous, next| {
+                assert_eq!(previous, Some(bytes.as_slice()));
+                assert_eq!(
+                    serde_json::from_slice::<Vec<Account>>(next.unwrap())
+                        .unwrap()
+                        .len(),
+                    2
+                );
+                Err("synthetic storage failure")
+            })
+            .is_err()
+    );
+    assert_eq!(current.entries.len(), 1);
+    assert_eq!(current.entries[0].id, "one");
+    assert_eq!(current.original, Some(bytes));
+}
+
+#[test]
+fn identities_are_scoped_and_session_tokens_never_persist() {
+    let mut book = Book::default();
+    book.put(github("same", "first", false), None).unwrap();
+    book.put(github("same", "second", false), None).unwrap();
+    book.put(github("temporary", "first", true), None).unwrap();
+    book.put(jira("same", "first.atlassian.net"), None).unwrap();
+    book.put(jira("same", "second.atlassian.net"), None)
+        .unwrap();
+    assert!(book.put(github("same", "FIRST", false), None).is_err());
+    let book = book
+        .commit(|previous, next| {
+            assert!(previous.is_none());
+            let bytes = next.unwrap();
+            assert!(!String::from_utf8_lossy(bytes).contains("synthetic-temporary"));
+            let persisted: Vec<Account> = serde_json::from_slice(bytes).unwrap();
+            assert_eq!(persisted.len(), 4);
+            assert!(persisted.iter().all(|a| !a.temporary));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(book.entries.len(), 5);
+}
+
+#[test]
+fn reconnect_requires_same_identity_provider_scope_and_storage_mode() {
+    let mut book = Book::default();
+    book.put(github("one", "owner", false), None).unwrap();
+    for candidate in [
+        github("two", "owner", false),
+        github("one", "other", false),
+        github("one", "owner", true),
+        jira("one", "owner.atlassian.net"),
+    ] {
+        assert!(book.put(candidate, Some(0)).is_err());
+        assert_eq!(book.entries[0].credentials.token, "synthetic-one");
+    }
+    assert!(book.put(github("one", "owner", false), Some(99)).is_err());
+    let mut replacement = github("one", "OWNER", false);
+    replacement.credentials.token = "synthetic-refreshed".into();
+    assert_eq!(book.put(replacement, Some(0)).unwrap(), 0);
+    assert_eq!(book.entries[0].credentials.token, "synthetic-refreshed");
+    book.put(jira("one", "first.atlassian.net"), None).unwrap();
+    assert!(
+        book.put(jira("one", "second.atlassian.net"), Some(1))
+            .is_err()
+    );
+}
+
+#[test]
+fn disconnect_preserves_others_and_deletes_last_saved_blob() {
+    let bytes = encoded(&[github("one", "owner", false), github("two", "other", false)]);
+    let mut book = Book::decode(Some(bytes.clone())).unwrap();
+    book.entries.remove(0);
+    let mut book = book
+        .commit(|previous, next| {
+            assert_eq!(previous, Some(bytes.as_slice()));
+            let remaining: Vec<Account> = serde_json::from_slice(next.unwrap()).unwrap();
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].id, "two");
+            Ok(())
+        })
+        .unwrap();
+    let previous = book.original.clone();
+    book.entries.remove(0);
+    book.put(github("temporary", "owner", true), None).unwrap();
+    let book = book
+        .commit(|old, next| {
+            assert_eq!(old, previous.as_deref());
+            assert!(next.is_none());
+            Ok(())
+        })
+        .unwrap();
+    assert!(book.original.is_none());
+    assert_eq!(book.entries.len(), 1);
+}
+
+#[test]
+fn credentials_validate_tokens_repositories_and_jira_site() {
+    let base = github("one", "owner", false).credentials;
+    assert!(base.validate().is_ok());
+    for token in [
+        "".into(),
+        "has space".into(),
+        "has\nnewline".into(),
+        "x".repeat(16385),
+    ] {
+        let mut c = base.clone();
+        c.token = token;
+        assert!(c.validate().is_err());
+    }
+    for repositories in [
+        vec![],
+        vec!["owner/repo".into(), "other/repo".into()],
+        vec!["owner/../repo".into()],
+        vec!["owner/repo".into(); 101],
+    ] {
+        let mut c = base.clone();
+        c.repositories = repositories;
+        assert!(c.validate().is_err());
+    }
+    let base = jira("one", "synthetic.atlassian.net").credentials;
+    assert!(base.validate().is_ok());
+    for site in [
+        "https://synthetic.atlassian.net",
+        "synthetic.example.net",
+        "a.b.atlassian.net",
+        "synthetic.atlassian.net/browse",
+    ] {
+        let mut c = base.clone();
+        c.site = site.into();
+        assert!(c.validate().is_err());
+    }
+    let mut c = base;
+    c.email = "invalid".into();
+    assert!(c.validate().is_err());
+}
+
+fn title_issue() -> crate::model::Issue {
+    let mut issue = crate::model::ALL[0].clone();
+    issue.key = "owner/repository#1".into();
+    issue.identity.native_id = "42".into();
+    issue.identity.project = crate::model::Project {
+        connection: crate::model::Connection {
+            provider: Provider::Github,
+            account: "owner:one",
+        },
+        name: "owner/repository",
+    };
+    issue
+}
+
+#[test]
+fn title_reply_classification_and_read_only_retry_contract() {
+    let account = github("one", "owner", false);
+    let issue = title_issue();
+    for check_only in [false, true] {
+        for (reply, expected) in [
+            (json!({"ok":true,"data":"New"}), Ok(())),
+            (json!({"ok":true,"data":"Old"}), Err(Problem::Retry)),
+            (
+                json!({"ok":true,"data":"Other"}),
+                Err(Problem::Conflict("Other".into())),
+            ),
+            (json!({"ok":true,"data":null}), Err(Problem::Unknown)),
+            (json!({"ok":false,"error":"denied"}), Err(Problem::Denied)),
+            (json!({"ok":false,"error":"expired"}), Err(Problem::Denied)),
+            (json!({"ok":false,"error":"invalid"}), Err(Problem::Invalid)),
+            (json!({"ok":false,"error":"unknown"}), Err(Problem::Unknown)),
+        ] {
+            assert_eq!(
+                account.edit_with(&issue, "Old", "New", check_only, |message| {
+                    assert_eq!(message["action"], "title");
+                    assert_eq!(message["id"], "42");
+                    assert_eq!(message["original"], "Old");
+                    assert_eq!(message["value"], "New");
+                    assert_eq!(message["checkOnly"], check_only);
+                    Ok(reply)
+                }),
+                expected
+            );
+        }
+    }
+    assert_eq!(
+        account.edit_with(&issue, "Old", "New", false, |_| Err("synthetic timeout")),
+        Err(Problem::Unknown)
+    );
+}
+
+#[test]
+fn title_guards_refuse_before_transport() {
+    let account = github("one", "owner", false);
+    let issue = title_issue();
+    for value in ["", " ", "bad\nvalue"] {
+        assert_eq!(
+            account.edit_with(&issue, "Old", value, false, |_| panic!("transport called")),
+            Err(Problem::Invalid)
+        );
+    }
+    for kind in 0..5 {
+        let mut account = account.clone();
+        let mut issue = issue.clone();
+        match kind {
+            0 => account.temporary = true,
+            1 => account.credentials.token.clear(),
+            2 => issue.identity.project.connection.account = "owner:other",
+            3 => issue.identity.project.name = "owner/other",
+            _ => issue.identity.project.connection.provider = Provider::Jira,
+        }
+        assert_eq!(
+            account.edit_with(&issue, "Old", "New", false, |_| panic!("transport called")),
+            Err(Problem::Denied)
+        );
+    }
+}

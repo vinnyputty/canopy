@@ -1,0 +1,471 @@
+{
+  "roots": {
+    "REL-400": {
+      "id": "400",
+      "key": "REL-400",
+      "fields": {
+        "project": {
+          "key": "REL"
+        },
+        "summary": "Relay 2.4",
+        "status": {
+          "name": "Open",
+          "statusCategory": {
+            "key": "new"
+          }
+        },
+        "assignee": null,
+        "description": null,
+        "issuelinks": [],
+        "comment": {
+          "total": 0,
+          "comments": []
+        }
+      }
+    },
+    "STORE-500": {
+      "id": "500",
+      "key": "STORE-500",
+      "fields": {
+        "project": {
+          "key": "STORE"
+        },
+        "summary": "Storage",
+        "status": {
+          "name": "Open",
+          "statusCategory": {
+            "key": "new"
+          }
+        },
+        "assignee": null,
+        "description": null,
+        "issuelinks": [],
+        "comment": {
+          "total": 0,
+          "comments": []
+        },
+        "customfield_10420": {
+          "value": "Normal"
+        }
+      }
+    }
+  },
+  "search": {
+    "400": {
+      "first": {
+        "isLast": false,
+        "issues": [
+          {
+            "id": "402",
+            "key": "REL-402",
+            "fields": {
+              "project": {
+                "key": "REL"
+              },
+              "summary": "Sync engine",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "parent": {
+                "id": "400"
+              }
+            }
+          }
+        ],
+        "nextPageToken": "more"
+      },
+      "more": {
+        "isLast": true,
+        "issues": [
+          {
+            "id": "410",
+            "key": "REL-410",
+            "fields": {
+              "project": {
+                "key": "REL"
+              },
+              "summary": "Client updates",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "parent": {
+                "id": "400"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "402": {
+      "first": {
+        "isLast": true,
+        "issues": [
+          {
+            "id": "417",
+            "key": "REL-417",
+            "fields": {
+              "project": {
+                "key": "REL"
+              },
+              "summary": "Retry failed uploads",
+              "status": {
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "parent": {
+                "id": "402"
+              }
+            }
+          },
+          {
+            "id": "419",
+            "key": "REL-419",
+            "fields": {
+              "project": {
+                "key": "REL"
+              },
+              "summary": "Recover interrupted transfers",
+              "status": {
+                "name": "Blocked",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "assignee": {
+                "displayName": "Mira Chen"
+              },
+              "description": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Resume from the last confirmed offset."
+                      }
+                    ]
+                  }
+                ]
+              },
+              "issuelinks": [
+                {
+                  "type": {
+                    "inward": "is blocked by",
+                    "outward": "blocks"
+                  },
+                  "inwardIssue": {
+                    "key": "STORE-514"
+                  }
+                }
+              ],
+              "comment": {
+                "total": 1,
+                "comments": [
+                  {
+                    "author": {
+                      "displayName": "Sam Lee"
+                    },
+                    "body": {
+                      "type": "doc",
+                      "version": 1,
+                      "content": [
+                        {
+                          "type": "paragraph",
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "Verify the checksum after reconnecting."
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "priority": {
+                "name": "High"
+              },
+              "parent": {
+                "id": "402"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "417": {
+      "first": {
+        "isLast": true,
+        "issues": []
+      }
+    },
+    "419": {
+      "first": {
+        "isLast": true,
+        "issues": [
+          {
+            "id": "423",
+            "key": "REL-423",
+            "fields": {
+              "project": {
+                "key": "REL"
+              },
+              "summary": "Verify checksum",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "parent": {
+                "id": "419"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "423": {
+      "first": {
+        "isLast": true,
+        "issues": []
+      }
+    },
+    "410": {
+      "first": {
+        "isLast": true,
+        "issues": [
+          {
+            "id": "428",
+            "key": "REL-428",
+            "fields": {
+              "project": {
+                "key": "REL"
+              },
+              "summary": "Verify checksum",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "parent": {
+                "id": "410"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "428": {
+      "first": {
+        "isLast": true,
+        "issues": []
+      }
+    },
+    "500": {
+      "first": {
+        "isLast": true,
+        "issues": [
+          {
+            "id": "512",
+            "key": "STORE-512",
+            "fields": {
+              "project": {
+                "key": "STORE"
+              },
+              "summary": "Chunk storage",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "customfield_10420": {
+                "value": "Normal"
+              },
+              "parent": {
+                "id": "500"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "512": {
+      "first": {
+        "isLast": true,
+        "issues": [
+          {
+            "id": "514",
+            "key": "STORE-514",
+            "fields": {
+              "project": {
+                "key": "STORE"
+              },
+              "summary": "Persist upload offsets",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [
+                {
+                  "type": {
+                    "inward": "is blocked by",
+                    "outward": "blocks"
+                  },
+                  "outwardIssue": {
+                    "key": "REL-419"
+                  }
+                }
+              ],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "customfield_10420": {
+                "value": "Normal"
+              },
+              "parent": {
+                "id": "512"
+              }
+            }
+          },
+          {
+            "id": "999",
+            "key": "STORE-999",
+            "fields": {
+              "project": {
+                "key": "STORE"
+              },
+              "summary": "Check storage limits",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "customfield_10420": {
+                "value": "Normal"
+              },
+              "parent": {
+                "id": "512"
+              }
+            }
+          },
+          {
+            "id": "1000",
+            "key": "STORE-1000",
+            "fields": {
+              "project": {
+                "key": "STORE"
+              },
+              "summary": "Recover offsets after a restart",
+              "status": {
+                "name": "Open",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "assignee": null,
+              "description": null,
+              "issuelinks": [],
+              "comment": {
+                "total": 0,
+                "comments": []
+              },
+              "customfield_10420": {
+                "value": "Normal"
+              },
+              "parent": {
+                "id": "512"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "514": {
+      "first": {
+        "isLast": true,
+        "issues": []
+      }
+    },
+    "999": {
+      "first": {
+        "isLast": true,
+        "issues": []
+      }
+    },
+    "1000": {
+      "first": {
+        "isLast": true,
+        "issues": []
+      }
+    }
+  }
+}

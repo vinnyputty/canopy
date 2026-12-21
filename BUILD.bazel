@@ -10,7 +10,7 @@ filegroup(
 
 filegroup(
     name = "sources",
-    srcs = glob(["src/**/*.ts", "src/**/*.tsx", "src/**/*.css", "broker/**/*.ts", "tests/**/*.ts"]) + ["package.json", "tsconfig.json", "tests/fixtures/sidebar-root-view.json", "tools/audit-lifecycle.mjs", "tools/audit-lifecycle.d.mts", "tools/palette-check.mjs", "tools/demo-check.mjs", "tools/windows-cim-control.mjs", "tools/windows-cim-control.d.mts", "tools/windows-cim-input-control.mjs", "tools/windows-cim-input-control.d.mts"] + glob(["assets/branding/**"]),
+    srcs = ["//native:github_fixture"] + glob(["src/**/*.ts", "src/**/*.tsx", "src/**/*.css", "broker/**/*.ts", "tests/**/*.ts"]) + ["package.json", "tsconfig.json", "tests/fixtures/sidebar-root-view.json", "tools/audit-lifecycle.mjs", "tools/audit-lifecycle.d.mts", "tools/palette-check.mjs", "tools/demo-check.mjs", "tools/windows-cim-control.mjs", "tools/windows-cim-control.d.mts", "tools/windows-cim-input-control.mjs", "tools/windows-cim-input-control.d.mts"] + glob(["assets/branding/**"]),
 )
 
 js_binary(
@@ -212,4 +212,133 @@ js_binary(
     args = ["handoff-check"],
     patch_node_fs = False,
     tags = ["manual"],
+)
+
+js_binary(
+    name = "profile_recovery",
+    entry_point = "tools/profile-recovery.mjs",
+    data = [":node_modules", ":sources"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_binary(
+    name = "compare_models",
+    entry_point = "tools/compare-models.mjs",
+    data = [":node_modules", ":sources", "tools/model-samples.mjs"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_test(
+    name = "model_samples_test",
+    entry_point = "tools/model-samples.test.mjs",
+    data = ["tools/model-samples.mjs"],
+)
+
+js_binary(
+    name = "offline_workflow",
+    entry_point = "tools/offline-workflow.mjs",
+    data = [":node_modules", ":sources"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_binary(
+    name = "footprint_bundles",
+    entry_point = "tools/desktop.mjs",
+    data = [":build", ":node_modules", ":branding", "package.json", "tools/footprint.mjs"],
+    patch_node_fs = False,
+    visibility = ["//native:__pkg__"],
+    tags = ["manual"],
+)
+
+js_test(
+    name = "footprint_test",
+    entry_point = "tools/footprint.test.mjs",
+    data = ["tools/footprint.mjs", "tools/review-pair.mjs"],
+)
+
+js_binary(
+    name = "large_review",
+    entry_point = "tools/large-review.mjs",
+    data = [":node_modules", ":sources"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_binary(
+    name = "review_bundles",
+    entry_point = "tools/desktop.mjs",
+    data = [":build", ":node_modules", ":branding", "package.json", "tools/footprint.mjs", "tools/review-pair.mjs", "tools/review-profile.cjs", "tools/review-profile.test.mjs"],
+    patch_node_fs = False,
+    visibility = ["//native:__pkg__"],
+    tags = ["manual"],
+)
+
+js_binary(
+    name = "verify_review",
+    entry_point = "tools/verify-review.mjs",
+    data = ["tools/footprint.mjs", "tools/review-pair.mjs"],
+    patch_node_fs = False,
+    visibility = ["//native:__pkg__"],
+)
+
+js_binary(
+    name = "measure_review",
+    entry_point = "tools/measure-review.mjs",
+    data = ["tools/footprint.mjs", "tools/review-pair.mjs"],
+    patch_node_fs = False,
+    visibility = ["//native:__pkg__"],
+    tags = ["manual"],
+)
+
+js_test(
+    name = "measure_review_test",
+    entry_point = "tools/measure-review.test.mjs",
+    data = ["tools/footprint.mjs", "tools/review-pair.mjs", "tools/measure-review.mjs"],
+)
+
+js_binary(
+    name = "jira_read",
+    entry_point = "tools/jira-read.mjs",
+    data = [":node_modules", ":sources", "tools/jira-tree.mjs"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_test(
+    name = "jira_read_test",
+    entry_point = "tools/jira-tree.test.mjs",
+    data = [":node_modules", ":sources", "tools/jira-tree.mjs", "tools/jira-pilot.mjs"],
+)
+
+js_binary(
+    name = "jira_pilot",
+    entry_point = "tools/jira-pilot.mjs",
+    data = [":node_modules", ":sources", "tools/jira-tree.mjs"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_binary(
+    name = "account_reader",
+    entry_point = "tools/account-reader.mjs",
+    data = [":node_modules", ":sources", "tools/jira-tree.mjs"],
+    visibility = ["//native:__pkg__"],
+)
+
+js_test(
+    name = "account_reader_test",
+    entry_point = "tools/account-reader.test.mjs",
+    data = [":node_modules", ":sources", "tools/account-reader.mjs", "tools/jira-tree.mjs"],
+)
+
+js_binary(
+    name = "pilot_provider_checks",
+    entry_point = "tools/pilot-provider-checks.mjs",
+    data = [
+        ":node_modules",
+        ":sources",
+        "tools/account-reader.mjs",
+        "tools/account-reader.test.mjs",
+        "tools/jira-pilot.mjs",
+        "tools/jira-tree.mjs",
+        "tools/jira-tree.test.mjs",
+    ],
+    visibility = ["//native:__pkg__"],
 )
