@@ -4,23 +4,21 @@ Keep Electron installed for regular work. Build the same commit on each machine 
 
 ## Build on each machine
 
-Use a clean checkout, [Bazelisk](https://github.com/bazelbuild/bazelisk) available as `bazel` and [Rust with Cargo](https://rustup.rs/). We used Rust 1.100.1. The first build downloads dependencies. The tests use synthetic data.
+Use a clean checkout with [Bazelisk](https://github.com/bazelbuild/bazelisk) available as `bazel`. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads the locked dependencies on the first build. The tests use synthetic data.
 
 - **Apple Silicon Mac** (`arm64`). Use Apple’s Command Line Tools and a Metal-capable display.
 - **Linux** (`x86_64`). Start with a Wayland session. We tested Sway on Ubuntu 22.04. The same package also supports X11. Use a C/C++ toolchain, pkg-config, Wayland, X11 and xkbcommon development libraries and a working graphics driver. The build links both display backends. To save accounts, run a Secret Service provider such as GNOME Keyring on the session bus and unlock its default collection. You can also connect for one session.
 
-From the repository root, compare the first command’s output across machines and record the platform and tool versions.
+From the repository root, compare the first command’s output across machines and record the platform and Rust version.
 
 ```sh
 git rev-parse HEAD
 uname -sm
-rustc --version
-cargo --version
 bazel run //native:check
 bazel run //native:package-pilot
 ```
 
-The check ends with `Offline workflow passed`. Packaging uses the local Cargo cache and prints an absolute path. Both commands exit 0 on success. On failure, record the step and error, fix the missing tool or download and rerun the check before packaging.
+The check ends with `Offline workflow passed`. Packaging prints an absolute path. You can run it on its own from a clean checkout. Both commands exit 0 on success. On failure, record the step and error, fix the missing tool or download and retry the command.
 
 - **macOS**. Open `native/target/Canopy Pilot.app` in Finder. The app is signed locally. macOS may ask for Keychain access again after a rebuild or relaunch.
 - **Linux**. Run `native/target/canopy-pilot/bin/canopy-pilot` from the repository root. Keep the whole `canopy-pilot` directory together. The executable needs the provider reader and Node in the adjacent `Resources` directory.
