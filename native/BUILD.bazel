@@ -1,0 +1,82 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+sh_binary(
+    name = "check",
+    srcs = ["check.sh"],
+    args = ["$(rootpath //:profile_recovery)", "$(rootpath //:offline_workflow)", "$(rootpath //:pilot_provider_checks)"],
+    data = ["//:profile_recovery", "//:offline_workflow", "//:pilot_provider_checks"],
+)
+
+sh_binary(
+    name = "package",
+    srcs = ["package.sh"],
+)
+
+sh_binary(
+    name = "compare",
+    srcs = ["compare.sh"],
+    args = ["$(rootpath //:compare_models)"],
+    data = ["//:compare_models"],
+)
+
+sh_binary(
+    name = "footprint",
+    srcs = ["package-pair.sh"],
+    args = ["$(rootpath //:footprint_bundles)", "footprint"],
+    data = ["//:footprint_bundles"],
+)
+
+sh_binary(
+    name = "prepare-review",
+    srcs = ["package-pair.sh"],
+    args = ["$(rootpath //:review_bundles)", "review", "$(rootpath //:offline_workflow)", "$(rootpath //:large_review)"],
+    data = ["//:review_bundles", "//:offline_workflow", "//:large_review"],
+)
+
+sh_binary(
+    name = "verify-review",
+    srcs = ["verify-review.sh"],
+    args = ["$(rootpath //:verify_review)"],
+    data = ["//:verify_review"],
+)
+
+js_library(
+    name = "github_fixture",
+    srcs = ["fixtures/github.json"],
+    visibility = ["//:__pkg__"],
+)
+
+alias(
+    name = "measure-review",
+    actual = "//:measure_review",
+)
+
+sh_binary(
+    name = "check-live",
+    srcs = ["check-live.sh"],
+    args = ["$(rootpath //:jira_read)"],
+    data = ["//:jira_read"],
+)
+
+sh_binary(
+    name = "pilot",
+    srcs = ["pilot.sh"],
+    args = ["$(rootpath //:jira_pilot)", "$(rootpath //:account_reader)"],
+    data = ["//:jira_pilot", "//:account_reader"],
+)
+
+alias(
+    name = "pilot_node",
+    actual = select({
+        "@platforms//os:linux": "@nodejs_linux_amd64//:bin/nodejs/bin/node",
+        "//conditions:default": "@nodejs_darwin_arm64//:bin/nodejs/bin/node",
+    }),
+)
+
+sh_binary(
+    name = "package-pilot",
+    srcs = ["package-pilot.sh"],
+    args = ["$(rootpath :pilot_node)"],
+    data = [":pilot_node", "//:node_modules/esbuild"],
+)

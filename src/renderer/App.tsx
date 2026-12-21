@@ -1,3 +1,4 @@
+import { showDemoTour } from './demo-tour';
 import {
   WorkspaceTransferReloadError,
   workspaceError,
@@ -317,6 +318,7 @@ export function App() {
   const [handoffHydrated, setHandoffHydrated] = useState(false);
   const [handoffEnabled, setHandoffEnabled] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
+  const guidedDemo = showDemoTour(demoMode, connections);
   const demoTimeScale = useRef(1);
   const [tour, setTour] = useState<{
     phase: 'playing' | 'paused' | 'stopped' | 'complete' | 'failed';
@@ -3433,7 +3435,7 @@ export function App() {
 
   useEffect(() => {
     if (
-      !demoMode ||
+      !guidedDemo ||
       !ready ||
       !snapshots['demo-can-100'] ||
       tourStarted.current
@@ -3922,7 +3924,7 @@ export function App() {
       for (const name of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
         document.removeEventListener(name, manual, true);
     };
-  }, [demoMode, ready, Boolean(snapshots['demo-can-100'])]);
+  }, [guidedDemo, ready, Boolean(snapshots['demo-can-100'])]);
 
   useEffect(() => {
     return () => {
@@ -6077,7 +6079,7 @@ export function App() {
         )}
       </main>
 
-      {demoMode && (
+      {guidedDemo && (
         <section className="demo-tour" aria-label="Canopy demo">
           <div className="demo-tour-copy">
             <strong>Canopy demo</strong>

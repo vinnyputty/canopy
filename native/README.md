@@ -1,0 +1,262 @@
+# Canopy GPUI study
+
+[Build and evaluate the local pilot on macOS and Linux](evaluation.md) to compare the same revision on each machine.
+
+The sample runs on Apple Silicon Macs. It starts with Relay 2.4 and Storage in memory. The GitHub and Jira trials read bundled responses. The offline sample never contacts either service or opens your saved Canopy workspace. Quit to discard the session.
+
+For real issues, [connect a pilot account](#manage-pilot-accounts) or [open a live tree from the command line](#open-a-live-tree). See the [acceptance review](acceptance.md) for the shared workflow, platform gaps and how to return to Electron. The default remains Electron.
+
+Use the [desktop review sheet](review.md) to prepare and verify two offline builds that start at the same GitHub issue. Both commands stop before launch.
+
+For an approved exclusive session, the [live desktop comparison](../docs/gpui-baseline.md#reproduce-the-desktop-comparison) measures startup and memory. It opens each app six times and clicks a row. The [large-tree pair](review.md#large-tree-startup-and-search) also measures search, collapse, expansion, local refresh and scrolling.
+
+## Run from the repository root
+
+Use Bazelisk, Rust with Cargo (tested with 1.100.1), and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The offscreen check needs a Metal-capable Mac. Bazel launches the local tools. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
+
+```sh
+bazel run //native:check
+bazel run //native:package
+```
+
+The check rehearses profile recovery and disposable macOS bundle replacement, runs the model, provider, connection and accessibility tests in release mode, prints a new screenshot directory and replays clicks and keystrokes offscreen. Look for `Profile recovery passed`, `Bundle rehearsal passed`, `Native interactions passed` and `Offline workflow passed`. The package command builds the release sample without capture support, creates and verifies an ad hoc signature and prints the path to a fresh `Canopy.app`. Open that path in Finder to explore the fixture. The app runs offline. It is for local use only.
+
+Both commands exit zero on success. A missing tool or failed step prints a diagnostic and exits nonzero. For `cargo: command not found`, put the Rust toolchain’s bin directory on your PATH. If a download fails, restore network access and retry. After both builds have populated the caches, set `CARGO_NET_OFFLINE=true` to prevent Cargo network access. Bazel has its own cache. Delete `native/target/` to discard the local builds and generated captures.
+
+Choose **Help** or press H in Outline for offline setup and a diagnostics preview. Use Electron for `--canopy-open`. See [desktop behavior and release support](desktop.md) for the close prompt, bundle rehearsal and platform limits.
+
+Run `bazel run //native:compare` separately for the [offline model comparison](../docs/gpui-baseline.md#paired-offline-comparison). It checks ordered results before timing either model and prints a JSON report path. Neither desktop app opens.
+
+On Apple Silicon, `bazel run //native:footprint` compares the [local macOS bundle and ZIP sizes](../docs/gpui-baseline.md#local-macos-arm64-package-sizes) without launching either app. It needs a cached Electron runtime as well as the Bazel and Cargo caches.
+
+## Replay the fixture
+
+1. In [Outline](screenshots/outline.png), press Down from #419. Focus moves to #423 while the body stays open. Click the #419 title to close or reopen the body. The triangle folds descendants separately. Click a status to filter and click it again to clear.
+2. Follow the #514 blocker from #419 into [Storage](screenshots/storage.png). Back returns to #419. Toggle Linked issues to hide or show the linked leaves.
+3. Search for [checksum](screenshots/checksum.png). The two results sit under Sync engine and Client updates. Switch to [Graph](screenshots/graph.png), move down twice to #428 and return to Outline. Enter toggles details and Escape closes them.
+4. Compare the [narrow outline](screenshots/compact.png) and [narrow graph](screenshots/compact-graph.png). The replay checks graph pan restoration after following a link and going Back.
+
+The [reference images](screenshots/) show the December 13 study. The current build adds Forward and a tab close button. Use the screenshot directory printed by the check to inspect the current layout.
+
+## Choose the next issue
+
+Choose **Next tasks** or press N from Outline or Graph. The list includes unfinished parents and descendants in tree order, even inside folded branches or outside the current search. Linked issues supply blocker evidence. To see a linked issue as a task, open its own root.
+
+Use Up and Down to select a task. Enter or a click opens its details in Outline, clears the current root’s filter and expands the path to that issue. Escape returns to your previous view with its search, folds, selection and scroll position intact. **Reset filters** or R clears just the current root’s search or status filter and keeps its folds.
+
+“No unfinished issues” means the loaded root has no remaining tasks. An incomplete read shows a warning and omits issues with unknown completion. “Blockers unknown” means the available data can’t establish whether a blocker is active. A failed refresh keeps the previous list and shows a warning. If a refresh removes the selected task, use the arrow keys to choose another.
+
+See the [workspace and triage decisions](workspace.md) for what carries over from Electron and what stays there for now.
+
+## Run the local pilot
+
+On Apple Silicon or x86-64 Linux, follow the [platform setup](evaluation.md) and run the offline check once to prepare the Rust dependencies. Quit any running pilot, then run this command from the repository root.
+
+```sh
+bazel run //native:package-pilot
+```
+
+The command exits 0 and prints the full path. On macOS, open `native/target/Canopy Pilot.app` from Finder. On Linux, run `native/target/canopy-pilot/bin/canopy-pilot`. Keep the adjacent `Resources` directory with it. Both packages include the provider reader and Node runtime. The pilot starts at Accounts and leaves Electron in charge of external links.
+
+Run the command again to replace the local build. If packaging fails, it names the step and exits nonzero. If replacement fails, it tries to restore the previous app. If that also fails, it prints the path to the recovery copy. The macOS app is ad hoc signed. macOS may ask for Keychain access after a rebuild or when reopening a previously approved build.
+
+The app shares saved accounts and workspaces with `bazel run //native:pilot`. Use one copy at a time. Cleaning `native/target` removes the generated app. Your saved accounts and workspace are stored separately.
+
+## Manage pilot accounts
+
+On either [supported pilot platform](evaluation.md), run the offline check once to prepare the build. Then open **Accounts**.
+
+```sh
+bazel run //native:pilot
+```
+
+- **+ GitHub** accepts a [fine-grained token](../docs/github.md) and up to 100 comma-separated repositories under one owner, such as `team/relay, team/storage`. Grant read access to issues in each repository. The pilot checks your identity and requests one issue list per repository.
+- **+ Jira Cloud** accepts your site (such as `example.atlassian.net`), Atlassian email and [API token](../docs/connections.md). Choose **Scoped** or **Classic** to match the token. The pilot checks your identity, looks up a visible project and runs an issue search in it. A successful check doesn't guarantee access to every issue.
+
+Choose **Connect** to verify and save, **Use for this session** to verify without saving, or **Cancel** to return. If Keychain or Secret Service is unavailable, retry or use a session connection. If another pilot has changed the saved accounts, choose **Reload accounts** before trying again.
+
+Select an account, enter an issue and choose **Open**. Use `team/relay#419` (or just `419` with one selected repository), `TEAM-123`, or the corresponding HTTPS issue URL. Follow links across the repositories you selected for this GitHub account or across projects on this Jira site. Choose **‹ Accounts** to save your place and switch accounts.
+
+**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs and its saved views. Revoke tokens separately at the provider. Closing the window discards session connections and issues, and for a Bazel launch prints `Live pilot closed` (exit 0). A startup failure names the step and exits nonzero.
+
+On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Pilot/` coordinates changes. The pilot keeps issues in memory and excludes credentials from diagnostics and portable backups. It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
+
+The [live account check](acceptance.md#live-account-persistence) verified sign-in, Keychain persistence across an ad hoc upgrade, switching and removal on macOS. Release-signed upgrades still need testing. Run `bazel test //:account_reader_test //:jira_read_test` for the simulated provider checks.
+
+## Resume a workspace
+
+Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
+
+- Select a saved account and choose **Resume workspace**. The pilot reads the open roots again and restores the active tab, search, folds, selection, details and scroll position. If a root fails, you can still use the others. Resume again to retry missing roots.
+- Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root and filter. Choose the name under Accounts to apply the filter again. **Remove view** deletes the shortcut.
+- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
+
+When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Pilot/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-pilot/workspaces-v1.json` on Linux (default `~/.local/state/canopy-pilot/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. The file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+
+## Edit a live title or summary
+
+Live editing requires a saved account on macOS.
+
+**Save changes the issue on GitHub or Jira.** Use a saved account with permission to edit that issue. Choose **Enable edits** on a tree issue, check the account and scope, then choose **Enable** or **Cancel**. Press E or choose **Edit**. Compare the original with the new title or summary before choosing **Save**. Enter submits the form. Escape cancels. Returning to Accounts or quitting turns off editing.
+
+If access is denied, use **Reconnect** with a token that can edit the issue. If the provider value changed, the pilot keeps your draft and shows the current value. **Check** reads the issue again after an uncertain save. **Retry** submits again after checking the original value. See [editing and recovery](editing.md) for the limits of conflict detection.
+
+## Open a live tree
+
+Run one command at a time on an unlocked Mac. The pilot builds from the local Cargo cache, verifies a temporary Canopy Pilot app and opens one root with its descendants. It uses the GitHub CLI login or a temporary Jira token and keeps the tree in memory. The [offline check](#run-from-the-repository-root) prepares the Rust dependencies.
+
+For GitHub, use the repository and root issue number.
+
+```sh
+bazel run //native:pilot -- github vinnyputty/canopy 159
+```
+
+For Jira, replace the example site and issue key. Run this in Bash. The subshell prompts for the email and token, keeps the token out of command arguments and discards both variables on exit. Omit `--scoped` for a classic token.
+
+```bash
+(
+  read -r -p 'Atlassian email: ' email
+  read -r -s -p 'API token: ' token
+  printf '\n'
+  printf '%s\n%s\n' "$email" "$token" |
+    bazel run //native:pilot -- jira example.atlassian.net TEAM-123 --scoped
+)
+```
+
+### Follow a linked issue
+
+These controls also work when you open a tree from Accounts. The pilot shows one level of GitHub **Blocked by** and **Blocks** links or Jira relationships. Jira uses the site’s labels and marks incoming links with ← and outgoing links with →.
+
+- Use Left and Right to fold and expand a branch. Press Enter to open or close the selected issue’s details.
+- Select a linked row and press O, or open its details and choose **Follow**. The pilot reveals the issue in an open tree when possible. Otherwise it opens a new tab. If the issue is unavailable or outside the account’s scope, the pilot explains why and leaves your place intact.
+- Press / to search. Escape returns focus to the tree. On an ordinary result, press O or choose **Reveal in tree**. On a linked result, O follows the link.
+- Use Option-Left and Option-Right or ⌘[ and ⌘] to go Back and Forward. Each restores the search, folds, selection, details and scroll position. ⌘W closes the active tab when another is open. Back can reopen a closed tab.
+- Choose **Refresh** or press ⌘R with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Retry with Refresh.
+- Close the window to discard the session. The launcher removes the temporary app, prints `Live pilot closed` and exits 0. Startup failures name the step and exit nonzero.
+
+The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and profile import. Run `bazel test //:jira_read_test` for synthetic Jira responses.
+
+## Check live GitHub access
+
+This separate command uses the existing GitHub CLI login for github.com. Use it only for a repository and issue tree you can read. The command makes GET requests. The account may have broader permissions. The desktop sample and `bazel run //native:check` stay offline.
+
+```sh
+bazel run //native:check-live -- github vinnyputty/canopy 159
+```
+
+Replace the repository and issue number to test another root. The command reads the root, same-repository sub-issues and available comments twice. It searches by issue key and checks that the native model refreshes the selected issue, its contents and the ordered hierarchy. It keeps responses in memory and skips dependency links, edits and the Electron profile. It requires the locked Rust dependencies to be available locally.
+
+Success prints a count such as `Live read passed: 18 issues, 0 comments, 2 reads` and exits 0. A failed read or inconsistent result prints `Live read failed` with a reason and exits nonzero. Check the login, repository and issue number. If someone changed the hierarchy during the check, rerun it. The check rejects cross-repository children, duplicate issues, trees over 100 issues and collections that need more than ten pages.
+
+## Check live Jira access
+
+Use the Jira Cloud site name and root issue key. Supply the Atlassian email and API token as two lines on standard input from a private credential source. This example prompts in a Bash subshell. The token stays out of shell history and command arguments.
+
+```bash
+(
+  read -r -p 'Atlassian email: ' email
+  read -r -s -p 'API token: ' token
+  printf '\n'
+  printf '%s\n%s\n' "$email" "$token" |
+    bazel run //native:check-live -- jira example.atlassian.net TEAM-123 --scoped
+)
+```
+
+Replace `example.atlassian.net` and `TEAM-123`. Keep `--scoped` for a scoped token. The command discovers the site’s cloud ID before authenticating with Atlassian. Omit the flag for a classic token. A login failure on the wrong route can look like an unavailable issue.
+
+The command reuses Electron’s Jira provider for the hierarchy and sends only GET requests. It skips ranking permissions and passes two snapshots to the native model in memory. It searches for a deepest issue and checks its ancestors, selection, refreshed fields and parent order. It reads up to 1,000 issues and allows 64 provider calls per snapshot. The two reads share a 60-second network deadline. The command leaves the Electron profile alone.
+
+A successful leaf check prints `Live read passed: 1 issue, 2 reads` and exits 0. That count covers issues visible to this account. On failure, expect `Live read failed` with a reason and a nonzero exit. Check the site, token type, access and issue key. Use `bazel test //:jira_read_test` to exercise the provider with synthetic responses and no credentials.
+
+## Try GitHub offline
+
+1. Choose **GitHub trial** at the bottom of the window. **Cancel** leaves the sample open. **Connect** starts a separate session as the simulated account `trial-user`. No token is needed.
+2. In `team/relay#419`, read the labels and comment. Follow **Blocked by** to `team/storage#514`, then go Back. Search for `checksum` to see both paths, including the child from another repository.
+3. **Refresh** replays the [bundled responses](fixtures/github.json). If a refresh fails or returns incomplete data, the previous tree stays visible and a message appears at the bottom. The tests simulate unavailable issues, rate limits and expired access.
+4. **Disconnect** restores the sample’s tabs, history, search, open details and scroll position. Quit the sample and open Electron as usual to return to your saved workspace.
+
+The trial keeps a simulated authorization in memory. It has no token entry, credential files, keychain calls or workspace exports. Tests simulate denied keychain access and a missing Linux Secret Service. They do not verify OS storage or live permissions.
+
+Electron supports [GitHub.com fine-grained tokens](../docs/github.md) for one account and owner with selected repositories. The trial checks a simulated account and issue reads for both repositories. Any trial edits stay in memory. Electron also supports [Jira Cloud classic and scoped API tokens](../docs/connections.md) and [optional Atlassian OAuth](../docs/oauth.md). The [pilot account window](#manage-pilot-accounts) supports tokens for both providers. The trial cannot import or replace Electron credentials.
+
+## Try Jira offline
+
+1. Choose **Jira trial**. **Cancel** leaves the sample in place. **Connect** opens Relay with `REL-419` selected. Its details show Mira Chen, High priority, a description and Sam Lee’s comment.
+2. Press O to follow the blocker to `STORE-514`. Storage uses its own priority field. Check that the titles and statuses beside `STORE-999` and `STORE-1000` line up. Go Back to Relay.
+3. Search for `checksum`. Switch to Graph, move down twice and return to Outline. The selection moves from `REL-423` to `REL-428`.
+4. **Refresh** reads the fixture again. A failed or incomplete refresh keeps the previous tree. **Disconnect** returns to the local sample with its tabs, query, history, selection, folds, open details and scroll position intact.
+
+Like [Electron’s Jira reader](../docs/jira.md), the trial follows parent relationships across pages in the order Jira returns and shows links one level deep. “Children unavailable” marks a branch whose child list could not be read. A successful empty result has no warning. The trial reads both directions of blocker links and displays supported document text without opening links or loading media. It ignores late responses after cancellation or a newer refresh. The fixture covers two projects and assumes ranked results. Electron’s fallback sort when Rank is missing and reconciliation after writes remain outside this trial.
+
+## Try a title or summary change
+
+1. Connect to **GitHub trial** or **Jira trial**. Both start read-only. Select a regular issue in Outline or Graph. If you’re on a linked row, follow it to its owning tree first.
+2. Choose **Enable trial edits** or press E. **Cancel** leaves the trial read-only. **Enable** allows edits until you disconnect.
+3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value.
+4. Escape or **Cancel** closes an unchanged field. If you changed the text, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
+5. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
+
+The local sample, linked rows and incomplete or stale trees have no edit control. Refresh a stale trial or reconnect after access expires. The [editing and authoring decisions](editing.md) cover simulated errors, safe retries and work that stays on the provider website.
+
+## Rehearse profile recovery
+
+Run `bazel run //native:check`. The check copies a synthetic workspace into a temporary directory. It prints the transfer preview before applying the copy. A successful run includes these lines.
+
+```text
+Recovery preview: transfer two roots, tabs, settings and saved views. Keep selection, folds and scroll local. Skip credentials and issue caches.
+Profile recovery passed
+```
+
+A failure names the step and exits nonzero. The check removes its temporary files. You can run it again without copying or resetting a profile.
+
+The rehearsal uses [Electron’s version 1 backup format](../docs/workspace-backup.md) and import planner. It maps the sample Jira and GitHub connections to distinct test destinations and back. The portable file carries root keys, tab order, active tab, settings and saved views. A separate local version 1 file holds selection, expanded rows and scroll position for each tab. Recovery matches the tab ID, connection and root before restoring that position. Credentials, cached issues and seen history stay out of both files.
+
+The check migrates older version 1 settings, rejects damaged files, unknown fields and unsupported versions, and verifies the previous file survives interrupted staging and failed replacement. Rollback restores the previous bytes, refuses to erase later edits and can run twice.
+
+The packaged app starts with the same two sample roots on every launch. Returning users start fresh, even after running the rehearsal. Opening Electron again uses its existing workspace. Only the check exercises file transfer. The app has no profile importer.
+
+## Keyboard and history
+
+Press `/` to search by key, title, status or person. Search shows the paths to matches, including folded branches. Clear the field to restore the folds. Escape returns focus to the tree. While you edit the query, the tree’s navigation shortcuts stay inactive.
+
+| Action                                         | Keys                          |
+| ---------------------------------------------- | ----------------------------- |
+| Open or close Next tasks                       | N                             |
+| Show the selected task in Outline              | Enter                         |
+| Leave Next tasks without changing the tree     | Escape                        |
+| Reset the current root’s filters               | R                             |
+| Move the selection                             | Up, Down, Home, End           |
+| Collapse or go to the parent                   | Left                          |
+| Expand or go to the first child                | Right                         |
+| Toggle or close details                        | Enter, Escape                 |
+| Scroll a long description                      | Page Up, Page Down            |
+| Follow the selected issue’s link               | O                             |
+| Filter by status or clear that filter          | S                             |
+| Show or hide links                             | L                             |
+| Switch between Outline and Graph               | G                             |
+| Switch tabs                                    | ⌘1, ⌘2                        |
+| Go back or forward                             | Alt+Left, Alt+Right or ⌘[, ⌘] |
+| Close the current tab                          | ⌘W                            |
+| Request trial edits or edit a title or summary | E                             |
+| Open the GitHub trial or disconnect            | ⌘Shift+G                      |
+| Confirm or cancel setup                        | Enter, Escape                 |
+| Open the Jira trial or disconnect              | ⌘Shift+J                      |
+| Refresh the current tree                       | ⌘R                            |
+
+Following #514 opens its details in Storage and reuses that tab if it’s open. Back and Forward restore the query, folds, selection, open description, view and scroll position. They can reopen a closed tab. Canopy keeps the last tab open. If a destination is missing or fails to load, the message appears at the bottom and the current view stays put.
+
+Descriptions use plain text, including the readable text from formatted content. Empty, pending and failed descriptions show “No description”, “Loading description…” and “Description unavailable”. These cases and partial provider results use test data only.
+
+## What the checks cover
+
+The model tests cover a 20,000-level hierarchy, overlapping pages, missing parents, duplicate keys across connections, repeated occurrences and cyclic links. The replay checks both window sizes, keyboard focus, tab history and scroll restoration. At 1000 × 650, toggling #419 moves #423 by 36 logical pixels. Moving down one row leaves #423 in place.
+
+Like the [Electron GitHub smoke test](../tools/smoke-github.mjs), the native replay checks repository boundaries, sub-issues, directed dependencies and related issues. The native trial uses two fixed issue roots. Repository-wide browsing, live pagination, provider writes and older-comment controls remain outside the trial. In the fixture, each outer array entry represents one response page. An omitted collection represents an empty result.
+
+The accessibility test inspects GPUI’s rendered tree, including the active row, level, selection, expansion, search field, tabs, relationship labels and description states. Live screen-reader checks with VoiceOver, NVDA and Orca, OS zoom and contrast settings, and reduced motion remain open. See the [paired desktop measurements](../docs/gpui-baseline.md#large-tree-interactions) and [cutover recommendation](acceptance.md#cutover-recommendation).
+
+## Toolkit scope
+
+GPUI Kit 0.13.0 supplies the application, theme, assets and search input. Its tree delegates to `gpui-base`’s `uniform_list`. Opening a body changes one row’s height, so the outline uses GPUI’s variable-height list. The graph and fixture actions are local to the sample.
+
+The lockfile pins the pre-release GPUI backend (`gpui-pre` 0.3.16). The Kit, component, assets and backend crate manifests declare Apache-2.0. Before distributing anything, review platform support, transitive dependencies, bundled asset licenses and required notices.

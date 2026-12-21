@@ -1,0 +1,826 @@
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+    Open,
+    Enable,
+    Save,
+    Cancel,
+    Discard,
+    Keep,
+    Check,
+}
+
+#[derive(Default)]
+pub(super) struct Store {
+    pub(super) enabled: bool,
+    #[cfg(feature = "pilot")]
+    account: Option<crate::accounts::Account>,
+    busy: bool,
+    pub(super) titles: BTreeMap<Identity, String>,
+    #[cfg(test)]
+    fault: Fault,
+    #[cfg(test)]
+    writes: usize,
+}
+
+#[cfg(test)]
+#[derive(Default, Clone, Copy)]
+enum Fault {
+    #[default]
+    None,
+    Denied,
+    TimeoutBefore,
+    TimeoutAfter,
+    Concurrent,
+    Unreadable,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Problem {
+    Invalid,
+    Denied,
+    Conflict(String),
+    Retry,
+    Unknown,
+}
+
+impl Store {
+    fn read<'a>(&'a self, issue: &'a Issue) -> &'a str {
+        self.titles
+            .get(&issue.identity)
+            .map_or(issue.title.as_str(), String::as_str)
+    }
+    fn save(
+        &mut self,
+        issue: &Issue,
+        original: &str,
+        value: &str,
+        check_only: bool,
+    ) -> Result<(), Problem> {
+        if !self.enabled {
+            return Err(Problem::Denied);
+        }
+        if value.trim().is_empty() || value.contains(['\n', '\r']) {
+            return Err(Problem::Invalid);
+        }
+        #[cfg(test)]
+        if matches!(self.fault, Fault::Denied) {
+            return Err(Problem::Denied);
+        }
+        #[cfg(test)]
+        if check_only && matches!(self.fault, Fault::Unreadable) {
+            return Err(Problem::Unknown);
+        }
+        let current = self.read(issue);
+        if current == value {
+            return Ok(());
+        }
+        if current != original {
+            return Err(Problem::Conflict(current.into()));
+        }
+        if check_only {
+            return Err(Problem::Retry);
+        }
+        // A missing acknowledgement cannot tell us whether the write applied.
+        match self.write(issue, value) {
+            Ok(()) | Err(Problem::Unknown) => {}
+            Err(problem) => return Err(problem),
+        }
+        #[cfg(test)]
+        if matches!(self.fault, Fault::Unreadable) {
+            return Err(Problem::Unknown);
+        }
+        match self.read(issue) {
+            title if title == value => Ok(()),
+            title if title == original => Err(Problem::Retry),
+            other => Err(Problem::Conflict(other.into())),
+        }
+    }
+
+    fn write(&mut self, issue: &Issue, value: &str) -> Result<(), Problem> {
+        #[cfg(test)]
+        {
+            self.writes += 1;
+            if matches!(self.fault, Fault::TimeoutBefore) {
+                return Err(Problem::Unknown);
+            }
+        }
+        self.titles.insert(issue.identity.clone(), value.into());
+        #[cfg(test)]
+        if matches!(self.fault, Fault::Concurrent) {
+            self.titles
+                .insert(issue.identity.clone(), "Another change".into());
+        }
+        #[cfg(test)]
+        if matches!(self.fault, Fault::TimeoutAfter | Fault::Unreadable) {
+            return Err(Problem::Unknown);
+        }
+        Ok(())
+    }
+}
+
+pub(super) enum Editor {
+    Permission,
+    Field {
+        identity: Identity,
+        original: String,
+        input: Entity<InputState>,
+        problem: Option<Problem>,
+        discard: bool,
+        close_after_discard: bool,
+    },
+}
+
+impl Desk {
+    #[cfg(feature = "pilot")]
+    pub(crate) fn allow_live_edits(&mut self, account: crate::accounts::Account) {
+        if !account.temporary {
+            self.trial.edits.account = Some(account);
+        }
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn editing(&self) -> bool {
+        self.editor.is_some() || self.trial.edits.busy
+    }
+    pub(super) fn live_edit_account(&self) -> bool {
+        #[cfg(feature = "pilot")]
+        {
+            self.trial.edits.account.is_some()
+        }
+        #[cfg(not(feature = "pilot"))]
+        {
+            false
+        }
+    }
+    #[cfg(feature = "pilot")]
+    fn finish_live_edit(
+        &mut self,
+        identity: Identity,
+        value: String,
+        result: Result<(), Problem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.trial.edits.busy = false;
+        match result {
+            Ok(()) => {
+                let titles = BTreeMap::from([(identity, value)]);
+                self.page.apply_titles(&titles);
+                for tab in self
+                    .history
+                    .iter_mut()
+                    .chain(&mut self.forward)
+                    .chain(self.saved.values_mut())
+                {
+                    tab.page.apply_titles(&titles);
+                }
+                self.page.reconcile();
+                self.refresh(Some(self.list.logical_scroll_top()));
+                self.editor = None;
+                self.notice = Some("Saved and verified");
+            }
+            Err(reason) => {
+                if let Some(Editor::Field { problem, .. }) = &mut self.editor {
+                    *problem = Some(reason);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn request_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.trial.edits.busy {
+            return false;
+        }
+        let Some(Editor::Field {
+            input,
+            original,
+            discard,
+            close_after_discard,
+            ..
+        }) = &mut self.editor
+        else {
+            return true;
+        };
+        if input.read(cx).value().as_ref() == original {
+            return true;
+        }
+        *discard = true;
+        *close_after_discard = true;
+        self.focus.focus(w, cx);
+        cx.notify();
+        false
+    }
+
+    pub(super) fn editable(&self) -> bool {
+        (self.trial.can_edit()
+            || (self.live_edit_account()
+                && self.trial.stale.is_none()
+                && self.trial.pending.is_none()))
+            && self.page.completeness() == Completeness::Complete
+            && self
+                .rows
+                .iter()
+                .any(|r| r.id == self.page.selected && r.relation.is_none())
+    }
+    pub(super) fn edit_action(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
+        use self::Action::*;
+        if self.trial.edits.busy {
+            return;
+        }
+        let eligible = self.editable();
+        let issue = self.page.issue(self.page.selected);
+        match action {
+            Open if eligible && self.editor.is_none() => {
+                if self.trial.edits.enabled {
+                    let input =
+                        cx.new(|cx| InputState::new(w, cx).default_value(issue.title.clone()));
+                    input.update(cx, |i, cx| {
+                        i.focus(w, cx);
+                        i.select_all(w, cx);
+                    });
+                    self.editor = Some(Editor::Field {
+                        identity: issue.identity,
+                        original: issue.title,
+                        input,
+                        problem: None,
+                        discard: false,
+                        close_after_discard: false,
+                    });
+                } else {
+                    self.editor = Some(Editor::Permission);
+                    self.focus.focus(w, cx);
+                }
+            }
+            Enable if eligible && matches!(self.editor, Some(Editor::Permission)) => {
+                self.trial.edits.enabled = true;
+                self.editor = None;
+                self.notice = Some("Edits enabled for this session. Press E to edit.");
+                self.focus.focus(w, cx);
+            }
+            Cancel | Keep | Discard => {
+                match &mut self.editor {
+                    Some(Editor::Permission) if matches!(action, Cancel) => {}
+                    Some(Editor::Field {
+                        original,
+                        input,
+                        discard,
+                        close_after_discard,
+                        ..
+                    }) => {
+                        if *discard && !matches!(action, Discard) {
+                            *discard = false;
+                            *close_after_discard = false;
+                            input.update(cx, |i, cx| i.focus(w, cx));
+                            cx.notify();
+                            return;
+                        }
+                        if *discard && *close_after_discard {
+                            self.editor = None;
+                            w.remove_window();
+                            return;
+                        }
+                        if !*discard {
+                            if !matches!(action, Cancel) {
+                                return;
+                            }
+                            if input.read(cx).value().as_ref() != original {
+                                *discard = true;
+                                self.focus.focus(w, cx);
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
+                    _ => return,
+                }
+                self.editor = None;
+                self.focus.focus(w, cx);
+            }
+            Save | Check => {
+                let Some(Editor::Field {
+                    identity,
+                    original,
+                    input,
+                    problem,
+                    discard: false,
+                    ..
+                }) = &mut self.editor
+                else {
+                    return;
+                };
+                if matches!(problem, Some(Problem::Unknown)) != matches!(action, Check) {
+                    return;
+                }
+                let value = input.read(cx).value().to_string();
+                #[cfg(feature = "pilot")]
+                if eligible && issue.identity == *identity {
+                    if let Some(account) = self.trial.edits.account.clone() {
+                        if value.trim().is_empty() || value.contains(['\n', '\r']) {
+                            *problem = Some(Problem::Invalid);
+                            cx.notify();
+                            return;
+                        }
+                        let identity = identity.clone();
+                        let original = original.clone();
+                        let check_only = matches!(action, Check);
+                        self.trial.edits.busy = true;
+                        let read = cx.background_spawn(async move {
+                            let result = account.edit_title(&issue, &original, &value, check_only);
+                            (identity, value, result)
+                        });
+                        cx.spawn_in(w, async move |this, cx| {
+                            let (identity, value, result) = read.await;
+                            let _ = this.update_in(cx, |s, w, cx| {
+                                s.finish_live_edit(identity, value, result, cx);
+                                s.focus.focus(w, cx);
+                            });
+                        })
+                        .detach();
+                        cx.notify();
+                        return;
+                    }
+                }
+                let result = if !eligible || issue.identity != *identity {
+                    Err(Problem::Denied)
+                } else {
+                    self.trial
+                        .edits
+                        .save(&issue, original, &value, matches!(action, Check))
+                };
+                match result {
+                    Ok(()) => {
+                        let mut page = self.page.clone();
+                        page.apply_titles(&self.trial.edits.titles);
+                        self.apply_trial_page(&page);
+                        self.editor = None;
+                        self.notice = Some("Saved in this trial");
+                        self.focus.focus(w, cx);
+                    }
+                    Err(reason) => {
+                        if reason == Problem::Unknown {
+                            self.focus.focus(w, cx);
+                        }
+                        *problem = Some(reason);
+                    }
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use self::Action::*;
+        use DeskAction::Edit;
+        let issue = self.page.issue(self.page.selected);
+        let field = if issue.identity.project.connection.provider == Provider::Jira {
+            "Summary"
+        } else {
+            "Title"
+        };
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .max_w(px(620.))
+            .p(px(24.))
+            .rounded(px(10.))
+            .bg(rgb(PANEL));
+        let mut buttons = bar().justify_end();
+        let (heading, primary, secondary) = match self.editor.as_ref().unwrap() {
+            Editor::Permission => {
+                let prompt = if self.live_edit_account() {
+                    #[cfg(feature = "pilot")]
+                    {
+                        let account = self.trial.edits.account.as_ref().unwrap();
+                        format!(
+                            "Enable editing for {} in {}? Save updates the issue on the provider. Returning to Accounts or closing the window turns editing off.",
+                            account.label,
+                            if account.credentials.provider == "github" {
+                                account.credentials.repositories.join(", ")
+                            } else {
+                                account.credentials.site.clone()
+                            }
+                        )
+                    }
+                    #[cfg(not(feature = "pilot"))]
+                    {
+                        String::new()
+                    }
+                } else {
+                    "Only the current trial changes. Disconnecting clears edits to titles and summaries.".to_owned()
+                };
+                panel = panel.child(
+                    text(prompt.clone(), SOFT, 14.)
+                        .id("edit-scope")
+                        .role(Role::Paragraph)
+                        .aria_label(prompt),
+                );
+                (
+                    if self.live_edit_account() {
+                        "Enable edits?"
+                    } else {
+                        "Enable trial edits?"
+                    }
+                    .to_owned(),
+                    ("Enable", Enable),
+                    ("Cancel", Cancel),
+                )
+            }
+            Editor::Field {
+                discard: true,
+                close_after_discard,
+                ..
+            } => {
+                panel = panel.child(text("Your unsaved text will be lost.", SOFT, 14.));
+                (
+                    if *close_after_discard {
+                        "Discard changes and close?"
+                    } else {
+                        "Discard changes?"
+                    }
+                    .into(),
+                    ("Discard", Discard),
+                    ("Keep editing", Keep),
+                )
+            }
+            Editor::Field {
+                input,
+                problem,
+                original,
+                ..
+            } => {
+                let waiting = matches!(problem, Some(Problem::Unknown));
+                panel = panel.child(text(format!("Before: {original}"), SOFT, 13.));
+                if self.trial.edits.busy {
+                    panel = panel.child(text("Saving or checking…", SOFT, 13.));
+                }
+                panel = panel.child(text(format!("New {field}"), SOFT, 13.)).child(
+                    Input::new(input)
+                        .aria_label(field)
+                        .disabled(waiting || self.trial.edits.busy),
+                );
+                if let Some(problem) = problem {
+                    let message = match problem {
+                        Problem::Invalid => {
+                            format!(
+                                "Enter a single-line {} of 1–{} characters.",
+                                field.to_lowercase(),
+                                if field == "Title" { 256 } else { 255 }
+                            )
+                        }
+                        Problem::Denied => "Edit access unavailable. Cancel and reconnect.".into(),
+                        Problem::Conflict(current) => {
+                            format!("Changed during editing. Current value: {current}")
+                        }
+                        Problem::Retry => "Change was not saved. You can retry.".into(),
+                        Problem::Unknown => "Save unconfirmed. Check before retrying.".into(),
+                    };
+                    panel = panel.child(
+                        text(message.clone(), 0xffac79, 13.)
+                            .id("edit-error")
+                            .role(Role::Alert)
+                            .aria_label(message),
+                    );
+                }
+                (
+                    format!(
+                        "{}   ·   {}",
+                        issue.key,
+                        if self.live_edit_account() {
+                            "Live account"
+                        } else {
+                            "Offline trial"
+                        }
+                    ),
+                    if waiting {
+                        ("Check", Check)
+                    } else if matches!(problem, Some(Problem::Retry)) {
+                        ("Retry", Save)
+                    } else {
+                        ("Save", Save)
+                    },
+                    ("Cancel", Cancel),
+                )
+            }
+        };
+        buttons = buttons
+            .child(self.btn("secondary", secondary.0, Edit(secondary.1), SOFT, cx))
+            .child(
+                self.btn("primary", primary.0, Edit(primary.1), TEAL, cx)
+                    .bg(rgb(EDGE)),
+            );
+        div()
+            .id("edit-panel")
+            .overflow_y_scroll()
+            .role(Role::Dialog)
+            .aria_label(heading.clone())
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .items_center()
+            .bg(rgb(BG))
+            .text_color(rgb(INK))
+            .text_size(px(14.))
+            .line_height(px(21.))
+            .p(px(18.))
+            .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                if e.is_held {
+                    return;
+                }
+                let action = match e.keystroke.key.as_str() {
+                    "escape" => secondary.1,
+                    "enter" => primary.1,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                w.prevent_default();
+                s.edit_action(action, w, cx);
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(620.))
+                    .mb(px(14.))
+                    .child(text(heading, INK, 18.).font_weight(FontWeight::SEMIBOLD)),
+            )
+            .child(panel.child(buttons))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Desk, DeskAction, Editor, Fault, Problem, Store};
+    use crate::model::Page;
+    use gpui_kit::{AppContext, TestAppContext, VisualTestContext, base, px, size};
+
+    #[cfg(feature = "pilot")]
+    #[gpui_kit::test]
+    fn saved_account_edit_permission_and_readback(cx: &mut TestAppContext) {
+        use crate::{
+            accounts::{Account, Credentials},
+            model::Provider,
+            pilot::Session,
+        };
+        cx.update(gpui_kit::init);
+        let mut entity = None;
+        let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+            let view = cx.new(|cx| {
+                Desk::pilot(
+                    w,
+                    cx,
+                    (
+                        Session::new(|| panic!("unexpected provider request")),
+                        Provider::Github,
+                        Page::new(419),
+                    ),
+                )
+            });
+            entity = Some(view.clone());
+            base::Root::new(view, w, cx)
+        });
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        v.update(|w, cx| {
+            entity.unwrap().update(cx, |s, cx| {
+                let mut account = Account {
+                    credentials: Credentials {
+                        provider: "github".into(),
+                        repositories: vec!["team/relay".into()],
+                        ..Default::default()
+                    },
+                    id: "123".into(),
+                    label: "Offline".into(),
+                    temporary: true,
+                };
+                s.allow_live_edits(account.clone());
+                s.edit_action(Action::Open, w, cx);
+                assert!(s.editor.is_none());
+                account.temporary = false;
+                s.allow_live_edits(account);
+                s.edit_action(Action::Open, w, cx);
+                assert!(matches!(s.editor, Some(Editor::Permission)));
+                s.edit_action(Action::Enable, w, cx);
+                s.edit_action(Action::Open, w, cx);
+                let Some(Editor::Field {
+                    input,
+                    identity,
+                    original,
+                    ..
+                }) = &s.editor
+                else {
+                    panic!("expected a title field")
+                };
+                let (id, original) = (identity.clone(), original.clone());
+                let draft = "Revised title".to_string();
+                input.update(cx, |i, cx| i.set_value(draft.clone(), w, cx));
+                s.finish_live_edit(
+                    id.clone(),
+                    draft.clone(),
+                    Err(Problem::Conflict("Another title".into())),
+                    cx,
+                );
+                let Some(Editor::Field {
+                    input,
+                    problem: Some(Problem::Conflict(current)),
+                    ..
+                }) = &s.editor
+                else {
+                    panic!("missing conflict")
+                };
+                assert_eq!(current, "Another title");
+                assert_eq!(input.read(cx).value().as_ref(), draft);
+                assert_eq!(s.page.issue(419).title, original);
+                s.finish_live_edit(id, draft.clone(), Ok(()), cx);
+                assert!(s.editor.is_none());
+                assert_eq!(s.page.issue(419).title, draft);
+            })
+        });
+    }
+
+    #[test]
+    fn only_retry_confirmed_non_writes() {
+        let issue = Page::new(419).issue(419);
+        let mut store = Store::default();
+        let attempt = |s: &mut Store, check| s.save(&issue, &issue.title, "Updated", check);
+        assert_eq!(attempt(&mut store, false), Err(Problem::Denied));
+        store.enabled = true;
+        for invalid in [" ", "abc\ndef", "a\rb"] {
+            assert_eq!(
+                store.save(&issue, &issue.title, invalid, false),
+                Err(Problem::Invalid)
+            );
+        }
+        store.fault = Fault::Denied;
+        assert_eq!(attempt(&mut store, false), Err(Problem::Denied));
+        assert_eq!(store.writes, 0);
+        store.fault = Fault::TimeoutBefore;
+        assert_eq!(attempt(&mut store, false), Err(Problem::Retry));
+        assert_eq!(attempt(&mut store, true), Err(Problem::Retry));
+        assert_eq!(store.writes, 1);
+        assert!(store.titles.is_empty());
+        store.fault = Fault::TimeoutAfter;
+        assert_eq!(attempt(&mut store, false), Ok(()));
+        assert_eq!(attempt(&mut store, false), Ok(()));
+        assert_eq!(store.writes, 2);
+        assert_eq!(store.read(&issue), "Updated");
+        for other in [
+            crate::jira::load().unwrap().issue(419),
+            crate::github::Replay::new().load().unwrap().issue(419),
+        ] {
+            assert_eq!(store.read(&other), other.title);
+        }
+        store.titles.clear();
+        store.fault = Fault::Concurrent;
+        assert_eq!(
+            attempt(&mut store, false),
+            Err(Problem::Conflict("Another change".into()))
+        );
+        assert_eq!(
+            attempt(&mut store, false),
+            Err(Problem::Conflict("Another change".into()))
+        );
+        assert_eq!(store.writes, 3);
+    }
+
+    #[gpui_kit::test]
+    fn permission_discard_conflict_and_reconciliation(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut desk = None;
+        let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
+            let view = cx.new(|cx| Desk::new(w, cx));
+            desk = Some(view.clone());
+            base::Root::new(view, w, cx)
+        });
+        let desk = desk.unwrap();
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        v.simulate_accessibility_activation();
+        v.simulate_keystrokes("cmd-shift-g enter");
+        v.run_until_parked();
+        v.simulate_keystrokes("e enter e");
+        v.run_until_parked();
+        v.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+            let tree = w.debug_a11y_tree_json().unwrap();
+            assert!(tree.contains("TextInput") && tree.contains("Title"));
+            desk.update(cx, |s, cx| {
+                let Some(Editor::Field { input, .. }) = &s.editor else {
+                    panic!("field missing")
+                };
+                let input = input.clone();
+                input.update(cx, |i, cx| i.set_value("Trial change", w, cx));
+                s.trial.edits.busy = true;
+                assert!(!s.request_close(w, cx));
+                s.edit_action(Action::Save, w, cx);
+                s.edit_action(Action::Cancel, w, cx);
+                assert!(s.editor.is_some());
+                assert_eq!(s.trial.edits.writes, 0);
+                s.trial.edits.busy = false;
+                let id = s.page.issue(419).identity;
+                s.edit_action(Action::Discard, w, cx);
+                assert!(s.editor.is_some());
+                s.edit_action(Action::Cancel, w, cx);
+                assert!(matches!(
+                    s.editor,
+                    Some(Editor::Field { discard: true, .. })
+                ));
+                s.edit_action(Action::Save, w, cx);
+                assert_eq!(s.trial.edits.writes, 0);
+                s.edit_action(Action::Keep, w, cx);
+                assert_eq!(input.read(cx).value().as_ref(), "Trial change");
+                let other = s.page.issue(402).identity;
+                s.trial
+                    .edits
+                    .titles
+                    .insert(other.clone(), s.page.issue(419).title);
+                s.page.selected = 402;
+                s.edit_action(Action::Save, w, cx);
+                assert_eq!(s.trial.edits.writes, 0);
+                assert!(matches!(
+                    s.editor,
+                    Some(Editor::Field {
+                        problem: Some(Problem::Denied),
+                        ..
+                    })
+                ));
+                s.trial.edits.titles.remove(&other);
+                s.page.selected = 419;
+                s.trial
+                    .edits
+                    .titles
+                    .insert(id.clone(), "Conflicting refresh".into());
+                s.edit_action(Action::Save, w, cx);
+                let Some(Editor::Field {
+                    problem: Some(Problem::Conflict(title)),
+                    ..
+                }) = &s.editor
+                else {
+                    panic!("expected conflict")
+                };
+                assert_eq!(title, "Conflicting refresh");
+                assert_eq!(input.read(cx).value().as_ref(), "Trial change");
+                assert_eq!(s.trial.edits.writes, 0);
+                s.do_it(DeskAction::Disconnect, w, cx);
+                assert!(s.trial.connected());
+                s.trial.edits.titles.remove(&id);
+                s.trial.stale = Some("Stale");
+                s.edit_action(Action::Save, w, cx);
+                assert!(matches!(
+                    &s.editor,
+                    Some(Editor::Field {
+                        problem: Some(Problem::Denied),
+                        ..
+                    })
+                ));
+                assert_eq!(s.trial.edits.writes, 0);
+                s.trial.stale = None;
+                s.trial.edits.fault = Fault::Unreadable;
+                s.edit_action(Action::Save, w, cx);
+                assert!(matches!(
+                    &s.editor,
+                    Some(Editor::Field {
+                        problem: Some(Problem::Unknown),
+                        ..
+                    })
+                ));
+                assert_ne!(s.page.issue(419).title, "Trial change");
+                s.edit_action(Action::Check, w, cx);
+                assert!(s.editor.is_some());
+                s.trial.edits.fault = Fault::None;
+                s.edit_action(Action::Save, w, cx);
+                assert!(s.editor.is_some());
+                s.edit_action(Action::Check, w, cx);
+                assert_eq!(s.trial.edits.writes, 1);
+                assert!(s.editor.is_none());
+                assert_eq!(s.page.issue(419).title, "Trial change");
+                s.do_it(DeskAction::Tab(500), w, cx);
+                s.do_it(DeskAction::Back, w, cx);
+                s.edit_action(Action::Open, w, cx);
+                let Some(Editor::Field { input, .. }) = &s.editor else {
+                    panic!()
+                };
+                assert_eq!(input.read(cx).value().as_ref(), "Trial change");
+                input.update(cx, |i, cx| i.set_value("Fresh", w, cx));
+                s.edit_action(Action::Save, w, cx);
+                s.do_it(DeskAction::Forward, w, cx);
+                assert_eq!(s.page.issue(419).title, "Fresh");
+                s.do_it(DeskAction::Back, w, cx);
+                s.edit_action(Action::Open, w, cx);
+                s.edit_action(Action::Cancel, w, cx);
+                assert!(s.editor.is_none());
+                let linked = s.page.links_for(419)[0].0;
+                s.do_it(DeskAction::Move(linked), w, cx);
+                s.edit_action(Action::Open, w, cx);
+                assert!(s.editor.is_none());
+                s.do_it(DeskAction::Disconnect, w, cx);
+                assert!(s.trial.edits.titles.is_empty() && !s.trial.edits.enabled);
+                assert_eq!(s.page.issue(419).title, "Recover interrupted transfers");
+            });
+        });
+    }
+}
