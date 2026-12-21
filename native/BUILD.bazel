@@ -1,35 +1,36 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load(":cargo.bzl", "cargo_script")
 
-sh_binary(
+cargo_script(
     name = "check",
-    srcs = ["check.sh"],
+    script = "check.sh",
     args = ["$(rootpath //:profile_recovery)", "$(rootpath //:offline_workflow)", "$(rootpath //:pilot_provider_checks)"],
     data = ["//:profile_recovery", "//:offline_workflow", "//:pilot_provider_checks"],
 )
 
-sh_binary(
+cargo_script(
     name = "package",
-    srcs = ["package.sh"],
+    script = "package.sh",
 )
 
-sh_binary(
+cargo_script(
     name = "compare",
-    srcs = ["compare.sh"],
+    script = "compare.sh",
     args = ["$(rootpath //:compare_models)"],
     data = ["//:compare_models"],
 )
 
-sh_binary(
+cargo_script(
     name = "footprint",
-    srcs = ["package-pair.sh"],
+    script = "package-pair.sh",
     args = ["$(rootpath //:footprint_bundles)", "footprint"],
     data = ["//:footprint_bundles"],
 )
 
-sh_binary(
+cargo_script(
     name = "prepare-review",
-    srcs = ["package-pair.sh"],
+    script = "package-pair.sh",
     args = ["$(rootpath //:review_bundles)", "review", "$(rootpath //:offline_workflow)", "$(rootpath //:large_review)"],
     data = ["//:review_bundles", "//:offline_workflow", "//:large_review"],
 )
@@ -52,16 +53,16 @@ alias(
     actual = "//:measure_review",
 )
 
-sh_binary(
+cargo_script(
     name = "check-live",
-    srcs = ["check-live.sh"],
+    script = "check-live.sh",
     args = ["$(rootpath //:jira_read)"],
     data = ["//:jira_read"],
 )
 
-sh_binary(
+cargo_script(
     name = "pilot",
-    srcs = ["pilot.sh"],
+    script = "pilot.sh",
     args = ["$(rootpath //:jira_pilot)", "$(rootpath //:account_reader)"],
     data = ["//:jira_pilot", "//:account_reader"],
 )
@@ -74,9 +75,9 @@ alias(
     }),
 )
 
-sh_binary(
+cargo_script(
     name = "package-pilot",
-    srcs = ["package-pilot.sh"],
+    script = "package-pilot.sh",
     args = ["$(rootpath :pilot_node)"],
     data = [":pilot_node", "//:node_modules/esbuild"],
 )

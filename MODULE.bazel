@@ -1,9 +1,10 @@
 module(name = "canopy", version = "0.1.0")
 
 bazel_dep(name = "aspect_rules_js", version = "3.3.1")
-bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_nodejs", version = "6.7.3")
-bazel_dep(name = "rules_shell", version = "0.4.1")
+bazel_dep(name = "rules_rust", version = "0.76.1")
+bazel_dep(name = "rules_shell", version = "0.6.1")
 
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = "22.16.0")
@@ -21,3 +22,7 @@ npm.npm_translate_lock(
     verify_node_modules_ignored = "//:.bazelignore",
 )
 use_repo(npm, "npm")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
+rust.host_tools(name = "canopy_rust", version = "1.100.1")
+use_repo(rust, "canopy_rust")

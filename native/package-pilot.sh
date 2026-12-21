@@ -28,9 +28,9 @@ case "$(uname -sm)" in
   "Linux x86_64") name=canopy-pilot; entry=/bin/canopy-pilot ;;
   *) echo "Canopy Pilot requires macOS arm64 or Linux x86_64" >&2; exit 1 ;;
 esac
-export CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target"
+export CARGO_TARGET_DIR="$PWD/target"
 step=build
-cargo build --locked --offline --release --features pilot --bin canopy >&2
+cargo build --locked --release --features pilot --bin canopy >&2
 mkdir -p "$CARGO_TARGET_DIR"
 stage=$(mktemp -d "$CARGO_TARGET_DIR/package-pilot.XXXXXX")
 bundle="$stage/$name"

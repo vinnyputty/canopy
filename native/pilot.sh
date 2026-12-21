@@ -18,7 +18,7 @@ finish() {
 trap finish EXIT
 cd "$BUILD_WORKSPACE_DIRECTORY/native"
 export CARGO_TARGET_DIR="$PWD/target"
-cargo build --locked --offline --release --features pilot --bin canopy
+cargo build --locked --release --features pilot --bin canopy
 step=packaging
 if [[ $(uname -s) == Linux ]]; then
   step="provider read or window startup"

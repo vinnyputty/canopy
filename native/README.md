@@ -12,7 +12,7 @@ For an approved exclusive session, the [live desktop comparison](../docs/gpui-ba
 
 ## Run from the repository root
 
-Use Bazelisk, Rust with Cargo (tested with 1.100.1), and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The offscreen check needs a Metal-capable Mac. Bazel launches the local tools. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
+Use Bazelisk and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The build scripts need `realpath` on your `PATH`. Run `command -v realpath` to check. The offscreen check needs a Metal-capable Mac. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
 
 ```sh
 bazel run //native:check
@@ -21,7 +21,7 @@ bazel run //native:package
 
 The check rehearses profile recovery and disposable macOS bundle replacement, runs the model, provider, connection and accessibility tests in release mode, prints a new screenshot directory and replays clicks and keystrokes offscreen. Look for `Profile recovery passed`, `Bundle rehearsal passed`, `Native interactions passed` and `Offline workflow passed`. The package command builds the release sample without capture support, creates and verifies an ad hoc signature and prints the path to a fresh `Canopy.app`. Open that path in Finder to explore the fixture. The app runs offline. It is for local use only.
 
-Both commands exit zero on success. A missing tool or failed step prints a diagnostic and exits nonzero. For `cargo: command not found`, put the Rust toolchain’s bin directory on your PATH. If a download fails, restore network access and retry. After both builds have populated the caches, set `CARGO_NET_OFFLINE=true` to prevent Cargo network access. Bazel has its own cache. Delete `native/target/` to discard the local builds and generated captures.
+Both commands exit zero on success. A missing tool or failed step prints a diagnostic and exits nonzero. If a download fails, restore network access and retry. After both builds have populated the caches, set `CARGO_NET_OFFLINE=true` to prevent Cargo network access. Bazel has its own cache. Delete `native/target/` to discard the local builds and generated captures.
 
 Choose **Help** or press H in Outline for offline setup and a diagnostics preview. Use Electron for `--canopy-open`. See [desktop behavior and release support](desktop.md) for the close prompt, bundle rehearsal and platform limits.
 
@@ -50,7 +50,7 @@ See the [workspace and triage decisions](workspace.md) for what carries over fro
 
 ## Run the local pilot
 
-On Apple Silicon or x86-64 Linux, follow the [platform setup](evaluation.md) and run the offline check once to prepare the Rust dependencies. Quit any running pilot, then run this command from the repository root.
+On Apple Silicon or x86-64 Linux, follow the [platform setup](evaluation.md) before building. Bazel supplies Rust and Cargo. The first build needs network access. Quit any running pilot, then run this command from the repository root.
 
 ```sh
 bazel run //native:package-pilot
@@ -64,7 +64,7 @@ The app shares saved accounts and workspaces with `bazel run //native:pilot`. Us
 
 ## Manage pilot accounts
 
-On either [supported pilot platform](evaluation.md), run the offline check once to prepare the build. Then open **Accounts**.
+On either [supported pilot platform](evaluation.md), run this command to open **Accounts**.
 
 ```sh
 bazel run //native:pilot
@@ -103,7 +103,7 @@ If access is denied, use **Reconnect** with a token that can edit the issue. If 
 
 ## Open a live tree
 
-Run one command at a time on an unlocked Mac. The pilot builds from the local Cargo cache, verifies a temporary Canopy Pilot app and opens one root with its descendants. It uses the GitHub CLI login or a temporary Jira token and keeps the tree in memory. The [offline check](#run-from-the-repository-root) prepares the Rust dependencies.
+Run one command at a time on an unlocked Mac. The command builds and verifies a temporary Canopy Pilot app and opens one root with its descendants. It uses the GitHub CLI login or a temporary Jira token and keeps the tree in memory.
 
 For GitHub, use the repository and root issue number.
 
