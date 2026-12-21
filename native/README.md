@@ -12,7 +12,7 @@ For an approved exclusive session, the [live desktop comparison](../docs/gpui-ba
 
 ## Run from the repository root
 
-Use Bazelisk and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The offscreen check needs a Metal-capable Mac. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
+Use Bazelisk and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The build scripts need `realpath` on your `PATH`. Run `command -v realpath` to check. The offscreen check needs a Metal-capable Mac. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
 
 ```sh
 bazel run //native:check
