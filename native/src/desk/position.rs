@@ -145,7 +145,104 @@ impl Position {
     }
 }
 
+/// What to show in a tree that is opened from outside the window.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Goal {
+    Issue(String),
+    Search(String),
+}
+
+impl Goal {
+    pub(crate) fn is_in(&self, page: &Page) -> bool {
+        self.find(page).is_some()
+    }
+    fn find(&self, page: &Page) -> Option<Id> {
+        let Self::Issue(key) = self else {
+            return Some(page.root);
+        };
+        occurrences(page)
+            .into_iter()
+            .find(|(_, found)| found.relation.is_none() && found.key.eq_ignore_ascii_case(key))
+            .map(|(id, _)| id)
+    }
+    /// Keeps the tab's search unless it hides the issue.
+    fn apply(&self, page: &mut Page) -> bool {
+        let Some(id) = self.find(page) else {
+            return false;
+        };
+        if let Self::Search(query) = self {
+            page.search(query.clone());
+            return true;
+        }
+        for parent in page.ancestors(id).unwrap_or_default() {
+            page.folded.remove(&parent);
+        }
+        if !page.rows().iter().any(|row| row.id == id) {
+            page.query.clear();
+        }
+        page.selected = id;
+        true
+    }
+}
+
 impl Desk {
+    #[cfg(test)]
+    pub(crate) fn place(&self) -> (String, String) {
+        let key = |id| self.page.issue(id).key;
+        (key(self.page.root), key(self.page.selected))
+    }
+    pub(crate) fn has_root(&self, root: &str) -> bool {
+        let (tabs, _) = self.capture();
+        tabs.iter().any(|tab| tab.root.eq_ignore_ascii_case(root))
+    }
+    /// Shows `goal` in the tab of `root`, or in a new tab with the `loaded` tree. Changes nothing
+    /// and returns false when the tree does not contain it.
+    pub(crate) fn show(
+        &mut self,
+        root: &str,
+        goal: &Goal,
+        loaded: Option<Page>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let saved = self
+            .tabs
+            .iter()
+            .filter_map(|id| self.saved.get(id).cloned());
+        let open = std::iter::once(self.snapshot())
+            .chain(saved)
+            .find(|tab| tab.page.issue(tab.page.root).key.eq_ignore_ascii_case(root));
+        let added = loaded
+            .filter(|page| !self.tabs.contains(&page.root))
+            .map(|page| Snapshot {
+                page,
+                top: ListOffset::default(),
+                pan: Point::default(),
+                body: Point::default(),
+                graph: self.graph,
+            });
+        let Some(mut view) = open.or(added) else {
+            return false;
+        };
+        if !goal.apply(&mut view.page) {
+            return false;
+        }
+        let selected = view.page.selected;
+        view.top = ListOffset {
+            item_ix: view
+                .page
+                .rows()
+                .iter()
+                .position(|row| row.id == selected)
+                .unwrap_or(0),
+            offset_in_item: px(0.),
+        };
+        self.cancel_follow();
+        self.tasks = None;
+        self.help = false;
+        self.open_link(selected, view, w, cx);
+        true
+    }
     pub(crate) fn capture(&self) -> (Vec<Position>, usize) {
         let active = self
             .tabs

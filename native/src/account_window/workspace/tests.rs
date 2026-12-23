@@ -61,6 +61,7 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
                         Page::new(419),
                     ))
                 },
+                ..Services::default()
             };
             s
         });
@@ -555,6 +556,9 @@ fn damaged_pilot_file_blocks_saving_until_it_is_moved() {
         std::fs::write(&pilot, &bytes).unwrap();
         assert_eq!(save(&mut store), Err(super::COPIED));
         assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+        // Saving the same thing again keeps failing, so nothing may offer to.
+        let again = save(&mut store).unwrap_err();
+        assert!(!super::can_retry(super::COPIED) && !super::can_retry(again));
         assert!(opened(&profile).get(&account("alpha")).is_some());
     }
     let home = Home::new();

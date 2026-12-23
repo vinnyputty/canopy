@@ -6,9 +6,15 @@ mod account_store;
 pub mod account_window;
 #[cfg(feature = "pilot")]
 mod accounts;
+#[cfg(feature = "pilot")]
+mod app;
 mod desk;
 pub mod desktop;
 mod github;
+#[cfg(feature = "pilot")]
+mod handoff;
+#[cfg(feature = "pilot")]
+mod instance;
 mod jira;
 #[cfg(feature = "pilot")]
 mod live;
@@ -16,7 +22,13 @@ pub mod model;
 #[cfg(feature = "pilot")]
 pub mod pilot;
 #[cfg(feature = "pilot")]
+mod placement;
+#[cfg(feature = "pilot")]
 mod profile;
+#[cfg(feature = "pilot")]
+mod system;
+#[cfg(all(target_os = "linux", feature = "pilot"))]
+mod x11;
 
 fn main() -> std::process::ExitCode {
     desktop::launch(

@@ -23,7 +23,7 @@ The check rehearses profile recovery and disposable macOS bundle replacement, ru
 
 Both commands exit zero on success. A missing tool or failed step prints a diagnostic and exits nonzero. If a download fails, restore network access and retry. After both builds have populated the caches, set `CARGO_NET_OFFLINE=true` to prevent Cargo network access. Bazel has its own cache. Delete `native/target/` to discard the local builds and generated captures.
 
-Choose **Help** or press H in Outline for offline setup and a diagnostics preview. Use Electron for `--canopy-open`. See [desktop behavior and release support](desktop.md) for the close prompt, bundle rehearsal and platform limits.
+Choose **Help** or press H in Outline for offline setup and a diagnostics preview. The sample refuses `--canopy-open`. Use the [pilot](#open-the-pilot-from-a-terminal) or Electron. See [desktop behavior and release support](desktop.md) for the close prompt, bundle rehearsal and platform limits.
 
 ### What CI covers
 
@@ -90,7 +90,7 @@ Select an account, enter an issue and choose **Open**. Use `team/relay#419` (or 
 
 Back in the account list, press ↑ or ↓ to move between accounts, then Enter to go to the issue field. Type an issue and press Enter to open it. Changing accounts or pressing Enter on one clears the issue you typed.
 
-**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs and its saved views. Revoke tokens separately at the provider. Closing the window discards session connections and issues, and for a Bazel launch prints `Live pilot closed` (exit 0). A startup failure names the step and exits nonzero.
+**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs and its saved views. Revoke tokens separately at the provider. Closing the window discards session connections and issues. A Bazel launch then exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
 On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot keeps issues in memory and excludes credentials from diagnostics and portable backups. It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
 
@@ -105,6 +105,78 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 - Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
 
 When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. The file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+
+### Open the pilot from a terminal
+
+Each profile has one open window. Opening the pilot again brings that window to the front, or restores it if it's minimized. The second launch changes nothing in the profile. [Separate profiles](#use-a-separate-profile) run side by side.
+
+```text
+$ bazel run //native:pilot
+Canopy Pilot is already open. Switched to its window.
+```
+
+On Wayland the system decides whether an app may come to the front. It may mark the window as wanting attention instead.
+
+Add `--canopy-open` to go straight to an issue or saved view, whether or not the pilot is open.
+
+```sh
+bazel run //native:pilot -- --canopy-open 'canopy://handoff/view?view=triage'
+```
+
+See [opening an issue or saved view in the pilot](../docs/work-handoff.md#use-canopy-pilot) for the full format. If you're editing a title or summary, or start to while the issue is loading, the pilot waits for you to finish. It gives up 60 seconds after you ran the command and says it couldn't open it.
+
+| What you see                                                                                                                              | What happened                                                                                                                                                                       | Exit code |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `Canopy Pilot is already open. Switched to its window.`                                                                                   | The open window took the request. If the issue or view can't be found, the window says so.                                                                                          | 0         |
+| `Canopy could not open the command. Use an existing connection, confirmed issue root or saved view and try again.`                        | The command isn't one the pilot accepts, or 16 others are waiting. The open window shows the same message. With no window open, the pilot opens normally and exits 0 when you quit. | 2         |
+| `Canopy Pilot is already open for this profile but didn't answer, so nothing was opened. Switch to its window, or quit it and try again.` | The open window didn't respond within a few seconds.                                                                                                                                | 1         |
+| `Canopy Pilot is still closing for this profile. Wait a moment and try again.`                                                            | The window was on its way out, or was finishing a save before quitting. The command keeps trying for a few seconds and opens the pilot itself if the window goes in time.           | 1         |
+
+After an exit code of 2, Bazel launches add `Nothing was opened. The reason is above.`
+
+If the pilot can't set up the folder that later launches use to find it, it still opens and says so in the terminal:
+
+```text
+Canopy Pilot can't use the folder /Users/you/Library/Application Support/Canopy Native/instance, so opening it again won't switch to this window. Everything else works. To fix this, quit, move that folder somewhere else, then open Canopy Pilot again.
+```
+
+[Opening one tree from the command line](#open-a-live-tree) always gets its own window. It doesn't use your saved workspace, so it works while the pilot is open.
+
+### Quit the pilot
+
+Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl-Q on Linux) all save your tabs first. The pilot asks before it quits in these cases:
+
+| The window says                 | Your choices                                                                 |
+| ------------------------------- | ---------------------------------------------------------------------------- |
+| `Save changes before quitting?` | **Keep editing**, **Discard and quit**, **Save and quit**                    |
+| `Quit without this change?`     | **Keep editing**, **Discard and quit**                                       |
+| `Finishing a save`              | **Keep open**, or wait and the pilot quits on its own                        |
+| `Your tabs aren't saved`        | **Keep open**, **Quit without saving**, and **Try again** if that could help |
+
+`Quit without this change?` appears when a title or summary can't be saved, or when an earlier save couldn't be confirmed. Choose **Keep editing**, then **Check**, to see what the provider has.
+
+`Your tabs aren't saved` gives the reason, which stays on screen if you keep the pilot open. **Try again** is missing when the workspace file changed after the pilot read it, because the pilot won't overwrite those changes. You can quit without saving, or keep the pilot open and note which issues you had open.
+
+Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished title or summary without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. When something is lost or unconfirmed, it says so in the terminal:
+
+```text
+Canopy Pilot was told to quit. Your unsaved title or summary was lost.
+Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.
+Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.
+```
+
+If you don't want to wait, press Ctrl-C again or send another `kill`. The pilot then stops at once and prints nothing. Your saved files stay whole, because the pilot replaces each one in a single step, but you lose any changes it hadn't saved yet. A save on its way to GitHub or Jira may or may not arrive, so check the issue.
+
+How logging out and the Dock behave:
+
+- **Quit from the Dock, or log out, on macOS:** macOS asks the pilot first, so you get the same prompts, and an unfinished edit cancels the logout. Automated tests cover the question macOS asks. Nobody has tried a real Dock quit or logout yet.
+- **Log out on Linux:** untested. The pilot treats the signals a session normally sends as a request to stop, like Ctrl-C. Save your edits before you log out.
+
+### Window size and position
+
+The pilot reopens at the size and position you left it, maximized if it was. If the saved position is no longer on a connected display, the window opens fully visible on one that is. Wayland doesn't tell apps where their windows are, so there the pilot restores only the size and whether it was maximized.
+
+The pilot keeps this in `window-v1.json` beside the workspace file. Delete the file while the pilot is closed to go back to the default window. The same folder holds an `instance` folder and `instance.lock`, which let a second launch find the open window. You don't need to remove them, even after a crash, unless the pilot says it [can't use the `instance` folder](#open-the-pilot-from-a-terminal).
 
 ### Coming from an earlier pilot
 
@@ -132,6 +204,7 @@ The app refuses to start (exit 2) and says why in these cases:
 - The app can't write there.
 - The path contains characters that aren't plain text (UTF-8).
 - The path is one of the folders that hold your everyday Canopy, pilot or Electron data, or is inside one.
+- The path is longer than about 90 characters, and the app can't read the folder you ran the command from.
 - Your home folder is unknown, because `HOME` isn't set. The app then can't tell which folder holds your everyday data.
 
 For example:
@@ -179,7 +252,7 @@ These controls also work when you open a tree from Accounts. The pilot shows one
 - Press / to search. Escape returns focus to the tree. On an ordinary result, press O or choose **Reveal in tree**. On a linked result, O follows the link.
 - Use Option-Left and Option-Right or ⌘[ and ⌘] to go Back and Forward. Each restores the search, folds, selection, details and scroll position. ⌘W closes the active tab when another is open. Back can reopen a closed tab.
 - Choose **Refresh** or press ⌘R with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Retry with Refresh.
-- Close the window to discard the session. The launcher removes the temporary app, prints `Live pilot closed` and exits 0. Startup failures name the step and exit nonzero.
+- Close the window to discard the session. The launcher removes the temporary app and exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
 The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and profile import. Run `bazel test //:jira_read_test` for synthetic Jira responses.
 

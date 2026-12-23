@@ -32,6 +32,10 @@ pub struct Account {
     pub temporary: bool,
 }
 
+/// Sends a new title to the provider, or only checks whether one arrived.
+pub(crate) type EditTitle =
+    fn(&Account, &crate::model::Issue, &str, &str, bool) -> Result<(), Problem>;
+
 impl Credentials {
     pub fn scope(&self) -> &str {
         if self.provider == "github" {

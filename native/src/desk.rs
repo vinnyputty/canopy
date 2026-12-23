@@ -115,11 +115,14 @@ impl Desk {
     }
 
     fn with_trial(w: &mut Window, cx: &mut Context<Self>, trial: trial::Trial, page: Page) -> Self {
-        let view = cx.weak_entity();
-        w.on_window_should_close(cx, move |w, cx| {
-            view.update(cx, |s: &mut Desk, cx| s.request_close(w, cx))
-                .unwrap_or(true)
-        });
+        // A live tree is part of the Accounts window, which asks before it closes.
+        if !trial.is_live() {
+            let view = cx.weak_entity();
+            w.on_window_should_close(cx, move |w, cx| {
+                view.update(cx, |s: &mut Desk, cx| s.request_close(w, cx))
+                    .unwrap_or(true)
+            });
+        }
         let input = cx.new(|cx| InputState::new(w, cx).placeholder("Find issues or people"));
         let sub = cx.subscribe_in(&input, w, |s: &mut Self, state, event, w, cx| match event {
             InputEvent::Change => {

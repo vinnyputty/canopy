@@ -10,7 +10,7 @@ filegroup(
 
 filegroup(
     name = "sources",
-    srcs = ["//native:github_fixture"] + glob(["src/**/*.ts", "src/**/*.tsx", "src/**/*.css", "broker/**/*.ts", "tests/**/*.ts"]) + ["package.json", "tsconfig.json", "tests/fixtures/sidebar-root-view.json", "tools/audit-lifecycle.mjs", "tools/audit-lifecycle.d.mts", "tools/palette-check.mjs", "tools/demo-check.mjs", "tools/windows-cim-control.mjs", "tools/windows-cim-control.d.mts", "tools/windows-cim-input-control.mjs", "tools/windows-cim-input-control.d.mts"] + glob(["assets/branding/**"]),
+    srcs = ["//native:github_fixture", "//native:handoff_fixture"] + glob(["src/**/*.ts", "src/**/*.tsx", "src/**/*.css", "broker/**/*.ts", "tests/**/*.ts"]) + ["package.json", "tsconfig.json", "tests/fixtures/sidebar-root-view.json", "tools/audit-lifecycle.mjs", "tools/audit-lifecycle.d.mts", "tools/palette-check.mjs", "tools/demo-check.mjs", "tools/windows-cim-control.mjs", "tools/windows-cim-control.d.mts", "tools/windows-cim-input-control.mjs", "tools/windows-cim-input-control.d.mts"] + glob(["assets/branding/**"]),
 )
 
 js_binary(

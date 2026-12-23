@@ -34,7 +34,38 @@ bazel run //:dev -- --canopy-open 'canopy://handoff/view?view=triage'
 
 For a deliberately isolated demo profile, the direct development executable convention is `electron APP_PATH --canopy-demo --canopy-open PAYLOAD`; a packaged executable omits `APP_PATH`. The pinned Playwright runtime prefix `--inspect=0 --remote-debugging-port=0` (preceded by `--no-sandbox` on Linux unless the command has the documented final sandbox suffix) is consumed only before the application path or packaged application arguments. The optional Linux runtime suffix `--no-sandbox` is consumed only as the final argument. The issue parser supports Jira/GitHub identities; the ordinary demo connection has no external provider host, so its issues are unavailable through this command. Unknown switches, extra arguments, arbitrary URLs and multiple commands in one invocation are refused. The running owner and duplicate must use the same main/demo mode and OS user profile.
 
+## Use Canopy Pilot
+
+[Canopy Pilot](../native/README.md#open-the-pilot-from-a-terminal) accepts the same commands, with the same limits: 16 waiting, 60 seconds each, and one generic message when a command is refused. It opens the command after the workspace loads, or passes it to the copy that's already open.
+
+```sh
+bazel run //native:pilot -- --canopy-open 'canopy://handoff/issue?connection=token:0123456789abcdef01234567&provider=jira&host=example.atlassian.net&root=CAN-100&key=CAN-111'
+```
+
+It differs from Electron in these ways:
+
+- **Views go by name.** Pilot views have names and no separate IDs, so `view=triage` opens the view you saved as `triage`. The name must match exactly, including capitals, and only one account may have a view with it. A command can only carry names made of letters, digits, `-` and `_`, up to 128 characters. Rename a view such as `My bugs` if you want to open it this way.
+- **The pilot may read the root again.** It doesn't keep issues between sessions, so it reads a root that isn't open yet. It only reads roots you already have in a tab or a saved view for that account, and it refuses an issue that isn't in the tree.
+- **Opening an issue can clear your search.** If the current search or filter hides the issue, the pilot clears it in that tab. Saved views don't change.
+- **An unfinished edit comes first.** The command waits while you're editing a title or summary, naming a view or filling in a form, even if you started while it was loading. The 60 seconds still count from when you ran it.
+
+The pilot uses the same connection IDs as Electron, so a command works in both if you've connected the same account. A Jira connection that you signed in to through the browser has a different ID, which the pilot doesn't know. If you only use the pilot, work out the ID in a terminal. On Linux, use `sha256sum` instead of `shasum -a 256`.
+
+For GitHub, use your login exactly as Accounts shows it, then the repository owner in lowercase.
+
+```sh
+printf 'github:%s\n' "$(printf %s 'LOGIN:owner' | shasum -a 256 | cut -c1-24)"
+```
+
+For Jira Cloud, use the site in lowercase and your Atlassian account ID, the last part of the address when you open your own Jira profile.
+
+```sh
+printf 'token:%s\n' "$(printf %s 'https://example.atlassian.net:ACCOUNT_ID' | shasum -a 256 | cut -c1-24)"
+```
+
 ## Delivery and ownership
+
+This section describes Electron.
 
 The single-instance lock carries the original bounded application arguments in [`additionalData`](https://www.electronjs.org/docs/latest/api/app#event-second-instance), avoiding Electron's reordered second-instance argv. The duplicate exits before reading, writing or cleaning the owner's profile. The owner revalidates the payload before admission to one FIFO shared by startup and running-app commands. Focus and window recreation use the existing single-instance lifecycle.
 

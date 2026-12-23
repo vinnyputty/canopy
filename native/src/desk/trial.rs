@@ -232,7 +232,13 @@ impl Desk {
     }
 
     #[cfg(feature = "pilot")]
-    fn open_link(&mut self, id: Id, view: Snapshot, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_link(
+        &mut self,
+        id: Id,
+        view: Snapshot,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
         self.record_navigation(DeskAction::Jump(id), self.snapshot(), &view.page);
         self.install(view, w, cx);

@@ -55,16 +55,23 @@ exec "$here/node" "$here/account-reader.mjs" "$@"
 HELPER
 chmod +x "$resources/account-reader"
 step=verification
-if [[ -n $entry ]]; then
-  if "$bundle$entry" --canopy-open >"$stage/refusal" 2>&1; then exit 1; else [[ $? == 2 ]]; fi
-  grep -Fxq 'Use Electron for --canopy-open.' "$stage/refusal"
-else
+if [[ -z $entry ]]; then
   lipo "$resources/node" -verify_arch arm64
   codesign --force --sign - "$resources/node" >&2
   codesign --force --sign - "$bundle" >&2
   codesign --verify --deep --strict "$bundle" >&2
 fi
 step=smoke
+mkdir "$stage/home"
+# The app checks the profile first. With no home and no display it has nothing else to reach.
+refusal=0
+(cd "$stage/home" && exec env -i HOME="$stage/home" CANOPY_USER_DATA=trial \
+  /usr/bin/perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or die "$!\n"' 20 "$bundle${entry:-/Contents/MacOS/Canopy}") >"$stage/refusal" 2>&1 || refusal=$?
+if [[ $refusal != 2 || $(<"$stage/refusal") != 'Canopy Pilot did not start. CANOPY_USER_DATA needs a full path that starts with /. It is set to "trial".' || -n $(ls -A "$stage/home") ]]; then
+  echo "The packaged app should have refused a relative CANOPY_USER_DATA and stopped. It exited $refusal and said:" >&2
+  command cat "$stage/refusal" >&2
+  exit 1
+fi
 command cp ../tools/account-reader.test.mjs "$stage/"
 ln -s "$resources/account-reader.mjs" "$stage/account-reader.mjs"
 "$resources/node" "$stage/account-reader.test.mjs" >"$stage/tests.log" || { cat "$stage/tests.log" >&2; exit 1; }

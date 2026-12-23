@@ -16,7 +16,7 @@ pub(super) enum Action {
 pub(super) struct Store {
     pub(super) enabled: bool,
     #[cfg(feature = "pilot")]
-    account: Option<crate::accounts::Account>,
+    account: Option<(crate::accounts::Account, crate::accounts::EditTitle)>,
     busy: bool,
     pub(super) titles: BTreeMap<Identity, String>,
     #[cfg(test)]
@@ -133,6 +133,16 @@ fn is_changed(draft: &str, original: &str) -> bool {
     submission(draft, original) != original
 }
 
+/// Text that was typed but not saved.
+#[cfg(feature = "pilot")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Draft {
+    Savable,
+    Unsavable,
+    /// It was sent, but nobody knows whether it arrived.
+    Unconfirmed,
+}
+
 pub(super) enum Editor {
     Permission,
     Field {
@@ -147,14 +157,90 @@ pub(super) enum Editor {
 
 impl Desk {
     #[cfg(feature = "pilot")]
-    pub(crate) fn allow_live_edits(&mut self, account: crate::accounts::Account) {
+    pub(crate) fn allow_live_edits(
+        &mut self,
+        account: crate::accounts::Account,
+        edit: crate::accounts::EditTitle,
+    ) {
         if !account.temporary {
-            self.trial.edits.account = Some(account);
+            self.trial.edits.account = Some((account, edit));
         }
     }
     #[cfg(feature = "pilot")]
     pub(crate) fn editing(&self) -> bool {
         self.editor.is_some() || self.trial.edits.busy
+    }
+    /// Types a title for the selected issue without saving it.
+    #[cfg(all(test, feature = "pilot"))]
+    pub(crate) fn type_title(&mut self, title: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.trial.edits.enabled = true;
+        self.edit_action(Action::Open, w, cx);
+        let Some(Editor::Field { input, .. }) = &self.editor else {
+            panic!("the selected issue cannot be edited")
+        };
+        input.update(cx, |input, cx| input.set_value(title.to_owned(), w, cx));
+    }
+    #[cfg(all(test, feature = "pilot"))]
+    pub(crate) fn stop_typing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.edit_action(Action::Cancel, w, cx);
+        self.edit_action(Action::Discard, w, cx);
+    }
+    #[cfg(all(test, feature = "pilot"))]
+    pub(crate) fn hold_saving(&mut self, saving: bool) {
+        self.trial.edits.busy = saving;
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn saving(&self) -> bool {
+        self.trial.edits.busy
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn draft(&self, cx: &App) -> Option<Draft> {
+        let Some(Editor::Field {
+            input,
+            original,
+            problem,
+            ..
+        }) = &self.editor
+        else {
+            return None;
+        };
+        is_changed(&input.read(cx).value(), original).then(|| {
+            if matches!(problem, Some(Problem::Unknown)) {
+                Draft::Unconfirmed
+            } else if self.editable() {
+                Draft::Savable
+            } else {
+                Draft::Unsavable
+            }
+        })
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn save_failed(&self) -> bool {
+        matches!(
+            self.editor,
+            Some(Editor::Field {
+                problem: Some(_),
+                ..
+            })
+        )
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn save_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Editor::Field { discard, .. }) = &mut self.editor {
+            *discard = false;
+        }
+        self.edit_action(Action::Save, w, cx);
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn take_focus(&self, w: &mut Window, cx: &mut Context<Self>) {
+        match &self.editor {
+            Some(Editor::Field {
+                input,
+                discard: false,
+                ..
+            }) if !self.trial.edits.busy => input.update(cx, |input, cx| input.focus(w, cx)),
+            _ => self.focus.focus(w, cx),
+        }
     }
     pub(super) fn live_edit_account(&self) -> bool {
         #[cfg(feature = "pilot")]
@@ -328,7 +414,7 @@ impl Desk {
                 let value = submission(&input.read(cx).value(), original).to_owned();
                 #[cfg(feature = "pilot")]
                 if eligible && issue.identity == *identity {
-                    if let Some(account) = self.trial.edits.account.clone() {
+                    if let Some((account, edit)) = self.trial.edits.account.clone() {
                         if value.trim().is_empty() || value.contains(['\n', '\r']) {
                             *problem = Some(Problem::Invalid);
                             cx.notify();
@@ -340,7 +426,7 @@ impl Desk {
                         self.trial.edits.busy = true;
                         self.focus.focus(w, cx);
                         let read = cx.background_spawn(async move {
-                            let result = account.edit_title(&issue, &original, &value, check_only);
+                            let result = edit(&account, &issue, &original, &value, check_only);
                             (identity, value, result)
                         });
                         cx.spawn_in(w, async move |this, cx| {
@@ -408,7 +494,7 @@ impl Desk {
                 let prompt = if self.live_edit_account() {
                     #[cfg(feature = "pilot")]
                     {
-                        let account = self.trial.edits.account.as_ref().unwrap();
+                        let (account, _) = self.trial.edits.account.as_ref().unwrap();
                         format!(
                             "Enable editing for {} in {}? Save updates the issue on the provider. Returning to Accounts or closing the window turns editing off.",
                             account.label,
@@ -629,11 +715,11 @@ mod tests {
                     label: "Offline".into(),
                     temporary: true,
                 };
-                s.allow_live_edits(account.clone());
+                s.allow_live_edits(account.clone(), crate::accounts::Account::edit_title);
                 s.edit_action(Action::Open, w, cx);
                 assert!(s.editor.is_none());
                 account.temporary = false;
-                s.allow_live_edits(account);
+                s.allow_live_edits(account, crate::accounts::Account::edit_title);
                 s.edit_action(Action::Open, w, cx);
                 assert!(matches!(s.editor, Some(Editor::Permission)));
                 s.edit_action(Action::Enable, w, cx);

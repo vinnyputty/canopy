@@ -1,6 +1,6 @@
 # Canopy Study on the desktop
 
-Use Electron for your workspace and terminal commands. Canopy Study opens Relay and Storage from bundled data. Its bundle ID is `dev.local.canopy-study`. Keep the study name and separate identity so a sample install cannot claim the production app’s routes.
+Use Electron or [Canopy Pilot](README.md#open-the-pilot-from-a-terminal) for your workspace and terminal commands. Canopy Study opens Relay and Storage from bundled data. Its bundle ID is `dev.local.canopy-study`. Keep the study name and separate identity so a sample install cannot claim the production app’s routes.
 
 ## What happens at launch and close
 

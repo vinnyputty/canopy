@@ -43,6 +43,12 @@ sh_binary(
 )
 
 js_library(
+    name = "handoff_fixture",
+    srcs = ["fixtures/handoff.json"],
+    visibility = ["//:__pkg__"],
+)
+
+js_library(
     name = "github_fixture",
     srcs = ["fixtures/github.json"],
     visibility = ["//:__pkg__"],

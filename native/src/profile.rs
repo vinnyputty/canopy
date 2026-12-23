@@ -1,7 +1,7 @@
 use std::{
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -19,6 +19,12 @@ pub struct Profile {
 }
 
 pub struct Lock(File);
+
+#[derive(Debug)]
+pub enum Claim {
+    Taken,
+    Unusable(String),
+}
 
 impl Lock {
     /// Fails with `NotFound` if the folder is missing.
@@ -108,12 +114,12 @@ impl Profile {
                 "Your home folder is unknown, so the app cannot tell whether {shown} holds your everyday Canopy data. Set HOME and try again."
             ));
         }
-        let created = !directory.is_dir();
-        if created {
-            DirBuilder::new()
-                .mode(0o700)
-                .create(directory)
-                .map_err(|error| match error.kind() {
+        let mut created = !directory.is_dir();
+        if created && let Err(error) = DirBuilder::new().mode(0o700).create(directory) {
+            created = false;
+            // Another launch of this profile may have just created it.
+            if !directory.is_dir() {
+                return Err(match error.kind() {
                     ErrorKind::NotFound => format!(
                         "{VARIABLE} is set to {shown}, but the folder that should contain it doesn't exist. Create that folder first."
                     ),
@@ -123,7 +129,8 @@ impl Profile {
                     _ => format!(
                         "Cannot create {shown}, the folder {VARIABLE} is set to. Check its permissions or choose another folder."
                     ),
-                })?;
+                });
+            }
         }
         let result = Self::verify(directory, folders);
         if created && result.is_err() {
@@ -134,12 +141,9 @@ impl Profile {
 
     fn verify(directory: &Path, folders: &Folders) -> Result<Self, String> {
         let shown = directory.display();
-        let unwritable = || {
-            format!(
-                "Cannot write to {shown}, the folder {VARIABLE} is set to. Check its permissions or choose another folder."
-            )
-        };
-        let directory = directory.canonicalize().map_err(|_| unwritable())?;
+        let directory = directory
+            .canonicalize()
+            .map_err(|_| unwritable(directory, true))?;
         if [&folders.native, &folders.pilot, &folders.electron]
             .into_iter()
             .flatten()
@@ -149,15 +153,6 @@ impl Profile {
                 "{VARIABLE} is set to {shown}, which holds your everyday Canopy data. Choose a separate folder."
             ));
         }
-        let probe = directory.join(format!(".canopy-write-check-{}", std::process::id()));
-        let _ = fs::remove_file(&probe);
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&probe)
-            .map_err(|_| unwritable())?;
-        let _ = fs::remove_file(probe);
         let name = directory
             .to_str()
             .ok_or_else(|| {
@@ -171,6 +166,27 @@ impl Profile {
         })
     }
 
+    /// Makes this process the only one using the profile, for as long as the lock is kept.
+    pub fn claim(&self) -> Result<Lock, Claim> {
+        let unusable = || Claim::Unusable(unwritable(&self.directory, self.isolated.is_some()));
+        let lock =
+            self.lock(&self.directory.join("instance.lock"))
+                .map_err(|error| match error {
+                    TryLockError::WouldBlock => Claim::Taken,
+                    TryLockError::Error(_) => unusable(),
+                })?;
+        let probe = self.directory.join(".canopy-write-check");
+        let _ = fs::remove_file(&probe);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&probe)
+            .map_err(|_| unusable())?;
+        let _ = fs::remove_file(probe);
+        Ok(lock)
+    }
+
     /// Takes an exclusive lock on one of this profile's files without waiting for it.
     pub fn lock(&self, path: &Path) -> Result<Lock, TryLockError> {
         self.create().map_err(TryLockError::Error)?;
@@ -182,6 +198,34 @@ impl Profile {
             .recursive(true)
             .mode(0o700)
             .create(&self.directory)
+    }
+
+    /// Replaces one of this profile's files in one step, or leaves it as it was.
+    pub fn replace(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let tmp = path.with_extension("tmp");
+        let _ = fs::remove_file(&tmp);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .and_then(|mut file| {
+                file.write_all(bytes)?;
+                file.sync_all()
+            })
+            .and_then(|_| fs::rename(&tmp, path))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&tmp);
+            })
+    }
+
+    /// The folder other launches reach the running copy through.
+    pub fn instance(&self) -> PathBuf {
+        self.directory.join("instance")
+    }
+
+    pub fn window(&self) -> PathBuf {
+        self.directory.join("window-v1.json")
     }
 
     pub fn workspaces(&self) -> PathBuf {
@@ -203,6 +247,19 @@ impl Profile {
     /// Names the separate credential item of an isolated profile.
     pub fn isolated_name(&self) -> Option<&str> {
         self.isolated.as_deref()
+    }
+}
+
+fn unwritable(directory: &Path, isolated: bool) -> String {
+    let shown = directory.display();
+    if isolated {
+        format!(
+            "Cannot write to {shown}, the folder {VARIABLE} is set to. Check its permissions or choose another folder."
+        )
+    } else {
+        format!(
+            "Cannot write to {shown}, where Canopy keeps your workspaces. Check its permissions and the space left on the disk."
+        )
     }
 }
 
