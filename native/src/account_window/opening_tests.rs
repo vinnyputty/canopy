@@ -1,4 +1,4 @@
-use super::{super::workspace::MISSING, LIFETIME, OPENING, REFUSED, handoff};
+use super::{LIFETIME, OPENING, REFUSED, handoff};
 use crate::account_window::{
     Accounts, Action,
     harness::{self, App, OPENED, account, issue, view},
@@ -231,7 +231,8 @@ fn a_warning_about_missing_roots_goes_with_its_tree(cx: &mut TestAppContext) {
         s.problem = Some(WARNING);
     });
     app.command(&issue("alpha", "TEAM-20", "TEAM-22"));
-    assert_eq!(app.problem(), format!("{WARNING} {MISSING}"));
+    let missing = format!("{WARNING} TEAM-90 couldn't be opened.");
+    assert!(app.problem().starts_with(&missing));
     app.command(&issue("beta", "OPS-10", "OPS-11"));
     assert_eq!(app.problem(), WARNING);
 }

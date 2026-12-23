@@ -66,6 +66,12 @@ impl Position {
             ..Self::filtered(root, String::new())
         }
     }
+    /// Whether `page` contains the issue this position leads to.
+    pub(crate) fn fits(&self, page: &Page) -> bool {
+        self.task
+            .as_ref()
+            .is_none_or(|key| Goal::Issue(key.clone()).is_in(page))
+    }
     fn capture(snapshot: &Snapshot) -> Self {
         let page = &snapshot.page;
         let identities = occurrences(page);
@@ -93,7 +99,7 @@ impl Position {
             task: None,
         }
     }
-    fn apply(self, mut page: Page) -> Snapshot {
+    pub(super) fn apply(self, mut page: Page) -> Snapshot {
         page.links = self.links;
         let identities = occurrences(&page);
         let resolve = |identity: &Occurrence| {
@@ -192,8 +198,7 @@ impl Desk {
         (key(self.page.root), key(self.page.selected))
     }
     pub(crate) fn has_root(&self, root: &str) -> bool {
-        let (tabs, _) = self.capture();
-        tabs.iter().any(|tab| tab.root.eq_ignore_ascii_case(root))
+        self.tree(root).is_some()
     }
     /// Shows `goal` in the tab of `root`, or in a new tab with the `loaded` tree. Changes nothing
     /// and returns false when the tree does not contain it.

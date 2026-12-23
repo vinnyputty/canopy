@@ -11,6 +11,7 @@ fn github(id: &str, owner: &str, temporary: bool) -> Account {
         id: id.into(),
         label: format!("Synthetic {id}"),
         temporary,
+        limit: Default::default(),
     }
 }
 
@@ -26,6 +27,7 @@ fn jira(id: &str, site: &str) -> Account {
         id: id.into(),
         label: "Synthetic Jira".into(),
         temporary: false,
+        limit: Default::default(),
     }
 }
 
@@ -276,4 +278,79 @@ fn title_guards_refuse_before_transport() {
             Err(Problem::Denied)
         );
     }
+}
+
+fn at(seconds: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
+}
+
+#[test]
+fn a_provider_pause_stops_requests_for_that_account_only() {
+    let now: fn() -> SystemTime = || at(0);
+    let milliseconds = 1_800_000_090_000_u64;
+    for (response, until) in [
+        (json!({"ok": false, "error": "limited", "pause": {"retryAt": milliseconds}}), 90),
+        (json!({"ok": true, "data": 1, "pause": {"retryAt": milliseconds}}), 90),
+        // Without a usable time from the provider the app picks its own.
+        (json!({"ok": false, "error": "limited", "pause": {"retryAt": null}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"retryAt": "soon"}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"retryAt": -5}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"retryAt": 1e300}}), 30),
+    ] {
+        let limit = Limit::default();
+        let data = request(&limit, now, &json!({}), |_| Ok(response.clone()));
+        assert_eq!(data.is_ok(), response["ok"] == true);
+        assert_eq!(limit.until(at(0)), Some(at(until)), "{response}");
+        let refused = request(&limit, now, &json!({}), |_| panic!("sent during a pause"));
+        assert_eq!(refused, Err(LIMITED));
+        assert!(!limit.signed_out());
+        assert!(request(&Limit::default(), now, &json!({}), |_| Ok(json!({"ok": true}))).is_ok());
+    }
+    // The app's own reading limits are no reason to stop.
+    let limit = Limit::default();
+    let answer = json!({"ok": false, "error": "limited"});
+    assert_eq!(request(&limit, now, &json!({}), |_| Ok(answer)), Err(LIMITED));
+    assert_eq!(limit.until(at(0)), None);
+}
+
+#[test]
+fn an_expired_sign_in_is_remembered_until_an_answer_arrives() {
+    let limit = Limit::default();
+    let send = |response| request(&limit, SystemTime::now, &json!({}), |_| response);
+    let expired = Ok(json!({"ok": false, "error": "expired"}));
+    assert_eq!(send(expired), Err(EXPIRED));
+    assert!(limit.signed_out());
+    assert_eq!(send(Err("Reader unavailable")), Err("Reader unavailable"));
+    assert_eq!(send(Ok(json!({"ok": false, "error": "offline"}))), Err(OFFLINE));
+    assert!(limit.signed_out());
+    assert!(send(Ok(json!({"ok": true, "data": 1}))).is_ok());
+    assert!(!limit.signed_out());
+}
+
+#[test]
+fn a_title_is_not_sent_during_a_pause() {
+    let account = github("one", "owner", false);
+    let issue = title_issue();
+    let paused = json!({"ok": false, "error": "unknown", "pause": {"retryAt": null}});
+    let sent = account.edit_with(&issue, "Old", "New", false, |_| Ok(paused));
+    assert_eq!(sent, Err(Problem::Unknown));
+    assert!(account.limit.until(SystemTime::now()).is_some());
+    for (check_only, expected) in [(false, Problem::Retry), (true, Problem::Unknown)] {
+        let refused =
+            account.edit_with(&issue, "Old", "New", check_only, |_| panic!("sent during a pause"));
+        assert_eq!(refused, Err(expected));
+    }
+}
+
+#[test]
+fn a_reader_that_stopped_is_started_again() {
+    // Answers one request and exits.
+    let mut worker = Worker::new(|| {
+        let script = "read -r line; printf '{\"pid\":%s}\\n' $$";
+        Reader::launch("/bin/sh", &["-c".into(), script.into()])
+    });
+    let first = worker.exchange(&json!({})).unwrap();
+    assert!(worker.exchange(&json!({})).is_err());
+    let second = worker.exchange(&json!({})).unwrap();
+    assert!(first["pid"].is_u64() && first != second);
 }

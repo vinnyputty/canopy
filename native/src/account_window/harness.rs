@@ -12,16 +12,29 @@ use crate::{
     handoff,
     instance::Request,
     live::Check,
+    model::Page,
     profile::{Profile, tests::Home},
 };
 use gpui_kit::{
     AppContext, Context, Entity, TestAppContext, VisualTestContext, Window, base::Root, px, size,
 };
-use std::{cell::RefCell, io::Read, os::unix::net::UnixStream};
+use std::{
+    cell::{Cell, RefCell},
+    io::Read,
+    os::unix::net::UnixStream,
+    time::{Duration, Instant, SystemTime},
+};
+
+pub type Answer = Box<dyn Fn(&Account, &str, &mut Vec<serde_json::Value>) -> Check<()>>;
 
 thread_local! {
     pub static OPENED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
     pub static WRITTEN: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    pub static ONLINE: Cell<bool> = const { Cell::new(true) };
+    /// Changes what the provider answers when a root is read, or refuses to.
+    pub static ANSWER: RefCell<Answer> = RefCell::new(Box::new(|_, _, _| Ok(())));
+    static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static CLOCK: Cell<SystemTime> = const { Cell::new(SystemTime::UNIX_EPOCH) };
     pub static REPLY: RefCell<fn() -> Result<(), Problem>> = const { RefCell::new(|| Ok(())) };
 }
 
@@ -30,6 +43,7 @@ pub fn account(name: &str) -> Account {
         id: format!("id-{name}"),
         label: format!("Offline {name}"),
         temporary: false,
+        limit: Default::default(),
         credentials: Credentials {
             provider: "jira".into(),
             site: format!("{name}.atlassian.net"),
@@ -40,9 +54,22 @@ pub fn account(name: &str) -> Account {
     }
 }
 
+/// A clock that moves only when the test moves it.
+fn now(cx: &gpui_kit::App) -> SystemTime {
+    let now = cx.background_executor().now();
+    let started = STARTED.get().unwrap_or(now);
+    STARTED.set(Some(started));
+    CLOCK.set(SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000) + (now - started));
+    CLOCK.get()
+}
+/// What the app last saw on that clock, for answers that happen in the background.
+pub fn clock() -> SystemTime {
+    CLOCK.get()
+}
+
 /// `KEY-10` is a tree of `KEY-10`, its child `KEY-11` and that issue's child `KEY-12`. `KEY-90` is
 /// offline.
-pub fn open(account: &Account, root: &str) -> Check<super::Tree> {
+fn read(account: &Account, root: &str) -> Check<Page> {
     OPENED.with_borrow_mut(|opened| opened.push(root.into()));
     let (project, number) = root.split_once('-').unwrap();
     let number: usize = number.parse().unwrap();
@@ -59,10 +86,22 @@ pub fn open(account: &Account, root: &str) -> Check<super::Tree> {
             "status": "Active", "done": false, "who": "Sam", "priority": null, "body": null,
         })
     });
-    let rows = serde_json::from_value(rows.collect()).unwrap();
-    let name = crate::live::intern_name(&format!("{}:{}", account.credentials.site, account.id));
-    let page = crate::live::jira_for(name, rows)?;
-    Ok((Session::new(|| Err("offline")), Provider::Jira, page))
+    let mut rows = rows.collect();
+    ANSWER.with_borrow(|answer| answer(account, root, &mut rows))?;
+    let rows = serde_json::from_value(serde_json::Value::Array(rows)).unwrap();
+    crate::live::jira_for(account.connection().account, rows)
+}
+fn connect(account: &Account, root: &str) -> Check<(Session, Provider)> {
+    let (account, root) = (account.clone(), root.to_owned());
+    let session = Session::routed(move |issue| {
+        read(&account, issue.map_or(root.as_str(), |issue| &issue.key))
+    });
+    Ok((session, Provider::Jira))
+}
+pub fn open(account: &Account, root: &str) -> Check<super::Tree> {
+    let (session, provider) = connect(account, root)?;
+    let page = session.read()?;
+    Ok((session, provider, page))
 }
 
 pub fn services() -> Services {
@@ -75,6 +114,9 @@ pub fn services() -> Services {
         save: |book, _| Ok(book),
         verify: |_| panic!("tests never verify credentials"),
         open,
+        connect,
+        online: || ONLINE.get(),
+        now,
         edit: |_, _, _, title, _| {
             WRITTEN.with_borrow_mut(|written| written.push(title.into()));
             REPLY.with_borrow(|reply| reply())
@@ -159,6 +201,10 @@ pub struct App {
 impl App {
     /// Starts the app without letting it load anything yet.
     pub fn starting(cx: &mut TestAppContext, arguments: &[&str]) -> Self {
+        STARTED.set(None);
+        ONLINE.set(true);
+        ANSWER.set(Box::new(|_, _, _| Ok(())));
+        OPENED.take();
         let home = Home::new();
         let profile = home.default();
         seed(&profile);
@@ -179,6 +225,7 @@ impl App {
         });
         let mut v = VisualTestContext::from_window(window.into(), cx);
         v.simulate_accessibility_activation();
+        v.update(|w, _| w.activate_window());
         Self {
             home,
             profile,

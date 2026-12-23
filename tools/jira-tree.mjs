@@ -7,12 +7,19 @@ const { documentMarkdown } = import.meta.bundled
 const { JiraProvider } = import.meta.bundled
   ? await import('../src/main/jira.ts')
   : createRequire(import.meta.url)('../src/main/jira.ts');
+export const { retryAfterTime } = import.meta.bundled
+  ? await import('../src/main/jira-requests.ts')
+  : createRequire(import.meta.url)('../src/main/jira-requests.ts');
+
+// Jira counts a comment as an update to its issue, so comments are read again
+// only when that time moves. A few more are checked each time in case it didn't.
+const RECHECKED = 5;
 
 export async function readJira(
   [provider, site, key, mode, ...extra],
   input,
   fetch,
-  { single = false, descriptions = false } = {},
+  { single = false, descriptions = false, known = new Map() } = {},
 ) {
   let step = 'expected jira SITE.atlassian.net ISSUE-123 [--scoped]';
   try {
@@ -123,8 +130,24 @@ export async function readJira(
         throw Error();
       const comments = new Map();
       if (descriptions) {
+        const updated = new Map(tree.issues.map((i) => [i.key, i.updated]));
+        const unchanged = (key) =>
+          updated.get(key) !== undefined &&
+          known.get(key)?.updated === updated.get(key);
+        // The ones read longest ago come first.
+        const current = new Set(
+          [...known.keys()].filter(unchanged).slice(RECHECKED),
+        );
         for (const issue of tree.issues) {
-          const items = [];
+          const before = known.get(issue.key);
+          if (current.has(issue.key)) {
+            comments.set(issue.key, {
+              comments: before.items,
+              commentsIncomplete: false,
+            });
+            continue;
+          }
+          let items = [];
           let complete = false;
           try {
             for (let page = 0; page < 10; page++) {
@@ -156,6 +179,13 @@ export async function readJira(
             }
           } catch {
             /* Keep successfully read comments when a later page fails. */
+          }
+          if (complete) {
+            known.delete(issue.key);
+            known.set(issue.key, { updated: issue.updated, items });
+          } else if (before && before.items.length >= items.length) {
+            items = before.items;
+            complete = unchanged(issue.key);
           }
           comments.set(issue.key, {
             comments: items,

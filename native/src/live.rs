@@ -98,6 +98,7 @@ pub(crate) fn github_selected_tree(
     let mut seen = BTreeSet::new();
     let mut dependencies = vec![];
     let mut incomplete = false;
+    let mut unread = BTreeSet::new();
     while let Some(issue) = queue.pop_front() {
         let at =
             github::location(&issue, repositories).map_err(|_| "unexpected repository or issue")?;
@@ -163,8 +164,10 @@ pub(crate) fn github_selected_tree(
                     break;
                 }
             }
-            incomplete |=
-                !finished || count.is_some_and(|n| n != (dependencies.len() - start) as u64);
+            if !finished || count.is_some_and(|n| n != (dependencies.len() - start) as u64) {
+                incomplete = true;
+                unread.extend(issue["id"].as_u64().map(|id| id as usize));
+            }
         }
         if path == root {
             responses[&root] = issue
@@ -226,7 +229,8 @@ pub(crate) fn github_selected_tree(
             target,
         });
     }
-    page.with_live_links(&links, previews, incomplete)
+    let page = page.with_live_links(&links, previews, incomplete)?;
+    Ok(page.with_unread_links(unread))
 }
 
 #[derive(serde::Deserialize)]
@@ -268,6 +272,7 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
     let mut links = Vec::new();
     let mut previews = Vec::new();
     let mut incomplete = false;
+    let mut unread = BTreeSet::new();
     let mut ids = std::collections::BTreeMap::new();
     let mut issues = Vec::new();
     for row in rows {
@@ -281,7 +286,10 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
             return Err("invalid Jira issue");
         }
         let (project, _) = row.key.split_once('-').ok_or("invalid Jira key")?;
-        incomplete |= row.links_incomplete;
+        if row.links_incomplete {
+            incomplete = true;
+            unread.insert(id);
+        }
         for link in row.links {
             let direction = match link.direction.as_str() {
                 "inward" => "←",
@@ -386,8 +394,11 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
         });
     }
     let root = issues.first().ok_or("empty Jira tree")?.id;
-    Page::from_issues(&issues, &[], Completeness::Complete, root)?
-        .with_live_links(&links, previews, incomplete)
+    Ok(
+        Page::from_issues(&issues, &[], Completeness::Complete, root)?
+            .with_live_links(&links, previews, incomplete)?
+            .with_unread_links(unread),
+    )
 }
 
 // Account identifiers and project names outlive every snapshot and history entry in this process.

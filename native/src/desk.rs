@@ -1,4 +1,6 @@
 pub(crate) mod edit;
+#[cfg(feature = "pilot")]
+pub(crate) mod freshness;
 mod help;
 #[cfg(feature = "pilot")]
 pub(crate) mod position;
@@ -89,6 +91,28 @@ pub struct Desk {
 }
 fn bar() -> Div {
     div().flex().items_center().gap(px(9.))
+}
+/// The top of each issue in the graph, and the height of all of them.
+fn graph_rows(rows: &[Row]) -> (HashMap<Id, f32>, f32) {
+    let mut ys = HashMap::new();
+    let mut leaf = 0.;
+    for r in rows {
+        if !rows.iter().any(|a| a.parent == r.id) {
+            ys.insert(r.id, leaf + 11.);
+            leaf += 67.;
+        }
+    }
+    for r in rows.iter().rev() {
+        let kids = rows
+            .iter()
+            .filter(|a| a.parent == r.id)
+            .map(|a| ys[&a.id])
+            .collect::<Vec<f32>>();
+        if !kids.is_empty() {
+            ys.insert(r.id, (kids[0] + kids[kids.len() - 1]) / 2.);
+        }
+    }
+    (ys, leaf)
 }
 fn text(t: impl Into<SharedString>, c: u32, s: f32) -> Div {
     div().text_color(rgb(c)).text_size(px(s)).child(t.into())
@@ -538,6 +562,11 @@ impl Desk {
         let (mut description, role) = match i.body {
             Description::Loading => ("Loading description…".to_owned(), Role::Status),
             Description::Unavailable => ("Description unavailable".to_owned(), Role::Alert),
+            Description::NotSaved => (
+                "This computer keeps no descriptions or comments. They appear once the tree updates."
+                    .to_owned(),
+                Role::Paragraph,
+            ),
             Description::Text(t) | Description::Rich(t) if t.trim().is_empty() => {
                 ("No description".to_owned(), Role::Paragraph)
             }
@@ -716,25 +745,7 @@ impl Desk {
         let width = (f32::from(w.viewport_size().width) - 26.)
             .max(cols as f32 * if self.trial.connected() { 230. } else { 190. });
         let step = width / cols as f32;
-        let mut ys = HashMap::new();
-        let mut leaf = 0.;
-        for r in &self.rows {
-            if !self.rows.iter().any(|a| a.parent == r.id) {
-                ys.insert(r.id, leaf + 11.);
-                leaf += 67.;
-            }
-        }
-        for r in self.rows.iter().rev() {
-            let kids = self
-                .rows
-                .iter()
-                .filter(|a| a.parent == r.id)
-                .map(|a| ys[&a.id])
-                .collect::<Vec<f32>>();
-            if !kids.is_empty() {
-                ys.insert(r.id, (kids[0] + kids[kids.len() - 1]) / 2.);
-            }
-        }
+        let (ys, leaf) = graph_rows(&self.rows);
         let mut map = div()
             .relative()
             .w(px(width))
@@ -1190,6 +1201,8 @@ impl Render for Desk {
         } else {
             "↑ ↓ Select    ↵ Details    ← → Branch    / Find    G View    O Follow    S Status    L Links"
         };
+        #[cfg(feature = "pilot")]
+        let panel = panel.children(self.freshness_strip());
         panel
             .child(self.trial_footer(compact, hint, notice, cx))
             .into_any_element()

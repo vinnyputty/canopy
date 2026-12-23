@@ -209,7 +209,9 @@ impl Accounts {
             return Some(false);
         };
         let account = self.book.entries[i].clone();
-        let open = self.services.open;
+        let source = self.source();
+        let sought = goal.clone();
+        let fits = move |page: &Page| sought.is_in(page);
         let current = self.tree.clone().filter(|_| self.selected == Some(i));
         if let Some(tree) = current {
             if tree.read(cx).has_root(&root) {
@@ -219,14 +221,17 @@ impl Accounts {
             self.run(
                 w,
                 cx,
-                move || open(&account, &read),
+                move || source.find(&account, &read, fits),
                 move |s, result, w, cx| {
                     if s.postponed(cx) {
                         return;
                     }
                     let found = s.tree.as_ref() == Some(&tree)
-                        && result.is_ok_and(|(_, _, page)| {
-                            tree.update(cx, |t, cx| t.show(&root, &goal, Some(page), w, cx))
+                        && result.is_ok_and(|opened| {
+                            if let (Some(r), Some(saved)) = (&mut s.refreshing, opened.saved) {
+                                r.expect_saved(&root, saved);
+                            }
+                            tree.update(cx, |t, cx| t.show(&root, &goal, Some(opened.page), w, cx))
                         });
                     s.opened(found, cx);
                 },
@@ -241,7 +246,7 @@ impl Accounts {
         self.run(
             w,
             cx,
-            move || load(account, workspace, Some((root, Some(position))), open),
+            move || load(account, workspace, Some((root, Some(position))), fits, &source),
             move |s, result, w, cx| {
                 if s.postponed(cx) {
                     return;
@@ -261,7 +266,7 @@ impl Accounts {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let page = &loaded.tabs[0].0;
+        let page = &loaded.tabs[0].opened.page;
         if !goal.is_in(page) {
             return false;
         }
@@ -272,7 +277,6 @@ impl Accounts {
             return false;
         }
         self.unsaved = false;
-        self.problem = without(self.problem, workspace::MISSING);
         self.show_workspace(i, loaded, w, cx);
         let tree = self.tree.clone().unwrap();
         tree.update(cx, |t, cx| t.show(&root, goal, None, w, cx))

@@ -52,6 +52,11 @@ pub(super) struct Trial {
     pub(super) pending: Option<u64>,
     following: bool,
     root_warnings: HashMap<Id, &'static str>,
+    #[cfg(feature = "pilot")]
+    pub(super) refreshed_by_window: bool,
+    /// Kept by the window, by root.
+    #[cfg(feature = "pilot")]
+    pub(super) freshness: HashMap<Id, freshness::Freshness>,
 }
 
 impl Trial {
@@ -73,6 +78,15 @@ impl Trial {
         {
             false
         }
+    }
+    /// Whether the tree may no longer match the provider.
+    pub(super) fn is_old(&self, root: Id) -> bool {
+        #[cfg(feature = "pilot")]
+        if self.freshness.get(&root).is_some_and(|f| f.old) {
+            return true;
+        }
+        let _ = root;
+        self.stale.is_some()
     }
     pub(super) fn connected(&self) -> bool {
         self.review || self.local.is_some()
@@ -291,6 +305,11 @@ impl Desk {
                 });
             }
             #[cfg(feature = "pilot")]
+            Refresh if self.trial.refreshed_by_window => {
+                self.notice = None;
+                cx.emit(freshness::RefreshAsked);
+            }
+            #[cfg(feature = "pilot")]
             Refresh if self.trial.is_live() => {
                 if self.trial.pending.is_some() {
                     return;
@@ -428,6 +447,16 @@ impl Desk {
         self.refresh(Some(top));
     }
 
+    fn refresh_label(&self) -> &'static str {
+        #[cfg(feature = "pilot")]
+        if let Some(freshness) = self.trial.freshness.get(&self.page.root)
+            && freshness.failed
+        {
+            return "Retry";
+        }
+        "Refresh"
+    }
+
     pub(super) fn trial_footer(
         &self,
         compact: bool,
@@ -456,7 +485,10 @@ impl Desk {
                 .child(self.btn("cancel", "Cancel", CancelTrial, SOFT, cx))
                 .child(self.btn("connect", "Connect", Connect, TEAL, cx));
         }
-        let message = notice.unwrap_or(if self.trial.is_live() {
+        let waits = self.live_edit_account() && self.trial.is_old(self.page.root);
+        let message = notice.unwrap_or(if self.trial.is_live() && waits {
+            "Editing is off until this tree updates"
+        } else if self.trial.is_live() {
             if self.trial.jira {
                 if self.live_edit_account() {
                     "Live Jira · E Edit   O Follow or reveal   / Find"
@@ -497,6 +529,8 @@ impl Desk {
                 .truncate(),
             )
             .child(div().flex_1());
+        #[cfg(feature = "pilot")]
+        let bar = bar.children(self.freshness_age());
         if self.trial.connected() {
             bar.when(self.editable(), |bar| {
                 bar.child(self.btn(
@@ -515,7 +549,7 @@ impl Desk {
                     cx,
                 ))
             })
-            .child(self.btn("refresh", "Refresh", Refresh, TEAL, cx))
+            .child(self.btn("refresh", self.refresh_label(), Refresh, TEAL, cx))
             .when(!self.trial.review, |bar| {
                 bar.child(self.btn("disconnect", "Disconnect", Disconnect, SOFT, cx))
             })

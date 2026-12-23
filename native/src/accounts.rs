@@ -1,15 +1,19 @@
 use crate::desk::edit::Problem;
 use crate::{
     account_roots, account_store,
+    limits::Limit,
     live::{self, Check},
-    model::{Page, Provider},
+    model::{Connection, Page, Provider},
     pilot::{Reader, Session},
     profile::Profile,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
+pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
+const LIMITED: &str = "Read limit reached. Try again later.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -30,6 +34,8 @@ pub struct Account {
     pub label: String,
     #[serde(skip)]
     pub temporary: bool,
+    #[serde(skip)]
+    pub limit: Limit,
 }
 
 /// Sends a new title to the provider, or only checks whether one arrived.
@@ -82,18 +88,68 @@ impl Credentials {
     }
 }
 
-fn request(reader: &mut Reader, message: Value) -> Check<Value> {
-    let mut response = reader.exchange(&message)?;
+/// Notes what the provider's answer says about when this account may be used again.
+fn note(limit: &Limit, sent: SystemTime, now: SystemTime, response: &Value) {
+    if let Some(pause) = response.get("pause") {
+        let retry_at = pause["retryAt"].as_f64().and_then(|milliseconds| {
+            UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(milliseconds / 1000.).ok()?)
+        });
+        limit.refused(now, retry_at);
+    } else if response["ok"] == true {
+        limit.answered(sent);
+    }
+    if response["error"] == "expired" {
+        limit.sign_in_expired();
+    }
+}
+
+/// Sends one read, unless the provider asked this account to wait.
+fn request(
+    limit: &Limit,
+    now: fn() -> SystemTime,
+    message: &Value,
+    send: impl FnOnce(&Value) -> Check<Value>,
+) -> Check<Value> {
+    let sent = now();
+    if limit.until(sent).is_some() {
+        return Err(LIMITED);
+    }
+    let mut response = send(message)?;
+    note(limit, sent, now(), &response);
     if response["ok"] == true {
         return Ok(response["data"].take());
     }
     Err(match response["error"].as_str() {
         Some("expired") => EXPIRED,
         Some("denied") => "Access denied. Check the selected repositories or Jira permissions.",
-        Some("limited") => "Read limit reached. Try again later.",
-        Some("offline") => "Provider unavailable. Check your network and retry.",
+        Some("limited") => LIMITED,
+        Some("offline") => OFFLINE,
         _ => "Check your connection details and token type.",
     })
+}
+
+/// The provider reader, started when it is first needed and again after it stops.
+struct Worker {
+    start: fn() -> Check<Reader>,
+    running: Option<Reader>,
+}
+
+impl Worker {
+    fn new(start: fn() -> Check<Reader>) -> Self {
+        Self {
+            start,
+            running: None,
+        }
+    }
+    fn exchange(&mut self, message: &Value) -> Check<Value> {
+        let mut reader = match self.running.take() {
+            Some(reader) => reader,
+            None => (self.start)()?,
+        };
+        let response = reader.exchange(message)?;
+        self.running = Some(reader);
+        Ok(response)
+    }
 }
 
 fn reader() -> Check<Reader> {
@@ -113,6 +169,42 @@ fn reader() -> Check<Reader> {
 }
 
 impl Account {
+    /// Tells this account apart from every other one, whatever its token.
+    pub(crate) fn name(&self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.credentials.provider,
+            self.credentials.scope().to_ascii_lowercase(),
+            self.id
+        )
+    }
+    pub(crate) fn provider_name(&self) -> &'static str {
+        if self.credentials.provider == "jira" {
+            "Jira"
+        } else {
+            "GitHub"
+        }
+    }
+    /// What the issues of this account name as theirs.
+    pub(crate) fn connection(&self) -> Connection {
+        Connection {
+            provider: if self.credentials.provider == "jira" {
+                Provider::Jira
+            } else {
+                Provider::Github
+            },
+            account: live::intern_name(&format!("{}:{}", self.credentials.scope(), self.id)),
+        }
+    }
+    /// The full key of the issue that `input` names.
+    pub(crate) fn root(&self, input: &str) -> Check<String> {
+        let c = &self.credentials;
+        if c.provider == "jira" {
+            return account_roots::jira(&c.site, input);
+        }
+        let (repository, number) = account_roots::github(&c.repositories, input)?;
+        Ok(format!("{repository}#{number}"))
+    }
     fn same(&self, other: &Self) -> bool {
         self.id == other.id
             && self.credentials.provider == other.credentials.provider
@@ -123,9 +215,12 @@ impl Account {
     }
     pub fn verify(credentials: Credentials) -> Check<Self> {
         credentials.validate()?;
+        let limit = Limit::default();
         let user = request(
-            &mut reader()?,
-            json!({"action":"verify","account":credentials}),
+            &limit,
+            SystemTime::now,
+            &json!({"action":"verify","account":credentials}),
+            |message| reader()?.exchange(message),
         )?;
         let field = |key: &str| {
             user[key]
@@ -139,6 +234,7 @@ impl Account {
             id: field("id")?,
             label: field("label")?,
             temporary: false,
+            limit,
         })
     }
     pub(crate) fn edit_title(
@@ -192,7 +288,16 @@ impl Account {
             }
             _ => return Err(Problem::Denied),
         }
+        let sent = SystemTime::now();
+        if self.limit.until(sent).is_some() {
+            return Err(if check_only {
+                Problem::Unknown
+            } else {
+                Problem::Retry
+            });
+        }
         let reply=send(json!({"action":"title","account":c,"key":issue.key,"id":issue.identity.native_id,"original":original,"value":value,"checkOnly":check_only})).map_err(|_|Problem::Unknown)?;
+        note(&self.limit, sent, SystemTime::now(), &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
                 Some("expired" | "denied") => Problem::Denied,
@@ -209,9 +314,18 @@ impl Account {
     }
 
     pub fn session(&self, input: &str) -> Check<(Session, Provider, Page)> {
+        let (session, provider) = self.connect(input)?;
+        let page = session.read()?;
+        Ok((session, provider, page))
+    }
+
+    /// Prepares to read the tree of `input` and others like it, without reading anything yet.
+    pub(crate) fn connect(&self, input: &str) -> Check<(Session, Provider)> {
         let c = self.credentials.clone();
-        let identity = live::intern_name(&format!("{}:{}", c.scope(), self.id));
-        let (session, provider) = if c.provider == "github" {
+        let limit = self.limit.clone();
+        let identity = self.connection().account;
+        let mut worker = Worker::new(reader);
+        let connected = if c.provider == "github" {
             let (repo, n) = account_roots::github(&c.repositories, input)?;
             let repo = live::intern_name(&repo);
             let repositories: Vec<_> = c
@@ -219,7 +333,6 @@ impl Account {
                 .iter()
                 .map(|repo| live::intern_name(repo))
                 .collect();
-            let mut worker = reader()?;
             (
                 Session::routed(move |target| {
                     let (repo, n) = if let Some(issue) = target {
@@ -240,8 +353,10 @@ impl Account {
                         &repositories,
                         &mut |path| {
                             request(
-                                &mut worker,
-                                json!({"action":"github","account":c,"path":path}),
+                                &limit,
+                                SystemTime::now,
+                                &json!({"action":"github","account":c,"path":path}),
+                                |message| worker.exchange(message),
                             )
                         },
                         true,
@@ -251,7 +366,6 @@ impl Account {
             )
         } else {
             let key = account_roots::jira(&c.site, input)?;
-            let mut worker = reader()?;
             (
                 Session::routed(move |target| {
                     let key = if let Some(issue) = target {
@@ -264,8 +378,12 @@ impl Account {
                     } else {
                         key.clone()
                     };
-                    let data =
-                        request(&mut worker, json!({"action":"jira","account":c,"key":key}))?;
+                    let data = request(
+                        &limit,
+                        SystemTime::now,
+                        &json!({"action":"jira","account":c,"key":key}),
+                        |message| worker.exchange(message),
+                    )?;
                     live::jira_for(
                         identity,
                         serde_json::from_value(data).map_err(|_| "Invalid Jira response")?,
@@ -274,8 +392,7 @@ impl Account {
                 Provider::Jira,
             )
         };
-        let page = session.read()?;
-        Ok((session, provider, page))
+        Ok(connected)
     }
 }
 

@@ -90,9 +90,9 @@ Select an account, enter an issue and choose **Open**. Use `team/relay#419` (or 
 
 Back in the account list, press ↑ or ↓ to move between accounts, then Enter to go to the issue field. Type an issue and press Enter to open it. Changing accounts or pressing Enter on one clears the issue you typed.
 
-**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs and its saved views. Revoke tokens separately at the provider. Closing the window discards session connections and issues. A Bazel launch then exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
+**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs, its saved views and the [issue trees saved on this computer](#issue-trees-saved-on-this-computer). Revoke tokens separately at the provider. Closing the window discards session connections and issues. A Bazel launch then exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
-On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot keeps issues in memory and excludes credentials from diagnostics and portable backups. It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
+On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot excludes credentials from diagnostics, portable backups and [saved issue trees](#issue-trees-saved-on-this-computer). It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
 
 The [live account check](acceptance.md#live-account-persistence) verified sign-in, Keychain persistence across an ad hoc upgrade, switching and removal on macOS. Release-signed upgrades still need testing. Run `bazel test //:account_reader_test //:jira_read_test` for the simulated provider checks.
 
@@ -100,11 +100,50 @@ The [live account check](acceptance.md#live-account-persistence) verified sign-i
 
 Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 
-- Select a saved account and choose **Resume workspace**. The pilot reads the open roots again and restores the active tab, search, folds, selection, details and scroll position. If a root fails, you can still use the others. Resume again to retry missing roots.
+- Select a saved account and choose **Resume workspace**. The pilot shows the [trees saved on this computer](#issue-trees-saved-on-this-computer) at once, restores the active tab, search, folds, selection, details and scroll position, then updates each tree. A root with no saved tree appears when its first read finishes. If a root can't be read, a message names it and the pilot keeps trying while you use the others.
 - Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root and filter. Choose the name under Accounts to apply the filter again. **Remove view** deletes the shortcut.
-- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
+- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. If a root can't be read, the list uses its saved tree and says so. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
 
-When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. The file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. This file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+
+### How trees stay current
+
+The pilot updates open trees for you. The line at the bottom of the tree shows when it last updated.
+
+- The tree you're looking at updates every 30 seconds while the pilot is in front. It also updates when you come back to the pilot and when the network returns.
+- Other open tabs update after a minute, then less and less often, down to once an hour. The same applies to every tab while another app is in front.
+- Choose **Refresh** at any time. If the tree is already updating, Refresh uses that update and doesn't start another.
+- An update keeps your selection, folds, search, scroll position, focus, open details and history. If the selected issue is gone from the tree, a message says so and you choose another.
+- Updates wait while you edit a title or summary or while a save is running.
+
+| What you see                                                                        | What it means                                                                      | What to do                                                                                              |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `Updated just now` or `Updated 5 minutes ago`                                       | The tree matches what the provider sent at that time.                              | Nothing.                                                                                                |
+| `Updating…`                                                                         | An update is running.                                                              | Keep working.                                                                                           |
+| `Showing the tree saved on this computer until it updates.`                         | You just resumed. The tree may be out of date.                                     | Wait for the update.                                                                                    |
+| `You're offline. This tree may be out of date.`                                     | This computer has no network connection.                                           | Go back online. The pilot then updates the tree.                                                        |
+| `Canopy can't reach GitHub. This tree may be out of date.`                          | The network is up but the provider didn't answer.                                  | Choose **Retry**, or wait for the next try.                                                             |
+| `GitHub asked Canopy to slow down.` `Next update in 4 minutes.`                     | This account reached the provider's request limit. Other accounts aren't affected. | Wait. Refresh tells you when to try again. An edit you save now isn't sent, and you can retry it later. |
+| `Your GitHub sign-in expired or was revoked. Choose Reconnect to update this tree.` | The pilot stopped updating this account.                                           | Go to **‹ Accounts** and choose **Reconnect**.                                                          |
+| `Not saved for offline use.` or `Too large to save for offline use.`                | The tree on screen is current but won't be there offline.                          | For the first message, check disk space and the folder's permissions.                                   |
+
+Jira trees show `Jira` in place of `GitHub`. Editing is off while a tree is out of date and comes back after the next update. Every save still checks the current value with the provider first.
+
+Trees that you open with a command, such as `bazel run //native:pilot -- github OWNER/REPOSITORY ISSUE`, update only when you choose **Refresh**.
+
+### Issue trees saved on this computer
+
+After each successful read the pilot saves the tree, so that it's there the next time you open it, even offline.
+
+**What is saved.** Each issue's key, provider ID, title, status, priority, assignee, labels, parent and linked issues, plus the account it belongs to and when the tree was read. Descriptions, comments, tokens and unfinished edits are never saved. Until a saved tree updates, the details say that its descriptions and comments aren't saved.
+
+**Where.** In a `trees-v1` folder beside the workspace file: `~/Library/Application Support/Canopy Native/trees-v1` on macOS and `$XDG_STATE_HOME/canopy-native/trees-v1` on Linux (default `~/.local/state/canopy-native/trees-v1`). A [separate profile](#use-a-separate-profile) keeps its own. The files are plain text that only your user account can read. They aren't encrypted.
+
+**How much.** Up to 32 trees and 16 MB in all, with no tree over 2 MB. The tree you used longest ago goes first.
+
+**How to remove it.** **Disconnect** deletes that account's trees. If it can't, Accounts names the folder to delete. You can also quit the pilot and delete `trees-v1` yourself. The pilot reads the trees again and saves them the next time you open them.
+
+**Use for this session** and trees that you open with a command save nothing.
 
 ### Open the pilot from a terminal
 
@@ -251,7 +290,7 @@ These controls also work when you open a tree from Accounts. The pilot shows one
 - Select a linked row and press O, or open its details and choose **Follow**. The pilot reveals the issue in an open tree when possible. Otherwise it opens a new tab. If the issue is unavailable or outside the account’s scope, the pilot explains why and leaves your place intact.
 - Press / to search. Escape returns focus to the tree. On an ordinary result, press O or choose **Reveal in tree**. On a linked result, O follows the link.
 - Use Option-Left and Option-Right or ⌘[ and ⌘] to go Back and Forward. Each restores the search, folds, selection, details and scroll position. ⌘W closes the active tab when another is open. Back can reopen a closed tab.
-- Choose **Refresh** or press ⌘R with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Retry with Refresh.
+- Choose **Refresh** or press ⌘R with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Choose **Retry** to try again.
 - Close the window to discard the session. The launcher removes the temporary app and exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
 The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and profile import. Run `bazel test //:jira_read_test` for synthetic Jira responses.

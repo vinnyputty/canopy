@@ -52,12 +52,20 @@ pub struct Identity {
     pub project: Project,
     pub native_id: String,
 }
+impl Identity {
+    /// Providers keep an issue's ID when it moves to another project.
+    fn is_same_issue(&self, other: &Self) -> bool {
+        self.native_id == other.native_id && self.project.connection == other.project.connection
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Description {
     Text(String),
     Rich(String),
     Loading,
     Unavailable,
+    /// This copy of the issue came from a file that leaves descriptions and comments out.
+    NotSaved,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
@@ -235,7 +243,7 @@ pub enum Completeness {
     Complete,
     Partial { next_cursor: Option<&'static str> },
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Data {
     issues: BTreeMap<Id, Issue>,
     search_text: BTreeMap<Id, String>,
@@ -244,6 +252,8 @@ struct Data {
     links: BTreeMap<Id, Vec<(Id, &'static str)>>,
     targets: BTreeMap<Id, Result<Identity, &'static str>>,
     previews: BTreeMap<Identity, Issue>,
+    /// Issues whose links could not all be read.
+    unread: BTreeSet<Id>,
     completeness: Completeness,
 }
 impl Data {
@@ -330,6 +340,7 @@ impl Page {
             links: BTreeMap::new(),
             targets: BTreeMap::new(),
             previews: BTreeMap::new(),
+            unread: BTreeSet::new(),
             completeness,
         };
         let mut paths = BTreeSet::new();
@@ -429,6 +440,104 @@ impl Page {
         Ok(self)
     }
 
+    /// Notes the issues whose links could not all be read.
+    pub fn with_unread_links(mut self, unread: BTreeSet<Id>) -> Self {
+        if !unread.is_empty() {
+            Arc::make_mut(&mut self.data).unread = unread;
+        }
+        self
+    }
+
+    /// Adds the links `before` had for issues whose links could not be read this time, so that a
+    /// link that is only missing doesn't look removed.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn keeping_unread_links(mut self, before: &Self) -> Result<Self, &'static str> {
+        let edges = |page: &Self, source: &Id| -> Vec<Link> {
+            page.data
+                .links
+                .get(source)
+                .into_iter()
+                .flatten()
+                .map(|(row, label)| Link {
+                    from: *source,
+                    target: page.data.targets[row].clone(),
+                    label,
+                })
+                .collect()
+        };
+        let mut links: Vec<_> = self
+            .data
+            .links
+            .keys()
+            .flat_map(|source| edges(&self, source))
+            .collect();
+        let read = links.len();
+        for source in &self.data.unread {
+            for link in edges(before, source) {
+                if !links[..read].iter().any(|known| {
+                    known.from == link.from
+                        && known.label == link.label
+                        && known.target == link.target
+                }) {
+                    links.push(link);
+                }
+            }
+        }
+        if links.len() == read {
+            return Ok(self);
+        }
+        let data = Arc::make_mut(&mut self.data);
+        for link in &links[read..] {
+            if let Ok(target) = &link.target
+                && let Some(preview) = before
+                    .data
+                    .previews
+                    .get(target)
+                    .or_else(|| before.data.issues.get(before.data.identities.get(target)?))
+            {
+                data.previews
+                    .entry(target.clone())
+                    .or_insert_with(|| preview.clone());
+            }
+        }
+        data.links.clear();
+        data.targets.clear();
+        Self::install_links(data, &links, &BTreeSet::new())?;
+        Ok(self)
+    }
+
+    /// Whether both hold the same issues and links, whatever is selected, folded or searched.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn same_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
+    }
+
+    #[cfg(all(test, feature = "pilot"))]
+    pub(crate) fn shares_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    /// The issues of this page, the ones only linked to, and every link.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn contents(&self) -> (Vec<&Issue>, Vec<&Issue>, Vec<Link>) {
+        let mut issues = vec![];
+        let mut stack = vec![0];
+        while let Some(parent) = stack.pop() {
+            for child in self.data.children.get(&parent).into_iter().flatten() {
+                issues.push(&self.data.issues[child]);
+                stack.push(*child);
+            }
+        }
+        let links = self.data.links.iter().flat_map(|(from, edges)| {
+            edges.iter().map(|(row, label)| Link {
+                from: *from,
+                target: self.data.targets[row].clone(),
+                label,
+            })
+        });
+        (issues, self.data.previews.values().collect(), links.collect())
+    }
+
     pub fn linked_preview(&self, row: Id) -> Option<&Issue> {
         self.data
             .previews
@@ -479,41 +588,59 @@ impl Page {
             .unwrap_or_default()
     }
 
-    pub fn refresh_from(&mut self, fresh: &Self) {
-        // Linked row handles are local to one traversal. Match the edge before
-        // replacing the data, even if its old handle still exists.
-        let remap = |id| {
-            if let Some(issue) = self.data.issues.get(&id) {
-                return fresh
-                    .data
-                    .issues
-                    .get(&id)
-                    .filter(|next| next.identity == issue.identity)
-                    .map(|_| id);
-            }
-            let target = self.data.targets.get(&id)?;
-            let (source, label) = self.data.links.iter().find_map(|(source, edges)| {
-                edges
-                    .iter()
-                    .find(|(row, _)| *row == id)
-                    .map(|(_, label)| (source, label))
-            })?;
-            fresh
+    /// The row of `fresh` that shows what row `id` shows here.
+    fn moved(&self, id: Id, fresh: &Self) -> Option<Id> {
+        // Linked row handles are local to one traversal. Match the edge, even if its old handle
+        // still exists.
+        if let Some(issue) = self.data.issues.get(&id) {
+            return fresh
                 .data
-                .links
-                .get(source)?
+                .issues
+                .get(&id)
+                .filter(|next| next.identity.is_same_issue(&issue.identity))
+                .map(|_| id);
+        }
+        let target = self.data.targets.get(&id)?;
+        let (source, label) = self.data.links.iter().find_map(|(source, edges)| {
+            edges
                 .iter()
-                .find_map(|(row, relation)| {
-                    (label == relation && fresh.data.targets.get(row) == Some(target))
-                        .then_some(*row)
-                })
-        };
-        self.selected = remap(self.selected).unwrap_or(self.root);
-        self.opened = self.opened.and_then(remap);
-        self.folded.retain(|id| remap(*id).is_some());
+                .find(|(row, _)| *row == id)
+                .map(|(_, label)| (source, label))
+        })?;
+        fresh
+            .data
+            .links
+            .get(source)?
+            .iter()
+            .find_map(|(row, relation)| {
+                (label == relation && fresh.data.targets.get(row) == Some(target)).then_some(*row)
+            })
+    }
+
+    pub fn refresh_from(&mut self, fresh: &Self) {
+        let remap = |id| self.moved(id, fresh);
+        let selected = remap(self.selected).unwrap_or(self.root);
+        let opened = self.opened.and_then(remap);
+        let folded = self.folded.iter().copied().filter_map(remap).collect();
+        (self.selected, self.opened, self.folded) = (selected, opened, folded);
         self.data = fresh.data.clone();
         self.reconcile();
     }
+
+    /// Like `refresh_from`, and returns where row `top` is now. If its issue is gone, that is the
+    /// closest row above it that is still there. The second value tells the two apart.
+    pub fn refresh_keeping(&mut self, fresh: &Self, top: usize) -> Option<(usize, bool)> {
+        let before = self.clone();
+        self.refresh_from(fresh);
+        let rows = self.rows();
+        let above = before.rows().into_iter().take(top + 1).rev();
+        above.enumerate().find_map(|(distance, row)| {
+            let id = before.moved(row.id, fresh)?;
+            let now = rows.iter().position(|row| row.id == id)?;
+            Some((now, distance == 0))
+        })
+    }
+
     pub fn completeness(&self) -> Completeness {
         self.data.completeness
     }
@@ -810,6 +937,90 @@ mod tests {
         assert!(!ids(&p).contains(&423));
         p.search("nothing here".into());
         assert!(p.rows().is_empty());
+    }
+    #[test]
+    fn a_refresh_keeps_the_row_at_the_top_and_follows_moved_issues() {
+        let tree = |rows: &[(Id, Id)]| {
+            let issues: Vec<_> = rows.iter().map(|(id, parent)| custom(*id, *parent)).collect();
+            Page::from_issues(&issues, &[], Completeness::Complete, 1).unwrap()
+        };
+        let before = || {
+            let mut page = tree(&[(1, 0), (2, 1), (3, 1), (4, 3), (5, 3)]);
+            page.fold(2);
+            page.selected = 5;
+            page
+        };
+        let mut page = before();
+        let same = tree(&[(1, 0), (2, 1), (3, 1), (4, 3), (5, 3)]);
+        assert_eq!(page.refresh_keeping(&same, 3), Some((3, true)));
+        // Two rows appear above, and the selected issue moves to another parent.
+        let more = tree(&[(1, 0), (6, 1), (7, 6), (2, 1), (3, 1), (4, 3), (5, 6)]);
+        assert_eq!(page.refresh_keeping(&more, 3), Some((6, true)));
+        assert_eq!((page.selected, page.ancestors(5).unwrap()), (5, vec![1, 6]));
+        assert!(page.folded.contains(&2));
+        // The top row and the one above it are gone.
+        let mut page = before();
+        let fewer = tree(&[(1, 0), (2, 1), (5, 2)]);
+        assert_eq!(page.refresh_keeping(&fewer, 3), Some((1, false)));
+        // An issue that moved to another project is still the same one.
+        let mut moved = [custom(1, 0), custom(5, 1)];
+        moved[1].identity.project.name = "elsewhere";
+        let moved = Page::from_issues(&moved, &[], Completeness::Complete, 1).unwrap();
+        let mut page = before();
+        page.refresh_from(&moved);
+        assert_eq!(page.selected, 5);
+        // The ID now belongs to another issue.
+        let mut other = [custom(1, 0), custom(5, 1)];
+        other[1].identity.native_id = "50".into();
+        let other = Page::from_issues(&other, &[], Completeness::Complete, 1).unwrap();
+        let mut page = before();
+        page.refresh_from(&other);
+        assert_eq!(page.selected, 1);
+    }
+    #[cfg(feature = "pilot")]
+    #[test]
+    fn only_links_that_could_not_be_read_are_carried_over() {
+        let link = |from, to: &Issue, label| Link {
+            from,
+            target: Ok(to.identity.clone()),
+            label,
+        };
+        let far = custom(9, 0);
+        let near = custom(3, 1);
+        let tree = |links: &[Link], previews, unread: &[Id]| {
+            let issues = [custom(1, 0), custom(2, 1), near.clone()];
+            Page::from_issues(&issues, &[], Completeness::Complete, 1)
+                .unwrap()
+                .with_live_links(links, previews, !unread.is_empty())
+                .unwrap()
+                .with_unread_links(unread.iter().copied().collect())
+        };
+        let before = tree(
+            &[
+                link(1, &far, "blocks"),
+                link(2, &far, "blocks"),
+                link(2, &near, "blocks"),
+            ],
+            vec![far.clone()],
+            &[],
+        );
+        let labels = |page: &Page, id| {
+            let links = page.links_for(id).into_iter();
+            let links = links.map(|(row, label)| (page.issue(row).key, label));
+            links.collect::<Vec<_>>()
+        };
+        let read = tree(&[link(2, &near, "blocks")], vec![], &[2]);
+        let kept = read.clone().keeping_unread_links(&before).unwrap();
+        assert_eq!(labels(&kept, 1), []);
+        assert_eq!(labels(&kept, 2).len(), 2);
+        assert!(kept.linked_preview(kept.links_for(2)[1].0).is_some());
+        assert!(!kept.same_data(&before));
+        let again = read.keeping_unread_links(&kept).unwrap();
+        assert!(again.same_data(&kept));
+        // Every link was read, so the missing ones are really gone.
+        let whole = tree(&[], vec![], &[]);
+        let whole = whole.keeping_unread_links(&before).unwrap();
+        assert_eq!(labels(&whole, 2), []);
     }
     #[test]
     fn hiding_links_reconciles_occurrence_state() {

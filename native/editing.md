@@ -6,7 +6,7 @@
 
 On macOS, [enable edits](README.md#edit-a-live-title-or-summary) for a saved GitHub or Jira account to change a real issue. The pilot checks the issue ID and current value before submitting a title or summary. It reads the issue again before reporting success. If a request times out, **Check** only reads. The pilot never automatically resubmits an uncertain write.
 
-Two people can still overwrite one another if an edit lands between the last read and the write. The check and update are separate requests. Refresh before editing a busy issue. Disconnecting or quitting leaves confirmed provider changes in place.
+Two people can still overwrite one another if an edit lands between the last read and the write. The check and update are separate requests. The pilot leaves the tree alone while the editor is open. Editing is off while a tree is out of date. Refresh before editing a busy issue. Disconnecting or quitting leaves confirmed provider changes in place.
 
 ## Saving and recovery
 

@@ -2,6 +2,9 @@
 pub(crate) mod harness;
 mod leaving;
 mod opening;
+#[cfg(test)]
+mod refresh_timing;
+mod refreshing;
 mod workspace;
 use crate::{
     accounts::{Account, Book, Credentials, EditTitle},
@@ -12,6 +15,7 @@ use crate::{
     pilot::Session,
     placement::Placement,
     profile::Profile,
+    saved_trees::SavedTrees,
 };
 use gpui_kit::{
     component::input::{Input, InputState},
@@ -21,7 +25,7 @@ use gpui_kit::{
 use leaving::Choice;
 pub(crate) use leaving::offer_quit;
 pub use opening::Event;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::SystemTime};
 pub type Tree = (Session, Provider, Page);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,7 +68,12 @@ pub(crate) struct Services {
     pub(crate) load: fn(&Profile) -> Check<Book>,
     pub(crate) save: fn(Book, &Profile) -> Check<Book>,
     pub(crate) verify: fn(Credentials) -> Check<Account>,
+    /// Reads a tree, and returns the session that did for later reads.
     pub(crate) open: fn(&Account, &str) -> Check<Tree>,
+    /// Prepares a session without reading.
+    pub(crate) connect: fn(&Account, &str) -> Check<(Session, Provider)>,
+    pub(crate) online: fn() -> bool,
+    pub(crate) now: fn(&App) -> SystemTime,
     pub(crate) edit: EditTitle,
 }
 
@@ -75,6 +84,9 @@ impl Default for Services {
             save: Book::save,
             verify: Account::verify,
             open: Account::session,
+            connect: Account::connect,
+            online: crate::network::online,
+            now: |_| SystemTime::now(),
             edit: Account::edit_title,
         }
     }
@@ -83,7 +95,12 @@ impl Default for Services {
 pub struct Accounts {
     profile: Profile,
     store: workspace::Store,
+    trees: SavedTrees,
+    refreshing: Option<refreshing::Refreshing>,
+    /// Saved tabs whose trees could not be shown yet.
     missing: Vec<crate::desk::position::Position>,
+    /// The saved tabs, in order.
+    order: Vec<String>,
     tasks: Vec<workspace::Task>,
     task_selected: usize,
     task_scroll: ScrollHandle,
@@ -157,8 +174,11 @@ impl Accounts {
     fn empty(profile: Profile, w: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             store: workspace::Store::new(&profile),
+            trees: SavedTrees::new(&profile),
+            refreshing: None,
             profile,
             missing: vec![],
+            order: vec![],
             tasks: vec![],
             task_selected: 0,
             task_scroll: ScrollHandle::new(),
@@ -211,6 +231,8 @@ impl Accounts {
         s.placement = Some(placement);
         s.guard_exits(w, cx);
         s.watch(w, cx);
+        cx.observe_window_activation(w, |s, w, cx| s.tick(w, cx))
+            .detach();
         s.reload(w, cx);
         s
     }
@@ -376,13 +398,17 @@ impl Accounts {
             None
         };
         let (save, profile) = (self.services.save, self.profile.clone());
+        let (trees, forget) = (self.trees.clone(), removed.clone());
         self.screen = Screen::Saving;
         self.run(
             w,
             cx,
-            move || save(book, &profile),
+            move || {
+                let book = save(book, &profile)?;
+                Ok((book, forget.and_then(|a| trees.disconnect(&a).err())))
+            },
             move |s, result, w, cx| match result {
-                Ok(b) => {
+                Ok((b, trees_left)) => {
                     s.book = b;
                     if let Some(a) = removed
                         && let Err(e) = s.store.put(&a, None)
@@ -391,6 +417,9 @@ impl Accounts {
                             Some("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."),
                             e,
                         );
+                    }
+                    if let Some(e) = trees_left {
+                        s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
                     }
                     s.select(index, w, cx)
                 }
@@ -570,6 +599,8 @@ const STORE: &str = if cfg!(target_os = "linux") {
 } else {
     "Keychain"
 };
+
+const DISCONNECT: &str = "This removes the pilot connection, saved tabs and views, and the issue trees saved on this computer. The provider token stays valid.";
 
 const BG: u32 = 0x141c22;
 const PANEL: u32 = 0x1b262e;
@@ -863,7 +894,7 @@ impl Render for Accounts {
                 }
                 Screen::Confirm(i) => {
                     content=content.child(label(account_label(&self.book.entries[i])))
-                  .child(label("This removes the pilot connection, saved tabs and views. The provider token stays valid."))
+                  .child(label(DISCONNECT).id("disconnect-scope").role(Role::Label).aria_label(DISCONNECT))
                   .child(row().child(button("confirm","Disconnect",Confirm(i),cx)).child(button("cancel","Cancel",Cancel,cx)));
                 }
                 Screen::Form { jira, replace } => {
@@ -940,6 +971,7 @@ mod tests {
             id: "123".into(),
             credentials,
             temporary: false,
+            limit: Default::default(),
         })
     }
     fn inspect(v: &mut VisualTestContext) -> String {

@@ -45,7 +45,7 @@ bazel run //native:pilot -- --canopy-open 'canopy://handoff/issue?connection=tok
 It differs from Electron in these ways:
 
 - **Views go by name.** Pilot views have names and no separate IDs, so `view=triage` opens the view you saved as `triage`. The name must match exactly, including capitals, and only one account may have a view with it. A command can only carry names made of letters, digits, `-` and `_`, up to 128 characters. Rename a view such as `My bugs` if you want to open it this way.
-- **The pilot may read the root again.** It doesn't keep issues between sessions, so it reads a root that isn't open yet. It only reads roots you already have in a tab or a saved view for that account, and it refuses an issue that isn't in the tree.
+- **The pilot may read the root first.** If the root isn't open, the pilot uses the [tree saved on this computer](../native/README.md#issue-trees-saved-on-this-computer) when that tree has the issue, then updates it. Otherwise it reads the root. It only opens roots you already have in a tab or a saved view for that account, and it refuses an issue that isn't in the tree.
 - **Opening an issue can clear your search.** If the current search or filter hides the issue, the pilot clears it in that tab. Saved views don't change.
 - **An unfinished edit comes first.** The command waits while you're editing a title or summary, naming a view or filling in a form, even if you started while it was loading. The 60 seconds still count from when you ran it.
 

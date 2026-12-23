@@ -224,6 +224,11 @@ impl Profile {
         self.directory.join("instance")
     }
 
+    /// Holds a folder of saved trees for each account.
+    pub fn trees(&self) -> PathBuf {
+        self.directory.join("trees-v1")
+    }
+
     pub fn window(&self) -> PathBuf {
         self.directory.join("window-v1.json")
     }

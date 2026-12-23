@@ -18,6 +18,9 @@ pub(super) struct Store {
     #[cfg(feature = "pilot")]
     account: Option<(crate::accounts::Account, crate::accounts::EditTitle)>,
     busy: bool,
+    /// How many saves have ended, whether or not they worked.
+    #[cfg(feature = "pilot")]
+    ended: u64,
     pub(super) titles: BTreeMap<Identity, String>,
     #[cfg(test)]
     fault: Fault,
@@ -193,6 +196,11 @@ impl Desk {
     pub(crate) fn saving(&self) -> bool {
         self.trial.edits.busy
     }
+    /// Differs from an earlier value if a save ended in between.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn saves(&self) -> u64 {
+        self.trial.edits.ended
+    }
     #[cfg(feature = "pilot")]
     pub(crate) fn draft(&self, cx: &App) -> Option<Draft> {
         let Some(Editor::Field {
@@ -261,6 +269,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.trial.edits.busy = false;
+        self.trial.edits.ended += 1;
         match result {
             Ok(()) => {
                 let titles = BTreeMap::from([(identity, value)]);
@@ -314,7 +323,7 @@ impl Desk {
     pub(super) fn editable(&self) -> bool {
         (self.trial.can_edit()
             || (self.live_edit_account()
-                && self.trial.stale.is_none()
+                && !self.trial.is_old(self.page.root)
                 && self.trial.pending.is_none()))
             && self.page.completeness() == Completeness::Complete
             && self
@@ -714,6 +723,7 @@ mod tests {
                     id: "123".into(),
                     label: "Offline".into(),
                     temporary: true,
+                    limit: Default::default(),
                 };
                 s.allow_live_edits(account.clone(), crate::accounts::Account::edit_title);
                 s.edit_action(Action::Open, w, cx);
