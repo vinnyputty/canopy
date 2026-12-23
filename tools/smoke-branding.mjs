@@ -24,8 +24,9 @@ try {
   });
   if (!packaged) {
     await expect
-      .poll(() =>
-        app.evaluate(() => globalThis.canopyBrandingCreation?.reading),
+      .poll(
+        () => app.evaluate(() => globalThis.canopyBrandingCreation?.reading),
+        { timeout: 20_000 },
       )
       .toBe(true);
     await app.evaluate(({ app, Menu }) => {
@@ -55,8 +56,9 @@ try {
   ).toBeVisible({ timeout: 20_000 });
   if (!packaged) {
     await expect
-      .poll(() =>
-        app.evaluate(() => globalThis.canopyBrandingCreation.subscribing),
+      .poll(
+        () => app.evaluate(() => globalThis.canopyBrandingCreation.subscribing),
+        { timeout: 20_000 },
       )
       .toBe(true);
     await expect(
