@@ -391,7 +391,7 @@ fn the_file_holds_no_titles(cx: &mut TestAppContext) {
         assert!(!app.saved().contains(title), "{title}");
     }
     let saved: Value = serde_json::from_str(&app.saved()).unwrap();
-    assert_eq!(saved["version"], json!(2));
+    assert_eq!(saved["version"], json!(3));
 }
 
 #[gpui_kit::test]

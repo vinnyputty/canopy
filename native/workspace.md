@@ -32,6 +32,7 @@ These decisions cover the [workspace and triage review](https://github.com/vinny
 | Recent roots                  | Migrate  | Reopen one of the last 20 roots you had on screen. Each account has its own list.                                                                                |
 | Parked roots                  | Defer    | Parking clears sidebar clutter while keeping a tab open. Revisit with [multi-root navigation](https://github.com/vinnyputty/canopy/issues/164).                  |
 | Command palette               | Defer    | A searchable command list helps discover less frequent actions. Check discoverability in the [keyboard review](https://github.com/vinnyputty/canopy/issues/166). |
+| Import from Electron          | Migrate  | [Bring tabs, views of one root, pins and settings along](README.md#import-from-canopy-electron) after a preview. One Undo takes it all back.                     |
 | Fixed columns                 | Migrate  | Aligned keys, titles and statuses make adjacent rows easier to compare. Both views check three- and four-digit keys at two widths.                               |
 | Custom columns and widths     | Defer    | Comparing owners and priorities side by side needs more room. Test narrow windows in the [UI review](https://github.com/vinnyputty/canopy/issues/134).           |
 | Sibling sort                  | Migrate  | [Sort the issues under each parent](README.md#narrow-and-sort-a-tree) without changing the provider’s order. The line of tools shows when a sort is on.          |

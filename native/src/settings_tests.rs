@@ -246,6 +246,20 @@ fn a_new_window_keeps_the_theme_it_opened_with(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn settings_that_something_else_wrote_are_shown_and_kept(cx: &mut TestAppContext) {
+    let mut app = Window_::with_tree(cx);
+    choose(&mut app, |c| c.text = TextSize::Large);
+    let theirs = br#"{"theme":"dark","columns":["key"]}"#;
+    app.profile.replace(&app.profile.settings(), theirs).unwrap();
+    let profile = app.profile.clone();
+    app.v.update(|_, cx| reload(&profile, cx));
+    assert!(dark(&mut app));
+    assert_eq!(chosen(&mut app).text, TextSize::Medium);
+    choose(&mut app, |c| c.palette = Palette::Ocean);
+    assert_eq!(on_disk(&app), json!({"theme": "dark", "columns": ["key"], "palette": "ocean"}));
+}
+
+#[gpui_kit::test]
 fn every_control_has_a_name_a_role_and_a_state(cx: &mut TestAppContext) {
     let mut app = Window_::with_tree(cx);
     let screen = app.press(OPEN);

@@ -106,7 +106,7 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 
 When you return to Accounts or quit normally, the pilot saves issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins and views are saved as soon as you make them. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
 
-This version opens workspace files from earlier versions. An earlier version can't open a file that this one saved. It says the file is damaged, leaves it unchanged, and saves no new tabs or views. You can still open issues there, but you can't disconnect an account. Your tabs and views come back when you open this version again.
+This version opens workspace files from earlier versions. An earlier version can't open a file that this one saved. It says that the file is damaged or that a newer version wrote it, leaves it unchanged, and saves no new tabs or views. You can still open issues there, but you can't disconnect an account. Your tabs and views come back when you open this version again.
 
 ### Narrow and sort a tree
 
@@ -282,6 +282,37 @@ After the copy, the two versions keep separate workspaces. Changes in one don't 
 
 If the copy fails, Accounts says why and names the file or folder to check. You can still open issues, but new tabs and views aren't saved until the copy works. The app tries again each time it opens. If the old file is damaged and you don't need it, move it to another folder and reopen the app to start with an empty workspace. **Disconnect** also waits for the copy, so that an account's saved tabs can't come back later.
 
+### Import from Canopy Electron
+
+Bring your tabs, views and pinned issues from Canopy Electron. The import only reads Electron's file, so you can keep using both apps.
+
+1. Connect the accounts you use in Electron under [Accounts](#manage-pilot-accounts). Sign-ins don't come along. On GitHub, choose the same repositories.
+2. Choose **Import from Canopy Electron…**. The pilot reads Electron's `workspace.json` from its usual place. If the file isn't there, or you want another one, choose **Choose a file…** or **Choose another file…** and pick a `workspace.json` or a [backup you exported from Electron](../docs/workspace-backup.md).
+3. Read the preview. It lists what comes along, what stays behind and why, and any account to connect first. Nothing changes until you choose **Import**, and **Cancel** or Escape leaves everything as it was.
+4. Select an account and choose **Resume workspace** to open its tabs.
+
+| What                                                                   | Comes along?                                                                                            |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Open tabs with their order, selection, folds, scroll, filters and sort | Yes. A backup has no selection, folds or scroll.                                                        |
+| Pinned, recent and recently closed roots                               | Yes. The pilot remembers 20 recent and 20 closed roots for each account, and those you have come first. |
+| Saved views of one root                                                | Yes. A view gets a number after its name if you already have a different one with that name.            |
+| Views of several roots, or of whole accounts                           | No. A view in the pilot shows one root.                                                                 |
+| Theme, palette, text size and row spacing                              | Yes, except the ones you have already chosen in the pilot's Settings.                                   |
+| Anything that belongs to a browser sign-in                             | No. Its ID in Electron doesn't say which Jira account it is.                                            |
+| Columns, shortcuts, inbox, seen history and copy template              | No. The pilot doesn't have them yet.                                                                    |
+
+An import adds to what you have. It never closes a tab or removes a view, and importing the same file again adds nothing twice. If you connect another account later, import again to bring its tabs.
+
+A [separate profile](#use-a-separate-profile) doesn't look for Electron's file by itself, but you can choose one.
+
+#### Undo an import
+
+Choose **Undo import…** on Accounts. It works after a restart too. Undo puts back the accounts that the import changed, and your settings if it changed those. Work in other accounts stays. If you opened tabs, saved views or changed settings since the import, Undo lists what would go before you confirm.
+
+You can undo only the latest import. Disconnecting an account removes it from Undo.
+
+If the app or the computer stops during an import, the next start gives you either your old workspace or all of the new one. The pilot keeps what Undo needs in `import-v1.json` beside the workspace file. It's plain text, like the workspace file, and goes away when you undo.
+
 ### Use a separate profile
 
 Set `CANOPY_USER_DATA` to the full path of a folder to try something without touching your everyday accounts or workspaces.
@@ -350,7 +381,7 @@ These controls also work when you open a tree from Accounts. The pilot shows one
 - Choose **Refresh** or press ⌘R with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Choose **Retry** to try again.
 - Close the window to end the session. Trees you opened from a saved account stay [on this computer](#issue-trees-saved-on-this-computer). The launcher removes the temporary app and exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
-The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and profile import. Run `bazel test //:jira_read_test` for synthetic Jira responses.
+The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and importing a workspace. Run `bazel test //:jira_read_test` for synthetic Jira responses.
 
 ## Check live GitHub access
 
@@ -429,7 +460,17 @@ The rehearsal uses [Electron’s version 1 backup format](../docs/workspace-back
 
 The check migrates older version 1 settings, rejects damaged files, unknown fields and unsupported versions, and verifies the previous file survives interrupted staging and failed replacement. Rollback restores the previous bytes, refuses to erase later edits and can run twice.
 
-The packaged app starts with the same two sample roots on every launch. Returning users start fresh, even after running the rehearsal. Opening Electron again uses its existing workspace. Only the check exercises file transfer. The app has no profile importer.
+The packaged app starts with the same two sample roots on every launch. Returning users start fresh, even after running the rehearsal. Opening Electron again uses its existing workspace. The sample has no import. To bring a workspace into the pilot, see [Import from Canopy Electron](#import-from-canopy-electron).
+
+### Rehearse an import
+
+See what an import of a real file would do without opening the app or connecting an account.
+
+```sh
+CANOPY_IMPORT_FILE=/full/path/to/workspace.json bazel run //native:rehearse-import
+```
+
+It treats every token and GitHub account in the file as connected, prints the preview, then imports and undoes the import in two temporary profiles: an empty one and one with work in it. It exits nonzero if anything doesn't come back exactly, or if the file can't be used. It only reads your file, and deletes the temporary profiles.
 
 ## Keyboard and history
 

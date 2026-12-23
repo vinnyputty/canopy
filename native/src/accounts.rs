@@ -153,19 +153,28 @@ impl Worker {
 }
 
 fn reader() -> Check<Reader> {
+    launch(&[])
+}
+
+/// Sends the text of an Electron workspace to a reader of its own, which is given no account.
+pub(crate) fn read_workspace(message: &Value) -> Check<Value> {
+    launch(&["workspace".to_owned()])?.exchange(message)
+}
+
+fn launch(arguments: &[String]) -> Check<Reader> {
     let bundled = std::env::current_exe().ok().and_then(|exe| {
         exe.parent()
             .map(|dir| dir.join("../Resources/account-reader"))
     });
     if let Some(path) = bundled.filter(|path| path.is_file()) {
-        return Reader::launch(path.to_str().ok_or("Invalid application path")?, &[]);
+        return Reader::launch(path.to_str().ok_or("Invalid application path")?, arguments);
     }
     if std::env::args_os().len() == 1 {
         return Err("Application provider reader is missing.");
     }
     let path = option_env!("CANOPY_ACCOUNT_READER")
         .ok_or("Use bazel run //native:pilot to open Accounts.")?;
-    Reader::launch(path, &[])
+    Reader::launch(path, arguments)
 }
 
 impl Account {

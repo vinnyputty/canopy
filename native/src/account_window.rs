@@ -1,5 +1,6 @@
 #[cfg(test)]
 pub(crate) mod harness;
+mod importing;
 mod leaving;
 #[cfg(test)]
 mod holding_tests;
@@ -12,7 +13,7 @@ mod refreshing;
 mod roots;
 mod workspace;
 use crate::{
-    accounts::{Account, Book, Credentials, EditTitle},
+    accounts::{self, Account, Book, Credentials, EditTitle},
     desk::Desk,
     handoff::Queue,
     live::Check,
@@ -32,6 +33,7 @@ use gpui_kit::{
 use leaving::Choice;
 pub(crate) use leaving::offer_quit;
 pub use opening::Event;
+use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, time::SystemTime};
 pub type Tree = (Session, Provider, Page);
 
@@ -41,6 +43,8 @@ enum Screen {
     List,
     Form { jira: bool, replace: Option<usize> },
     Confirm(usize),
+    /// Bringing a workspace along, or undoing that.
+    Import,
     SaveFailed,
     Saving,
     Loading,
@@ -77,6 +81,7 @@ enum Action {
     Roots,
     /// Opens the tab closed last.
     Reopen,
+    Import(importing::Do),
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +98,8 @@ pub(crate) struct Services {
     pub(crate) online: fn() -> bool,
     pub(crate) now: fn(&App) -> SystemTime,
     pub(crate) edit: EditTitle,
+    /// Asks the reader what a workspace of Canopy Electron says.
+    pub(crate) workspace: fn(&Value) -> Check<Value>,
 }
 
 impl Default for Services {
@@ -107,6 +114,7 @@ impl Default for Services {
             online: crate::network::online,
             now: |_| SystemTime::now(),
             edit: Account::edit_title,
+            workspace: accounts::read_workspace,
         }
     }
 }
@@ -144,6 +152,9 @@ pub struct Accounts {
     pending: bool,
     generation: u64,
     problem: Option<&'static str>,
+    /// Good news, until the next thing the person does.
+    notice: Option<&'static str>,
+    importing: importing::Importing,
     scoped: bool,
     scope: Entity<InputState>,
     email: Entity<InputState>,
@@ -228,6 +239,8 @@ impl Accounts {
             pending: false,
             generation: 0,
             problem: None,
+            notice: None,
+            importing: importing::Importing::new(cx),
             scoped: true,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -259,6 +272,8 @@ impl Accounts {
         s.placement = Some(placement);
         s.guard_exits(w, cx);
         s.watch(w, cx);
+        cx.observe_global::<settings::Settings>(Self::settings_changed)
+            .detach();
         cx.observe_window_activation(w, |s, w, cx| s.tick(w, cx))
             .detach();
         s.reload(w, cx);
@@ -268,7 +283,7 @@ impl Accounts {
         if self.tree.is_some() {
             return;
         }
-        self.problem = self.store.refresh().err();
+        self.problem = self.refresh_store(cx).err();
         self.screen = Screen::Loading;
         self.fallback = None;
         let (load, profile) = (self.services.load, self.profile.clone());
@@ -350,6 +365,7 @@ impl Accounts {
             self.select(Some(next), w, cx);
             self.focus.focus(w, cx);
             self.problem = None;
+            self.notice = None;
             cx.notify();
         }
         if let Some(row) = self.account_rows.borrow().get(next) {
@@ -417,7 +433,7 @@ impl Accounts {
             None
         };
         let removed = if let Screen::Confirm(i) = self.screen {
-            if let Err(e) = self.store.refresh() {
+            if let Err(e) = self.refresh_store(cx) {
                 self.problem = also(Some("Nothing was disconnected."), e);
                 return;
             }
@@ -463,6 +479,7 @@ impl Accounts {
                 if let Some(e) = trees_left {
                     s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
                 }
+                s.look_for_import();
                 s.select(index, w, cx)
             },
         );
@@ -480,6 +497,7 @@ impl Accounts {
             return;
         }
         self.problem = None;
+        self.notice = None;
         self.roots_open &= matches!(action, Roots | Pin | Unpin(_));
         if let Some(tree) = &self.tree {
             if tree.read(cx).editing() {
@@ -504,6 +522,7 @@ impl Accounts {
             Pin | Unpin(_) | Pinned(_) | Recent(_) | Roots | Reopen => {
                 self.roots_action(action, w, cx)
             }
+            Import(what) => self.import_action(what, w, cx),
             Resume => {
                 if let Some(i) = self.selected {
                     self.open_workspace(i, None, w, cx)
@@ -520,10 +539,14 @@ impl Accounts {
                 self.pending = false;
                 self.generation += 1;
                 self.tree = None;
-                self.problem = self.store.refresh().err();
+                self.problem = self.refresh_store(cx).err();
                 self.token = input("", String::new(), true, w, cx);
-                self.screen = Screen::List;
-                self.focus.focus(w, cx);
+                if self.screen == Screen::Import {
+                    self.close_import(None, w, cx);
+                } else {
+                    self.screen = Screen::List;
+                    self.focus.focus(w, cx);
+                }
             }
             Select(i) => self.select(Some(i), w, cx),
             Add(jira) => self.edit(jira, None, w, cx),
@@ -800,6 +823,9 @@ impl Render for Accounts {
                 .child(div().flex_1().min_h_0().child(tree.clone()))
                 .into_any_element();
         }
+        if self.screen == Screen::Import {
+            return self.import_panel(cx);
+        }
         let heading = match self.screen {
             Screen::Form {
                 replace: Some(_), ..
@@ -836,6 +862,15 @@ impl Render for Accounts {
                     .id("error")
                     .role(Role::Alert)
                     .aria_label(error),
+            )
+        }
+        if let Some(notice) = self.notice {
+            content = content.child(
+                label(l, notice)
+                    .text_color(rgb(l.ink))
+                    .id("notice")
+                    .role(Role::Status)
+                    .aria_label(notice),
             )
         }
         if self.pending {
@@ -879,6 +914,7 @@ impl Render for Accounts {
                                 d.child(button("all-tasks", "Next tasks", Tasks, cx))
                             }),
                     );
+                    content = content.child(self.import_row(cx));
                     if self.book.entries.is_empty() {
                         content=content.child(label(l, "Connect an account to open a read-only issue tree. Your Electron connections stay separate."));
                     }
@@ -995,7 +1031,12 @@ impl Render for Accounts {
                     key if s.screen == Screen::Tasks && s.task_key(key, w, cx) => {},
                     key if s.screen == Screen::List && s.account_key(key, w, cx) => {},
                     "escape" => s.act(Cancel, w, cx),
-                    "enter" if s.screen == Screen::List => s.act(Open, w, cx),
+                    // On a button, Enter presses that button.
+                    "enter" if s.screen == Screen::List => {
+                        if s.root.focus_handle(cx).is_focused(w) {
+                            s.act(Open, w, cx)
+                        }
+                    }
                     "enter" if matches!(s.screen,Screen::Form{..}) && s.writable => {
                         let temp=matches!(s.screen,Screen::Form{replace:Some(i),..} if s.book.entries[i].temporary);
                         s.act(if temp{Temporary}else{Connect},w,cx)

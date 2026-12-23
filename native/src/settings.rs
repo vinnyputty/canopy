@@ -164,6 +164,17 @@ pub(crate) fn is_dark(appearance: WindowAppearance) -> bool {
 
 /// Draws everything as the stored choices say. Settings that can't be read are the defaults.
 pub(crate) fn start(kept: Kept, system: WindowAppearance, cx: &mut App) {
+    show(kept, is_dark(system), cx.window_appearance(), cx);
+}
+
+/// Draws everything again after something else wrote the settings of `profile`.
+#[cfg(feature = "pilot")]
+pub(crate) fn reload(profile: &crate::profile::Profile, cx: &mut App) {
+    let now = cx.global::<Settings>();
+    show(Kept::load(profile), now.system_dark, now.reported, cx);
+}
+
+fn show(kept: Kept, system_dark: bool, reported: WindowAppearance, cx: &mut App) {
     let stored = kept
         .stored
         .and_then(|bytes| serde_json::from_slice::<Map<String, Value>>(&bytes).ok())
@@ -173,8 +184,8 @@ pub(crate) fn start(kept: Kept, system: WindowAppearance, cx: &mut App) {
         stored,
         save: kept.save,
         unsaved: false,
-        system_dark: is_dark(system),
-        reported: cx.window_appearance(),
+        system_dark,
+        reported,
     });
     apply(cx);
 }

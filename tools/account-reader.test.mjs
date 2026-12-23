@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { handle, Memory } from './account-reader.mjs';
 const account = {
   provider: 'github',
@@ -687,4 +690,25 @@ test('title scope and input refusals perform no transport', async () => {
     );
     assert.equal(calls, 0);
   }
+});
+
+test('reads an Electron workspace of any size only when started for that', () => {
+  const { empty } = createRequire(import.meta.url)(
+    '../tests/fixtures/native-import.ts',
+  );
+  const contents = JSON.stringify(empty) + ' '.repeat(2_000_000);
+  const ask = (...mode) => {
+    const lines = [JSON.stringify({ contents }), 'junk', ''];
+    const { stdout } = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('account-reader.mjs', import.meta.url)), ...mode],
+      { input: lines.join('\n'), encoding: 'utf8' },
+    );
+    return stdout.trim().split('\n').map(JSON.parse);
+  };
+  const [read, junk] = ask('workspace');
+  assert.equal(read.ok, true);
+  assert.deepEqual(read.data.tabs, []);
+  assert.deepEqual(junk, { ok: false, error: 'invalid' });
+  assert.deepEqual(ask()[0], { ok: false, error: 'limited' });
 });

@@ -49,6 +49,12 @@ js_library(
 )
 
 js_library(
+    name = "electron_fixtures",
+    srcs = ["fixtures/electron-github.json", "fixtures/electron-jira.json"],
+    visibility = ["//:__pkg__"],
+)
+
+js_library(
     name = "github_fixture",
     srcs = ["fixtures/github.json"],
     visibility = ["//:__pkg__"],
@@ -71,6 +77,13 @@ cargo_script(
     script = "pilot.sh",
     args = ["$(rootpath //:jira_pilot)", "$(rootpath //:account_reader)"],
     data = ["//:jira_pilot", "//:account_reader"],
+)
+
+cargo_script(
+    name = "rehearse-import",
+    script = "rehearse-import.sh",
+    args = ["$(rootpath //:account_reader)"],
+    data = ["//:account_reader"],
 )
 
 alias(

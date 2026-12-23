@@ -19,6 +19,7 @@ use crate::{
 use gpui_kit::{
     AppContext, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window, WindowAppearance, base::Root, px, size,
 };
+use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     io::Read,
@@ -36,6 +37,8 @@ thread_local! {
     pub static ANSWER: RefCell<Answer> = RefCell::new(Box::new(|_, _, _| Ok(())));
     static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
     static CLOCK: Cell<SystemTime> = const { Cell::new(SystemTime::UNIX_EPOCH) };
+    /// The reader of Canopy Electron's workspaces, for files that already say what it answers.
+    pub static WORKSPACE: RefCell<fn(&Value) -> Check<Value>> = const { RefCell::new(read_workspace) };
     pub static REPLY: RefCell<fn() -> Result<(), Problem>> = const { RefCell::new(|| Ok(())) };
 }
 
@@ -53,6 +56,13 @@ pub fn account(name: &str) -> Account {
             ..Default::default()
         },
     }
+}
+
+pub fn read_workspace(message: &Value) -> Check<Value> {
+    let answer = message["contents"].as_str().and_then(|text| serde_json::from_str(text).ok());
+    Ok(answer.map_or(json!({"ok": false, "error": "damaged"}), |data: Value| {
+        json!({"ok": true, "data": data})
+    }))
 }
 
 /// A clock that moves only when the test moves it.
@@ -123,6 +133,7 @@ pub fn services() -> Services {
             WRITTEN.with_borrow_mut(|written| written.push(title.into()));
             REPLY.with_borrow(|reply| reply())
         },
+        workspace: |message| WORKSPACE.with_borrow(|read| read(message)),
     }
 }
 
@@ -207,13 +218,27 @@ pub struct App {
 impl App {
     /// Starts the app without letting it load anything yet.
     pub fn starting(cx: &mut TestAppContext, arguments: &[&str]) -> Self {
+        let home = Home::new();
+        seed(&home.default());
+        Self::at(home, cx, arguments)
+    }
+    /// The app closed and started again.
+    pub fn started_again(self, cx: &mut TestAppContext) -> Self {
+        let Self { home, mut v, .. } = self;
+        v.update(|w, _| w.remove_window());
+        v.run_until_parked();
+        let app = Self::at(home, cx, &[]);
+        app.v.run_until_parked();
+        app
+    }
+    /// Starts the app with the profile in `home`.
+    fn at(home: Home, cx: &mut TestAppContext, arguments: &[&str]) -> Self {
         STARTED.set(None);
         ONLINE.set(true);
         ANSWER.set(Box::new(|_, _, _| Ok(())));
+        WORKSPACE.set(read_workspace);
         OPENED.take();
-        let home = Home::new();
         let profile = home.default();
-        seed(&profile);
         cx.update(gpui_kit::init);
         cx.update(super::offer_quit);
         cx.update(|cx| {

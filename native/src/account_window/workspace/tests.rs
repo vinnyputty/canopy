@@ -600,7 +600,7 @@ fn damaged_pilot_file_blocks_saving_until_it_is_moved() {
 fn a_newer_pilot_file_is_not_called_damaged() {
     let home = Home::new();
     let profile = home.default();
-    let bytes = br#"{"version": 3, "accounts": {"x": {"tabs": "stored differently"}}}"#;
+    let bytes = br#"{"version": 4, "accounts": {"x": {"tabs": "stored differently"}}}"#;
     let pilot = pilot_file(&profile, bytes);
     let mut store = Store::new(&profile);
     let expected = format!(
@@ -784,6 +784,7 @@ fn opened_before(store: &Store) -> Store {
         profile: store.profile.clone(),
         previous: store.previous.clone(),
         data: store.data.clone(),
+        restyled: false,
     }
 }
 
@@ -943,7 +944,7 @@ fn files_of_the_first_format_open_and_the_next_save_numbers_them() {
     save(&mut store).unwrap();
     let saved = std::fs::read(profile.workspaces()).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(file["version"], 2);
+    assert_eq!(file["version"], 3);
     check(&opened(&profile));
     // What the versions before this one do with it: they refuse it, so they never write over it.
     assert!(serde_json::from_slice::<super::BTreeMap<String, super::FirstWorkspace>>(&saved).is_err());
@@ -955,7 +956,7 @@ fn a_file_from_a_newer_version_is_named_as_one_and_left_alone() {
     let profile = home.default();
     let bytes = written(
         &profile,
-        &serde_json::json!({"version": 3, "accounts": {"x": {"tabs": "stored differently"}}}),
+        &serde_json::json!({"version": 4, "accounts": {"x": {"tabs": "stored differently"}}}),
     );
     let mut store = Store::new(&profile);
     let expected = format!(
