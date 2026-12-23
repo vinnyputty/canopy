@@ -126,3 +126,21 @@ fn a_maximized_window_keeps_the_size_it_returns_to(cx: &mut TestAppContext) {
         assert_eq!(bounds, WindowBounds::Windowed(area(5., 6., 800., 600.)));
     });
 }
+
+#[gpui_kit::test]
+fn a_window_with_a_title_bar_reopens_at_the_same_height(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let profile = home.isolated("one");
+    cx.update(|cx| {
+        let mut height = px(500.);
+        for _ in 0..3 {
+            let mut placement = Placement::load(&profile);
+            placement.title_bar = px(32.);
+            placement.record(None, area(30., 40., 700., height.into()), false);
+            placement.record(None, area(0., 0., 1900., 1000.), true);
+            let (_, bounds) = opened(&Placement::load(&profile), cx).unwrap();
+            height = bounds.get_bounds().size.height + px(32.);
+        }
+        assert_eq!(height, px(500.));
+    });
+}
