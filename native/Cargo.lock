@@ -931,13 +931,20 @@ dependencies = [
 name = "canopy"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "form_urlencoded",
  "futures-lite",
  "gpui-kit",
  "gpui_platform_apple",
+ "libc",
  "markdown",
+ "objc2 0.6.5",
  "oo7",
+ "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2",
+ "x11rb",
 ]
 
 [[package]]

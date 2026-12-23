@@ -7,6 +7,12 @@ import {
 } from '../src/shared/work-handoff';
 import { connection, workspace, snapshot } from './fixtures/work-handoff';
 
+const shared: {
+  accepted: { payload: string; target: unknown }[];
+  refused: string[];
+  refusedCommands: string[][];
+} = require('../native/fixtures/handoff.json');
+
 const url =
   'canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342';
 
@@ -47,6 +53,15 @@ it('rejects malformed, duplicate, encoded injection and unsupported fields and c
     ['--token', url],
   ])
     assert.throws(() => parseWorkHandoffArguments(args));
+});
+
+it('agrees with the native app on every shared command', () => {
+  for (const { payload, target } of shared.accepted)
+    assert.deepEqual(parseWorkHandoff(payload), target, payload);
+  for (const payload of shared.refused)
+    assert.throws(() => parseWorkHandoff(payload), Error, payload);
+  for (const command of shared.refusedCommands)
+    assert.throws(() => parseWorkHandoffArguments(command), Error);
 });
 
 it('never substitutes another account, host, root or unconfirmed issue', () => {

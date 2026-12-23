@@ -3,9 +3,8 @@ use crate::{desk::position::Position, live::intern_name, profile::Lock};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions, TryLockError},
-    io::{ErrorKind, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs::{self, TryLockError},
+    io::ErrorKind,
     path::Path,
 };
 
@@ -25,8 +24,14 @@ pub(super) struct Store {
 
 const FAILED: &str = "Cannot save workspace. Check available space and file permissions.";
 const BUSY: &str = "Workspace is busy. Try again.";
+pub(super) const MISSING: &str = "Some roots are unavailable. Resume workspace to retry.";
 const CHANGED: &str = "Another pilot changed the workspace. Reopen Accounts before saving.";
 const COPIED: &str = "Your saved workspaces were just copied from an earlier pilot, so this change was not saved. Reopen Accounts and try again.";
+
+/// Whether saving the same tabs again could work. The other failures last until Accounts reopens.
+pub(super) fn can_retry(problem: &str) -> bool {
+    ![CHANGED, COPIED].contains(&problem)
+}
 
 fn identity(a: &Account) -> String {
     format!(
@@ -63,6 +68,16 @@ impl Store {
             previous: None,
             data: BTreeMap::new(),
         }
+    }
+    pub(super) fn view(&self, a: &Account, name: &str) -> Option<&(String, String)> {
+        self.get(a)?.views.get(name)
+    }
+    /// The roots the person has already opened with this account.
+    pub(super) fn roots(&self, a: &Account) -> impl Iterator<Item = &String> {
+        self.get(a).into_iter().flat_map(|ws| {
+            let views = ws.views.values().map(|(root, _)| root);
+            ws.tabs.iter().map(|tab| &tab.root).chain(views)
+        })
     }
     pub(super) fn refresh(&mut self) -> Check<()> {
         self.carry_over()?;
@@ -153,23 +168,9 @@ impl Store {
     }
     /// Replaces the workspace file in one step. The caller holds the lock.
     fn write(&self, bytes: &[u8]) -> Check<()> {
-        let path = self.profile.workspaces();
-        let tmp = path.with_extension("tmp");
-        let _ = fs::remove_file(&tmp);
-        let written = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .and_then(|mut file| {
-                file.write_all(bytes)?;
-                file.sync_all()
-            })
-            .and_then(|_| fs::rename(&tmp, path));
-        written.map_err(|_| {
-            let _ = fs::remove_file(tmp);
-            FAILED
-        })
+        self.profile
+            .replace(&self.profile.workspaces(), bytes)
+            .map_err(|_| FAILED)
     }
     pub(super) fn get(&self, a: &Account) -> Option<&Workspace> {
         if a.temporary {
@@ -255,14 +256,14 @@ fn tasks(roots: Vec<(usize, Account, Vec<String>)>, open: OpenTree) -> (Vec<Task
     (result, missing)
 }
 
-struct Loaded {
+pub(super) struct Loaded {
     tree: Tree,
-    tabs: Vec<(Page, Option<Position>)>,
+    pub(super) tabs: Vec<(Page, Option<Position>)>,
     active: usize,
     missing: Vec<Position>,
 }
 
-fn load(
+pub(super) fn load(
     a: Account,
     workspace: Workspace,
     requested: Option<(String, Option<Position>)>,
@@ -314,6 +315,30 @@ fn load(
     })
 }
 
+impl Workspace {
+    #[cfg(test)]
+    pub(super) fn sample(tabs: Vec<Position>, views: &[(&str, &str, &str)]) -> Self {
+        let views = views
+            .iter()
+            .map(|(name, root, query)| (name.to_string(), (root.to_string(), query.to_string())));
+        Self {
+            tabs,
+            active: 0,
+            views: views.collect(),
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn add_tab(&mut self, root: &str) {
+        self.tabs
+            .push(Position::filtered(root.into(), String::new()));
+    }
+    pub(super) fn tab(&self, root: &str) -> Option<&Position> {
+        self.tabs
+            .iter()
+            .find(|tab| tab.root.eq_ignore_ascii_case(root))
+    }
+}
+
 impl Accounts {
     pub(super) fn checkpoint(&mut self, cx: &App) -> Check<()> {
         let (Some(i), Some(tree)) = (self.selected, self.tree.as_ref()) else {
@@ -351,34 +376,45 @@ impl Accounts {
             move || load(a, ws, request, open),
             move |s, result, w, cx| match result {
                 Err(e) => s.problem = Some(e),
-                Ok(loaded) => {
-                    s.selected = Some(i);
-                    s.screen = Screen::List;
-                    s.tasks.clear();
-                    s.missing = loaded.missing;
-                    if !s.missing.is_empty() {
-                        s.problem = Some("Some roots are unavailable. Resume workspace to retry.")
-                    }
-                    let account = s.book.entries[i].clone();
-                    let tree = cx.new(|cx| {
-                        let mut desk = Desk::pilot(w, cx, loaded.tree);
-                        if !account.temporary {
-                            if cfg!(target_os = "macos") {
-                                desk.allow_live_edits(account);
-                            }
-                            if loaded.tabs.len() > 1 || loaded.tabs[0].1.is_some() {
-                                desk.restore(loaded.tabs, loaded.active, w, cx);
-                            }
-                        }
-                        desk
-                    });
-                    s.tree = Some(tree);
-                    if let Err(e) = s.checkpoint(cx) {
-                        s.problem = Some(e)
-                    }
-                }
+                Ok(loaded) => s.show_workspace(i, loaded, w, cx),
             },
         );
+    }
+
+    pub(super) fn show_workspace(
+        &mut self,
+        i: usize,
+        loaded: Loaded,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected = Some(i);
+        self.screen = Screen::List;
+        self.tasks.clear();
+        self.missing = loaded.missing;
+        if !self.missing.is_empty() {
+            self.problem = also(self.problem, MISSING)
+        }
+        let account = self.book.entries[i].clone();
+        let edit = self.services.edit;
+        let tree = cx.new(|cx| {
+            let mut desk = Desk::pilot(w, cx, loaded.tree);
+            if !account.temporary {
+                if cfg!(target_os = "macos") {
+                    desk.allow_live_edits(account, edit);
+                }
+                if loaded.tabs.len() > 1 || loaded.tabs[0].1.is_some() {
+                    desk.restore(loaded.tabs, loaded.active, w, cx);
+                }
+            }
+            desk
+        });
+        cx.observe_in(&tree, w, |s, _, w, cx| s.settle(w, cx))
+            .detach();
+        self.tree = Some(tree);
+        if let Err(e) = self.checkpoint(cx) {
+            self.problem = also(self.problem, e)
+        }
     }
 
     pub(super) fn saved_controls(&self, a: &Account, cx: &mut Context<Self>) -> Div {

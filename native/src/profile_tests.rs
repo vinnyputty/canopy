@@ -16,6 +16,13 @@ impl Drop for Home {
 
 impl Home {
     pub fn new() -> Self {
+        Self::under(&std::env::temp_dir())
+    }
+    /// A path short enough for a socket, which the temporary folder on macOS is not.
+    pub fn short() -> Self {
+        Self::under(Path::new("/tmp"))
+    }
+    fn under(folder: &Path) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
             "canopy-home-{}-{}-{}",
@@ -26,7 +33,7 @@ impl Home {
                 .unwrap()
                 .as_nanos()
         );
-        let path = std::env::temp_dir().canonicalize().unwrap().join(name);
+        let path = folder.canonicalize().unwrap().join(name);
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -179,14 +186,38 @@ fn state_folder_alone_is_enough_and_still_protected() {
 }
 
 #[test]
-fn another_launch_checking_the_same_folder_is_no_obstacle() {
+fn a_claimed_profile_is_left_alone_by_other_launches() {
     let home = Home::new();
     let folder = home.path().join("one");
-    for name in [".canopy-write-check", ".canopy-write-check-0"] {
-        fs::create_dir_all(folder.join(name)).unwrap();
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(".canopy-write-check"), b"interrupted").unwrap();
+    let lock = home.isolated("one").claim().unwrap();
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+
+    let changed = || fs::metadata(&folder).unwrap().modified().unwrap();
+    let before = changed();
+    assert!(matches!(home.isolated("one").claim(), Err(Claim::Taken)));
+    assert_eq!(changed(), before);
+    assert!(home.isolated("two").claim().is_ok());
+    drop(lock);
+    assert!(home.isolated("one").claim().is_ok());
+}
+
+#[test]
+fn launches_that_create_the_same_folder_all_succeed() {
+    let home = Home::new();
+    for round in 0..50 {
+        let name = format!("round-{round}");
+        let ready = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    ready.wait();
+                    home.isolated(&name);
+                });
+            }
+        });
     }
-    home.isolated("one");
-    assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
 }
 
 #[test]
@@ -234,7 +265,15 @@ fn unusable_isolated_folders_are_refused() {
     if fs::write(closed.join("probe"), b"").is_ok() {
         panic!("this test needs an account that file permissions apply to");
     }
-    refuse(closed.clone().into(), "Cannot write to");
+    let claim = || match home.resolve(Some(closed.clone().into())).unwrap().claim() {
+        Err(Claim::Unusable(error)) => error,
+        _ => panic!("claimed a folder that cannot be written to"),
+    };
+    assert!(claim().contains("Cannot write to"));
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(closed.join("instance.lock"), b"").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(claim().contains("Cannot write to"));
     refuse(closed.join("profile").into(), "Cannot create");
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
 }

@@ -1,0 +1,236 @@
+{
+  "accepted": [
+    {
+      "payload": "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+      "target": {
+        "kind": "issue",
+        "connection": "account-a",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/repo",
+        "key": "team/repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=CAN-1&key=CAN-42",
+      "target": {
+        "kind": "issue",
+        "connection": "jira-a",
+        "provider": "jira",
+        "host": "jira.example.com",
+        "root": "CAN-1",
+        "key": "CAN-42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo%237&key=team%2Frepo%2342",
+      "target": {
+        "kind": "issue",
+        "connection": "account-a",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/repo#7",
+        "key": "team/repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=github%3A0a1b&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+      "target": {
+        "kind": "issue",
+        "connection": "github:0a1b",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/repo",
+        "key": "team/repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=github:0a1b&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+      "target": {
+        "kind": "issue",
+        "connection": "github:0a1b",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/repo",
+        "key": "team/repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342#",
+      "target": {
+        "kind": "issue",
+        "connection": "account-a",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/repo",
+        "key": "team/repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team/my.repo&key=team/my.repo%2342",
+      "target": {
+        "kind": "issue",
+        "connection": "account-a",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/my.repo",
+        "key": "team/my.repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=%61ccount-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+      "target": {
+        "kind": "issue",
+        "connection": "account-a",
+        "provider": "github",
+        "host": "github.com",
+        "root": "team/repo",
+        "key": "team/repo#42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?key=CAN-42&root=CAN-1&host=jira.example.com&provider=jira&connection=jira-a",
+      "target": {
+        "kind": "issue",
+        "connection": "jira-a",
+        "provider": "jira",
+        "host": "jira.example.com",
+        "root": "CAN-1",
+        "key": "CAN-42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=A_1-9999999999999999&key=CAN-42",
+      "target": {
+        "kind": "issue",
+        "connection": "jira-a",
+        "provider": "jira",
+        "host": "jira.example.com",
+        "root": "A_1-9999999999999999",
+        "key": "CAN-42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=jira-a&provider=jira&host=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com&root=CAN-1&key=CAN-42",
+      "target": {
+        "kind": "issue",
+        "connection": "jira-a",
+        "provider": "jira",
+        "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+        "root": "CAN-1",
+        "key": "CAN-42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=CAN-1&key=CAN-42&",
+      "target": {
+        "kind": "issue",
+        "connection": "jira-a",
+        "provider": "jira",
+        "host": "jira.example.com",
+        "root": "CAN-1",
+        "key": "CAN-42"
+      }
+    },
+    {
+      "payload": "canopy://handoff/view?view=triage",
+      "target": {
+        "kind": "view",
+        "view": "triage"
+      }
+    },
+    {
+      "payload": "canopy://handoff/view?view=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "target": {
+        "kind": "view",
+        "view": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+      }
+    }
+  ],
+  "refused": [
+    "",
+    "handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342&token=secret",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342&key=team%2Frepo%2343",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342#fragment",
+    "https://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://user:secret@handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff:80/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=evil.example&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%252342",
+    "canopy://handoff/issue?connection=account-a%0Acommand&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=other%2Frepo%2342",
+    "canopy://handoff/launch?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/launch/../issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue/?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "CANOPY://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    " canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342 ",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342\t",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=t%C3%A9am%2Frepo&key=t%C3%A9am%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=t\u00e9am%2Frepo&key=t\u00e9am%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2F..&key=team%2F..%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=.%2Frepo&key=.%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2304",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2312345678901234567",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team&key=team%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=a%2Fb%2Fc&key=a%2Fb%2Fc%2342",
+    "canopy://handoff/issue?connection=&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=a%3Ab%3Ac&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=a+b&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=gitlab&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a&provider=github&Host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=CAN-1&key=can-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=CAN-1&key=CAN-0",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=CAN-1&key=1AN-4",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com&root=CAN-1&key=CAN42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=Jira.example.com&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=-jira.example.com&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira..example.com&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.c&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.c0m&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=jira.example.com%3A443&root=CAN-1&key=CAN-42",
+    "canopy://handoff/issue?connection=jira-a&provider=jira&host=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com&root=CAN-1&key=CAN-42",
+    "canopy://handoff/view",
+    "canopy://handoff/view?",
+    "canopy://handoff/view?view=",
+    "canopy://handoff/view?view=a&view=b",
+    "canopy://handoff/view?view=my%20view",
+    "canopy://handoff/view?view=a%2Fb",
+    "canopy://handoff/view?view=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+    "canopy://handoff/view?view=triage&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342#\t",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342#\u00e9",
+    "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342&\u00e9",
+    "canopy://handoff/issue?\tconnection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+    "canopy://handoff/issue?connection=account-a\u0000&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342"
+  ],
+  "refusedCommands": [
+    [
+      "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342"
+    ],
+    [
+      "--canopy-open"
+    ],
+    [
+      "--canopy-open",
+      "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342",
+      "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342"
+    ],
+    [
+      "--canopy-open=canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342"
+    ],
+    [
+      "--token",
+      "canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo&key=team%2Frepo%2342"
+    ],
+    [
+      "--invalid-canopy-command"
+    ]
+  ]
+}

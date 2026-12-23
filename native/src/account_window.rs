@@ -1,10 +1,16 @@
+#[cfg(test)]
+pub(crate) mod harness;
+mod leaving;
+mod opening;
 mod workspace;
 use crate::{
-    accounts::{Account, Book, Credentials},
+    accounts::{Account, Book, Credentials, EditTitle},
     desk::Desk,
+    handoff::Queue,
     live::Check,
     model::{Page, Provider},
     pilot::Session,
+    placement::Placement,
     profile::Profile,
 };
 use gpui_kit::{
@@ -12,6 +18,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use leaving::Choice;
+pub(crate) use leaving::offer_quit;
+pub use opening::Event;
 use std::{cell::RefCell, rc::Rc};
 pub type Tree = (Session, Provider, Page);
 
@@ -47,13 +56,28 @@ enum Action {
     Temporary,
     Open,
     Retry,
+    Leave(leaving::Choice),
 }
 
-struct Services {
-    load: fn(&Profile) -> Check<Book>,
-    save: fn(Book, &Profile) -> Check<Book>,
-    verify: fn(Credentials) -> Check<Account>,
-    open: fn(&Account, &str) -> Check<Tree>,
+#[derive(Clone, Copy)]
+pub(crate) struct Services {
+    pub(crate) load: fn(&Profile) -> Check<Book>,
+    pub(crate) save: fn(Book, &Profile) -> Check<Book>,
+    pub(crate) verify: fn(Credentials) -> Check<Account>,
+    pub(crate) open: fn(&Account, &str) -> Check<Tree>,
+    pub(crate) edit: EditTitle,
+}
+
+impl Default for Services {
+    fn default() -> Self {
+        Self {
+            load: Book::load,
+            save: Book::save,
+            verify: Account::verify,
+            open: Account::session,
+            edit: Account::edit_title,
+        }
+    }
 }
 
 pub struct Accounts {
@@ -73,6 +97,11 @@ pub struct Accounts {
     tree: Option<Entity<Desk>>,
     screen: Screen,
     writable: bool,
+    commands: Queue,
+    placement: Option<Placement>,
+    moved: Task<()>,
+    leaving: Option<leaving::Leaving>,
+    stopping: bool,
     pending: bool,
     generation: u64,
     problem: Option<&'static str>,
@@ -105,10 +134,23 @@ fn without_whitespace(value: &str) -> String {
     value.split_whitespace().collect()
 }
 
+/// Adds `message` to what is shown, unless it is there already.
 fn also(shown: Option<&'static str>, message: &'static str) -> Option<&'static str> {
-    Some(shown.map_or(message, |shown| {
-        crate::live::intern_name(&format!("{shown} {message}"))
-    }))
+    Some(match shown {
+        Some(shown) if shown.contains(message) => shown,
+        Some(shown) => crate::live::intern_name(&format!("{shown} {message}")),
+        None => message,
+    })
+}
+
+/// Takes `message` out of what is shown and leaves the rest.
+fn without(shown: Option<&'static str>, message: &str) -> Option<&'static str> {
+    let rest: Vec<_> = shown?
+        .split(message)
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!rest.is_empty()).then(|| crate::live::intern_name(&rest.join(" ")))
 }
 
 impl Accounts {
@@ -123,18 +165,18 @@ impl Accounts {
             naming: false,
             unsaved: false,
             view_name: input("", String::new(), false, w, cx),
-            services: Services {
-                load: Book::load,
-                save: Book::save,
-                verify: Account::verify,
-                open: Account::session,
-            },
+            services: Services::default(),
             fallback: None,
             book: Book::default(),
             selected: None,
             tree: None,
             screen: Screen::List,
             writable: true,
+            commands: Queue::default(),
+            placement: None,
+            moved: Task::ready(()),
+            leaving: None,
+            stopping: false,
             pending: false,
             generation: 0,
             problem: None,
@@ -148,31 +190,28 @@ impl Accounts {
             root: input("Issue key or URL", String::new(), false, w, cx),
         }
     }
-    pub fn new(
+    /// One tree for this session. Nothing is saved.
+    pub fn tree(profile: Profile, tree: Tree, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut s = Self::empty(profile, w, cx);
+        s.tree = Some(cx.new(|cx| Desk::pilot(w, cx, tree)));
+        s.guard_exits(w, cx);
+        s
+    }
+    /// The saved accounts and workspaces of a profile this process holds.
+    pub(crate) fn workspace(
         profile: Profile,
+        mut placement: Placement,
+        services: Services,
         w: &mut Window,
         cx: &mut Context<Self>,
-        initial: Option<Tree>,
     ) -> Self {
         let mut s = Self::empty(profile, w, cx);
-        if let Some(tree) = initial {
-            s.tree = Some(cx.new(|cx| Desk::pilot(w, cx, tree)));
-        } else {
-            cx.on_app_quit(|s, cx| {
-                if let Err(e) = s.checkpoint(cx) {
-                    eprintln!("{e}")
-                }
-                async {}
-            })
-            .detach();
-            cx.on_release(|s, cx| {
-                if let Err(e) = s.checkpoint(cx) {
-                    eprintln!("{e}")
-                }
-            })
-            .detach();
-            s.reload(w, cx)
-        }
+        placement.opened(w);
+        s.services = services;
+        s.placement = Some(placement);
+        s.guard_exits(w, cx);
+        s.watch(w, cx);
+        s.reload(w, cx);
         s
     }
     fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -365,6 +404,10 @@ impl Accounts {
     }
     fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use self::Action::*;
+        if let Leave(choice) = action {
+            self.decide(choice, w, cx);
+            return;
+        }
         if self.pending
             && (!matches!(action, Cancel)
                 || matches!(self.screen, Screen::Saving | Screen::Loading))
@@ -516,6 +559,7 @@ impl Accounts {
                 let issue = without_whitespace(&self.root.read(cx).value());
                 self.open_workspace(i, Some((issue, None)), w, cx);
             }
+            Leave(_) => unreachable!(),
         }
         cx.notify();
     }
@@ -550,7 +594,10 @@ fn button(
     cx: &mut Context<Accounts>,
 ) -> Stateful<Div> {
     let name = name.into();
-    let primary = matches!(a, Action::Connect | Action::Open);
+    let primary = matches!(
+        a,
+        Action::Connect | Action::Open | Action::Leave(Choice::Save | Choice::Retry)
+    );
     div()
         .id(id)
         .role(Role::Button)
@@ -562,7 +609,12 @@ fn button(
         .bg(rgb(if primary { TEAL } else { EDGE }))
         .text_color(rgb(if primary {
             BG
-        } else if matches!(a, Action::Remove(_) | Action::Confirm(_)) {
+        } else if matches!(
+            a,
+            Action::Remove(_)
+                | Action::Confirm(_)
+                | Action::Leave(Choice::Discard | Choice::SkipSaving)
+        ) {
             WARN
         } else {
             INK
@@ -595,6 +647,9 @@ fn field(name: &'static str, state: &Entity<InputState>) -> Div {
 impl Render for Accounts {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use self::Action::*;
+        if let Some(leaving) = self.leaving {
+            return self.leaving_panel(leaving, cx).into_any_element();
+        }
         let mut panel = div()
             .size_full()
             .flex()
@@ -637,6 +692,14 @@ impl Render for Accounts {
                         .role(Role::Status)
                         .aria_label(message)
                         .text_color(rgb(WARN)),
+                )
+            }
+            if self.opening() {
+                panel = panel.child(
+                    label(opening::OPENING)
+                        .id("command-status")
+                        .role(Role::Status)
+                        .aria_label(opening::OPENING),
                 )
             }
             if self.naming {
@@ -690,6 +753,7 @@ impl Render for Accounts {
         }
         if self.pending {
             let status = match self.screen {
+                _ if self.opening() => opening::OPENING,
                 Screen::Tasks => "Loading saved roots…",
                 Screen::Saving => "Updating saved accounts…",
                 Screen::Loading => "Loading accounts…",
@@ -904,6 +968,7 @@ mod tests {
                             Page::new(419),
                         ))
                     },
+                    ..Services::default()
                 };
                 s
             });
@@ -1030,6 +1095,7 @@ mod tests {
                             Page::new(419),
                         ))
                     },
+                    ..Services::default()
                 };
                 s
             });

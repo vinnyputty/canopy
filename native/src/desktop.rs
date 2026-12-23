@@ -1,6 +1,25 @@
-use gpui_kit::{App, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{
+    App, Bounds, WindowBounds, WindowOptions,
+    component::{Theme, ThemeMode},
+    px, size,
+};
+#[cfg(any(feature = "capture", not(feature = "pilot")))]
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
+/// Sets up what every window needs. The app ends when its last window closes.
+pub fn prepare(cx: &mut App) {
+    gpui_kit::init(cx);
+    Theme::change(ThemeMode::Dark, None, cx);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit()
+        }
+    })
+    .detach();
+}
+
+/// The sample builds have no saved workspace for a command to open.
+#[cfg(any(feature = "capture", not(feature = "pilot")))]
 pub fn launch(
     args: impl Iterator<Item = OsString>,
     mut errors: impl Write,

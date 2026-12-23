@@ -9,6 +9,7 @@ cargo test --locked --release --features capture,pilot --bin replay
 cargo test --locked --release --bin check-live
 cargo build --locked --release --features capture --bin replay
 if [[ $(uname -s) == Darwin ]]; then
+  cargo run --locked --release --features capture,pilot --example quit
   bash ./rehearse-bundle.sh
   echo "Bundle rehearsal passed"
 fi
