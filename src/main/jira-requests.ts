@@ -7,6 +7,19 @@ export class JiraRateLimitError extends Error {
   }
 }
 
+/** When a `Retry-After` header says to come back, if it names a usable time. */
+export function retryAfterTime(
+  retryAfter: string | null,
+  now: number,
+): number | undefined {
+  const value = retryAfter?.trim();
+  if (!value) return undefined;
+  const until = /^\d+(?:\.\d+)?$/.test(value)
+    ? now + Number(value) * 1000
+    : Date.parse(value);
+  return Number.isFinite(until) && until >= now ? until : undefined;
+}
+
 type ConnectionRequests = {
   inflight: Map<string, Promise<any>>;
   retryAt: number;
@@ -95,17 +108,12 @@ export class JiraRequests {
   rateLimited(id: string, retryAfter: string | null): JiraRateLimitError {
     const state = this.state(id);
     const now = this.now();
-    const value = retryAfter?.trim();
-    const seconds =
-      value && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
-    const date = value && !Number.isFinite(seconds) ? Date.parse(value) : NaN;
     if (state.retryAt <= now) state.failures++;
     const fallback =
       now + Math.min(30_000 * 2 ** (state.failures - 1), 15 * 60_000);
-    const parsed = Number.isFinite(seconds) ? now + seconds * 1000 : date;
     state.retryAt = Math.max(
       state.retryAt,
-      Number.isFinite(parsed) && parsed >= now ? parsed : fallback,
+      retryAfterTime(retryAfter, now) ?? fallback,
     );
     return new JiraRateLimitError(state.retryAt);
   }

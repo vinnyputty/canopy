@@ -52,12 +52,20 @@ pub struct Identity {
     pub project: Project,
     pub native_id: String,
 }
+impl Identity {
+    /// Providers keep an issue's ID when it moves to another project.
+    fn is_same_issue(&self, other: &Self) -> bool {
+        self.native_id == other.native_id && self.project.connection == other.project.connection
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Description {
     Text(String),
     Rich(String),
     Loading,
     Unavailable,
+    /// This copy of the issue came from a file that leaves descriptions and comments out.
+    NotSaved,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
@@ -235,7 +243,7 @@ pub enum Completeness {
     Complete,
     Partial { next_cursor: Option<&'static str> },
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Data {
     issues: BTreeMap<Id, Issue>,
     search_text: BTreeMap<Id, String>,
@@ -244,9 +252,50 @@ struct Data {
     links: BTreeMap<Id, Vec<(Id, &'static str)>>,
     targets: BTreeMap<Id, Result<Identity, &'static str>>,
     previews: BTreeMap<Identity, Issue>,
+    /// Issues whose links could not all be read.
+    unread: BTreeSet<Id>,
     completeness: Completeness,
 }
 impl Data {
+    fn place(&self, id: Id) -> Option<Place> {
+        if let Some(issue) = self.issues.get(&id) {
+            return Some(Place::Issue(id, issue.identity.clone()));
+        }
+        let target = self.targets.get(&id)?.clone();
+        self.links.iter().find_map(|(&source, edges)| {
+            let (_, label) = edges.iter().find(|(row, _)| *row == id)?;
+            Some(Place::Link {
+                source,
+                label,
+                target: target.clone(),
+            })
+        })
+    }
+    fn find(&self, place: &Place) -> Option<Id> {
+        match place {
+            Place::Issue(id, identity) => {
+                let same = |now: &&Issue| now.identity.is_same_issue(identity);
+                self.issues.get(id).filter(same).map(|_| *id)
+            }
+            Place::Named { key, native_id } => {
+                let same = |issue: &&Issue| match native_id {
+                    Some(id) => issue.identity.native_id == *id,
+                    None => issue.key == *key,
+                };
+                self.issues.values().find(same).map(|issue| issue.id)
+            }
+            Place::Link {
+                source,
+                label,
+                target,
+            } => {
+                let mut edges = self.links.get(source)?.iter();
+                edges
+                    .find(|(row, now)| now == label && self.targets.get(row) == Some(target))
+                    .map(|(row, _)| *row)
+            }
+        }
+    }
     fn root(&self, n: Id) -> Id {
         let mut current = n;
         let mut positions = BTreeMap::new();
@@ -275,13 +324,50 @@ pub struct Row {
 #[derive(Clone)]
 pub struct Page {
     pub root: Id,
-    pub selected: Id,
     pub opened: Option<Id>,
+    view: View,
+    /// The issue the person selected, while it has no row.
+    lost: Option<Lost>,
+    data: Arc<Data>,
+}
+/// Which rows a page shows. Everyone can read it, but only `Page` changes it, because every change
+/// can hide the selected issue.
+#[derive(Clone, Debug)]
+pub struct View {
+    pub selected: Id,
     pub folded: BTreeSet<Id>,
     pub query: String,
     pub links: bool,
-    data: Arc<Data>,
 }
+impl std::ops::Deref for Page {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+/// How to find a row again in newer data.
+#[derive(Clone, Debug)]
+pub enum Place {
+    Issue(Id, Identity),
+    /// An issue known only by its key and perhaps the provider's ID, such as from a file.
+    Named {
+        key: String,
+        native_id: Option<String>,
+    },
+    /// Row IDs of links are local to one traversal, so the link itself is matched.
+    Link {
+        source: Id,
+        label: &'static str,
+        target: Result<Identity, &'static str>,
+    },
+}
+#[derive(Clone)]
+struct Lost {
+    place: Place,
+    key: String,
+    hidden: bool,
+}
+
 impl Page {
     pub fn new(n: Id) -> Self {
         let links = [
@@ -330,6 +416,7 @@ impl Page {
             links: BTreeMap::new(),
             targets: BTreeMap::new(),
             previews: BTreeMap::new(),
+            unread: BTreeSet::new(),
             completeness,
         };
         let mut paths = BTreeSet::new();
@@ -369,11 +456,14 @@ impl Page {
             .collect();
         Ok(Self {
             root: data.root(n),
-            selected: n,
             opened: Some(n),
-            folded: BTreeSet::new(),
-            query: String::new(),
-            links: true,
+            view: View {
+                selected: n,
+                folded: BTreeSet::new(),
+                query: String::new(),
+                links: true,
+            },
+            lost: None,
             data: Arc::new(data),
         })
     }
@@ -429,6 +519,104 @@ impl Page {
         Ok(self)
     }
 
+    /// Notes the issues whose links could not all be read.
+    pub fn with_unread_links(mut self, unread: BTreeSet<Id>) -> Self {
+        if !unread.is_empty() {
+            Arc::make_mut(&mut self.data).unread = unread;
+        }
+        self
+    }
+
+    /// Adds the links `before` had for issues whose links could not be read this time, so that a
+    /// link that is only missing doesn't look removed.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn keeping_unread_links(mut self, before: &Self) -> Result<Self, &'static str> {
+        let edges = |page: &Self, source: &Id| -> Vec<Link> {
+            page.data
+                .links
+                .get(source)
+                .into_iter()
+                .flatten()
+                .map(|(row, label)| Link {
+                    from: *source,
+                    target: page.data.targets[row].clone(),
+                    label,
+                })
+                .collect()
+        };
+        let mut links: Vec<_> = self
+            .data
+            .links
+            .keys()
+            .flat_map(|source| edges(&self, source))
+            .collect();
+        let read = links.len();
+        for source in &self.data.unread {
+            for link in edges(before, source) {
+                if !links[..read].iter().any(|known| {
+                    known.from == link.from
+                        && known.label == link.label
+                        && known.target == link.target
+                }) {
+                    links.push(link);
+                }
+            }
+        }
+        if links.len() == read {
+            return Ok(self);
+        }
+        let data = Arc::make_mut(&mut self.data);
+        for link in &links[read..] {
+            if let Ok(target) = &link.target
+                && let Some(preview) = before
+                    .data
+                    .previews
+                    .get(target)
+                    .or_else(|| before.data.issues.get(before.data.identities.get(target)?))
+            {
+                data.previews
+                    .entry(target.clone())
+                    .or_insert_with(|| preview.clone());
+            }
+        }
+        data.links.clear();
+        data.targets.clear();
+        Self::install_links(data, &links, &BTreeSet::new())?;
+        Ok(self)
+    }
+
+    /// Whether both hold the same issues and links, whatever is selected, folded or searched.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn same_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
+    }
+
+    #[cfg(all(test, feature = "pilot"))]
+    pub(crate) fn shares_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    /// The issues of this page, the ones only linked to, and every link.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn contents(&self) -> (Vec<&Issue>, Vec<&Issue>, Vec<Link>) {
+        let mut issues = vec![];
+        let mut stack = vec![0];
+        while let Some(parent) = stack.pop() {
+            for child in self.data.children.get(&parent).into_iter().flatten() {
+                issues.push(&self.data.issues[child]);
+                stack.push(*child);
+            }
+        }
+        let links = self.data.links.iter().flat_map(|(from, edges)| {
+            edges.iter().map(|(row, label)| Link {
+                from: *from,
+                target: self.data.targets[row].clone(),
+                label,
+            })
+        });
+        (issues, self.data.previews.values().collect(), links.collect())
+    }
+
     pub fn linked_preview(&self, row: Id) -> Option<&Issue> {
         self.data
             .previews
@@ -469,6 +657,7 @@ impl Page {
                 data.search_text.insert(issue.id, issue.search_text());
             }
         }
+        self.reconcile();
     }
 
     pub fn roots(&self) -> &[Id] {
@@ -479,41 +668,35 @@ impl Page {
             .unwrap_or_default()
     }
 
-    pub fn refresh_from(&mut self, fresh: &Self) {
-        // Linked row handles are local to one traversal. Match the edge before
-        // replacing the data, even if its old handle still exists.
-        let remap = |id| {
-            if let Some(issue) = self.data.issues.get(&id) {
-                return fresh
-                    .data
-                    .issues
-                    .get(&id)
-                    .filter(|next| next.identity == issue.identity)
-                    .map(|_| id);
-            }
-            let target = self.data.targets.get(&id)?;
-            let (source, label) = self.data.links.iter().find_map(|(source, edges)| {
-                edges
-                    .iter()
-                    .find(|(row, _)| *row == id)
-                    .map(|(_, label)| (source, label))
-            })?;
-            fresh
-                .data
-                .links
-                .get(source)?
-                .iter()
-                .find_map(|(row, relation)| {
-                    (label == relation && fresh.data.targets.get(row) == Some(target))
-                        .then_some(*row)
-                })
-        };
-        self.selected = remap(self.selected).unwrap_or(self.root);
-        self.opened = self.opened.and_then(remap);
-        self.folded.retain(|id| remap(*id).is_some());
-        self.data = fresh.data.clone();
-        self.reconcile();
+    /// The row of `fresh` that shows what row `id` shows here.
+    fn moved(&self, id: Id, fresh: &Self) -> Option<Id> {
+        fresh.data.find(&self.data.place(id)?)
     }
+
+    pub fn refresh_from(&mut self, fresh: &Self) {
+        let remap = |id| self.moved(id, fresh);
+        let opened = self.opened.and_then(remap);
+        let folded = self.folded.iter().copied().filter_map(remap).collect();
+        let wanted = self.wanted();
+        (self.opened, self.view.folded) = (opened, folded);
+        self.data = fresh.data.clone();
+        self.settle(wanted);
+    }
+
+    /// Like `refresh_from`, and returns where row `top` is now. If its issue is gone, that is the
+    /// closest row above it that is still there. The second value tells the two apart.
+    pub fn refresh_keeping(&mut self, fresh: &Self, top: usize) -> Option<(usize, bool)> {
+        let before = self.clone();
+        self.refresh_from(fresh);
+        let rows = self.rows();
+        let above = before.rows().into_iter().take(top + 1).rev();
+        above.enumerate().find_map(|(distance, row)| {
+            let id = before.moved(row.id, fresh)?;
+            let now = rows.iter().position(|row| row.id == id)?;
+            Some((now, distance == 0))
+        })
+    }
+
     pub fn completeness(&self) -> Completeness {
         self.data.completeness
     }
@@ -533,6 +716,10 @@ impl Page {
             .get(target)
             .copied()
             .ok_or("Linked issue unavailable")
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn root_key(&self) -> &str {
+        &self.data.issues[&self.root].key
     }
     pub fn issue(&self, n: Id) -> Issue {
         if let Ok(id) = self.destination(n) {
@@ -574,19 +761,27 @@ impl Page {
         let id = self.destination(n)?;
         Ok(Self {
             root: self.data.root(id),
-            selected: id,
             opened: Some(id),
-            folded: BTreeSet::new(),
-            query: String::new(),
-            links: self.links,
+            view: View {
+                selected: id,
+                folded: BTreeSet::new(),
+                query: String::new(),
+                links: self.links,
+            },
+            lost: None,
             data: self.data.clone(),
         })
     }
-    pub fn tasks(&self) -> Vec<Id> {
+    /// The same tree without the folds and the search.
+    pub fn whole(&self) -> Self {
         let mut whole = self.clone();
-        whole.query.clear();
-        whole.folded.clear();
-        whole.links = false;
+        whole.view.folded.clear();
+        whole.clear_search();
+        whole
+    }
+    pub fn tasks(&self) -> Vec<Id> {
+        let mut whole = self.whole();
+        whole.view.links = false;
         whole
             .rows()
             .into_iter()
@@ -620,12 +815,22 @@ impl Page {
             return false;
         };
         for parent in path {
-            self.folded.remove(&parent);
+            self.view.folded.remove(&parent);
         }
-        self.query.clear();
-        self.selected = id;
+        self.view.query.clear();
+        self.choose(id);
         self.opened = Some(id);
         true
+    }
+    /// Selects the issue `id`, and clears the search only if that hides it.
+    pub fn bring_up(&mut self, id: Id) {
+        for parent in self.ancestors(id).unwrap_or_default() {
+            self.view.folded.remove(&parent);
+        }
+        if !self.rows().iter().any(|row| row.id == id) {
+            self.view.query.clear();
+        }
+        self.choose(id);
     }
 
     pub fn blockers(&self, id: Id) -> String {
@@ -714,8 +919,13 @@ impl Page {
         }
         out
     }
+    /// Selects the issue the person asked for.
+    pub fn choose(&mut self, n: Id) {
+        self.view.selected = n;
+        self.lost = None;
+    }
     pub fn toggle(&mut self, n: Id) {
-        self.selected = n;
+        self.choose(n);
         self.opened = if self.opened == Some(n) {
             None
         } else {
@@ -726,29 +936,77 @@ impl Page {
         if !self.query.is_empty() {
             return;
         }
-        if !self.folded.remove(&n) {
-            self.folded.insert(n);
+        if !self.view.folded.remove(&n) {
+            self.view.folded.insert(n);
         }
-        self.selected = n;
+        self.choose(n);
         self.reconcile();
     }
+    /// Shows or hides the rows of linked issues.
+    pub fn show_links(&mut self, links: bool) {
+        self.view.links = links;
+        self.reconcile();
+    }
+    pub fn clear_search(&mut self) {
+        self.view.query.clear();
+        self.reconcile();
+    }
+    /// Shows rows the way they were left earlier, perhaps with older data. `selected` and its key
+    /// are what the person had selected.
+    pub fn restore(&mut self, view: View, opened: Option<Id>, selected: Option<(Place, String)>) {
+        (self.view, self.opened) = (view, opened);
+        let wanted = selected.map(|(place, key)| Lost {
+            place,
+            key,
+            hidden: false,
+        });
+        self.settle(wanted.or_else(|| self.wanted()));
+    }
+    /// Says why the issue the person selected isn't selected now, if so. Until they choose another
+    /// one, `selected` only stands in for it.
+    pub fn lost(&self) -> Option<String> {
+        let Lost { key, hidden, .. } = self.lost.as_ref()?;
+        let place = if *hidden { "now hidden" } else { "no longer in this tree" };
+        Some(format!("{key} is {place}. Choose another issue."))
+    }
+    /// The issue the person selected and its key, even while another one stands in for it.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn wanted_place(&self) -> Option<(Place, String)> {
+        self.wanted().map(|lost| (lost.place, lost.key))
+    }
+    fn wanted(&self) -> Option<Lost> {
+        self.lost.clone().or_else(|| {
+            Some(Lost {
+                place: self.data.place(self.selected)?,
+                key: self.issue(self.selected).key,
+                hidden: false,
+            })
+        })
+    }
+    /// Keeps the selection and the open details on rows that are shown. An issue that comes back is
+    /// selected again unless the person has chosen another one.
     pub fn reconcile(&mut self) {
+        self.settle(self.wanted());
+    }
+    fn settle(&mut self, wanted: Option<Lost>) {
         let rows = self.rows();
-        if !rows.iter().any(|r| r.id == self.selected) {
-            self.selected = rows.first().map_or(self.root, |r| r.id);
-        }
-        if self
-            .opened
-            .is_some_and(|id| !rows.iter().any(|r| r.id == id))
-        {
-            self.opened = None;
-        }
+        let shown = |id: &Id| rows.iter().any(|row| row.id == *id);
+        let found = wanted.as_ref().and_then(|lost| self.data.find(&lost.place));
+        let stand_in = rows.first().map_or(self.root, |row| row.id);
+        let selected = found.filter(shown).unwrap_or(stand_in);
+        self.opened = self.opened.filter(shown);
+        self.view.selected = selected;
+        self.lost = wanted.filter(|_| found != Some(selected)).map(|lost| Lost {
+            hidden: found.is_some(),
+            ..lost
+        });
     }
     pub fn search(&mut self, q: String) {
-        self.query = q;
+        self.view.query = q;
         self.opened = None;
+        self.lost = None;
         let query = self.query.trim().to_lowercase();
-        self.selected = self
+        self.view.selected = self
             .rows_for(&query)
             .iter()
             .find(|r| self.matches_query(r.id, &query))
@@ -812,12 +1070,95 @@ mod tests {
         assert!(p.rows().is_empty());
     }
     #[test]
+    fn a_refresh_keeps_the_row_at_the_top_and_follows_moved_issues() {
+        let tree = |rows: &[(Id, Id)]| {
+            let issues: Vec<_> = rows.iter().map(|(id, parent)| custom(*id, *parent)).collect();
+            Page::from_issues(&issues, &[], Completeness::Complete, 1).unwrap()
+        };
+        let before = || {
+            let mut page = tree(&[(1, 0), (2, 1), (3, 1), (4, 3), (5, 3)]);
+            page.fold(2);
+            page.choose(5);
+            page
+        };
+        let mut page = before();
+        let same = tree(&[(1, 0), (2, 1), (3, 1), (4, 3), (5, 3)]);
+        assert_eq!(page.refresh_keeping(&same, 3), Some((3, true)));
+        // Two rows appear above, and the selected issue moves to another parent.
+        let more = tree(&[(1, 0), (6, 1), (7, 6), (2, 1), (3, 1), (4, 3), (5, 6)]);
+        assert_eq!(page.refresh_keeping(&more, 3), Some((6, true)));
+        assert_eq!((page.selected, page.ancestors(5).unwrap()), (5, vec![1, 6]));
+        assert!(page.folded.contains(&2));
+        // The top row and the one above it are gone.
+        let mut page = before();
+        let fewer = tree(&[(1, 0), (2, 1), (5, 2)]);
+        assert_eq!(page.refresh_keeping(&fewer, 3), Some((1, false)));
+        // An issue that moved to another project is still the same one.
+        let mut moved = [custom(1, 0), custom(5, 1)];
+        moved[1].identity.project.name = "elsewhere";
+        let moved = Page::from_issues(&moved, &[], Completeness::Complete, 1).unwrap();
+        let mut page = before();
+        page.refresh_from(&moved);
+        assert_eq!(page.selected, 5);
+        // The ID now belongs to another issue.
+        let mut other = [custom(1, 0), custom(5, 1)];
+        other[1].identity.native_id = "50".into();
+        let other = Page::from_issues(&other, &[], Completeness::Complete, 1).unwrap();
+        let mut page = before();
+        page.refresh_from(&other);
+        assert_eq!(page.selected, 1);
+    }
+    #[cfg(feature = "pilot")]
+    #[test]
+    fn only_links_that_could_not_be_read_are_carried_over() {
+        let link = |from, to: &Issue, label| Link {
+            from,
+            target: Ok(to.identity.clone()),
+            label,
+        };
+        let far = custom(9, 0);
+        let near = custom(3, 1);
+        let tree = |links: &[Link], previews, unread: &[Id]| {
+            let issues = [custom(1, 0), custom(2, 1), near.clone()];
+            Page::from_issues(&issues, &[], Completeness::Complete, 1)
+                .unwrap()
+                .with_live_links(links, previews, !unread.is_empty())
+                .unwrap()
+                .with_unread_links(unread.iter().copied().collect())
+        };
+        let before = tree(
+            &[
+                link(1, &far, "blocks"),
+                link(2, &far, "blocks"),
+                link(2, &near, "blocks"),
+            ],
+            vec![far.clone()],
+            &[],
+        );
+        let labels = |page: &Page, id| {
+            let links = page.links_for(id).into_iter();
+            let links = links.map(|(row, label)| (page.issue(row).key, label));
+            links.collect::<Vec<_>>()
+        };
+        let read = tree(&[link(2, &near, "blocks")], vec![], &[2]);
+        let kept = read.clone().keeping_unread_links(&before).unwrap();
+        assert_eq!(labels(&kept, 1), []);
+        assert_eq!(labels(&kept, 2).len(), 2);
+        assert!(kept.linked_preview(kept.links_for(2)[1].0).is_some());
+        assert!(!kept.same_data(&before));
+        let again = read.keeping_unread_links(&kept).unwrap();
+        assert!(again.same_data(&kept));
+        // Every link was read, so the missing ones are really gone.
+        let whole = tree(&[], vec![], &[]);
+        let whole = whole.keeping_unread_links(&before).unwrap();
+        assert_eq!(labels(&whole, 2), []);
+    }
+    #[test]
     fn hiding_links_reconciles_occurrence_state() {
         let mut p = Page::new(419);
         let linked = p.links_for(419)[0].0;
         p.toggle(linked);
-        p.links = false;
-        p.reconcile();
+        p.show_links(false);
         assert_eq!(p.opened, None);
         assert_eq!(p.selected, 400);
         assert_eq!(p.rows().len(), 9);
@@ -1236,7 +1577,7 @@ mod task_tests {
         duplicate.parent = 410;
         issues.push(duplicate);
         let mut page = Page::from_issues(&issues, &[], Completeness::Complete, 419).unwrap();
-        page.folded.extend([402, 410, 419]);
+        page.view.folded.extend([402, 410, 419]);
         page.search("nothing".into());
         assert_eq!(page.tasks(), [400, 402, 419, 423, 421, 410, 431, 1001]);
         assert_eq!(page.ancestors(423).unwrap(), [400, 402, 419]);
@@ -1256,7 +1597,7 @@ mod task_tests {
     #[test]
     fn blocker_evidence_respects_direction_completion_and_coverage() {
         let mut page = Page::new(419);
-        page.links = false;
+        page.show_links(false);
         assert_eq!(page.blockers(419), "Blocked by #514");
         assert_eq!(page.blockers(514), "No known blockers");
         let mut issues = ALL.to_vec();

@@ -21,6 +21,13 @@ pub(crate) fn offer_quit(cx: &mut App) {
 
 /// How long the app waits for a save after it was told to stop from outside.
 const LAST_WRITE: Duration = Duration::from_secs(10);
+/// How long the app waits for saved trees. They can be loaded again, so a stuck disk must not keep
+/// the app open.
+const LAST_TREES: Duration = Duration::from_secs(3);
+/// After a signal both waits have to end before the app is cut off.
+const _: () = assert!(
+    LAST_WRITE.as_secs() + LAST_TREES.as_secs() < crate::system::LAST_CALL.as_secs()
+);
 const SETTLED: Duration = Duration::from_millis(500);
 /// How long to leave a busy window before asking it again.
 #[cfg(target_os = "macos")]
@@ -39,6 +46,8 @@ pub(super) enum Leaving {
     Waiting,
     /// The tabs could not be saved, and why.
     SaveFailed(&'static str),
+    /// Everything is saved but the trees. The app is on its way out.
+    SavingTrees,
     /// Everything that will be saved has been. The app is on its way out.
     Approved,
 }
@@ -156,11 +165,16 @@ impl Accounts {
     }
 
     fn last_save(&mut self, cx: &App) {
-        if self.leaving != Some(Leaving::Approved)
+        if !self.leaves()
             && let Err(e) = self.checkpoint(cx)
         {
             eprintln!("{e}")
         }
+    }
+
+    /// Whether the app is on its way out for good.
+    pub(super) fn leaves(&self) -> bool {
+        matches!(self.leaving, Some(Leaving::SavingTrees | Leaving::Approved))
     }
 
     fn writing(&self, cx: &App) -> bool {
@@ -180,6 +194,9 @@ impl Accounts {
     pub(super) fn may_leave(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.leaving == Some(Leaving::Approved) {
             return true;
+        }
+        if self.leaves() {
+            return false;
         }
         let reason = if self.writing(cx) {
             Leaving::Waiting
@@ -205,8 +222,33 @@ impl Accounts {
             self.hold(Leaving::SaveFailed(e), w, cx);
             return false;
         }
-        self.approve(w, cx);
-        true
+        self.depart(w, cx)
+    }
+
+    /// Whether every tree is saved. Otherwise the app quits by itself once they are, or if that
+    /// takes too long.
+    fn depart(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.keep_titles(cx);
+        if self.saves.waiting == 0 {
+            self.approve(w, cx);
+            return true;
+        }
+        self.leaving = Some(Leaving::SavingTrees);
+        self.focus.focus(w, cx);
+        cx.notify();
+        cx.spawn_in(w, async |this, cx| {
+            cx.background_executor().timer(LAST_TREES).await;
+            let _ = this.update_in(cx, |s, w, cx| s.trees_saved(w, cx));
+        })
+        .detach();
+        false
+    }
+
+    fn trees_saved(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.leaving == Some(Leaving::SavingTrees) {
+            self.approve(w, cx);
+            quit(cx)
+        }
     }
 
     fn approve(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -227,7 +269,7 @@ impl Accounts {
     }
 
     pub(super) fn decide(&mut self, choice: Choice, w: &mut Window, cx: &mut Context<Self>) {
-        if self.stopping || matches!(self.leaving, None | Some(Leaving::Approved)) {
+        if self.stopping || self.leaving.is_none() || self.leaves() {
             return;
         }
         match choice {
@@ -247,14 +289,18 @@ impl Accounts {
                 }
             }
             Choice::SkipSaving => {
-                self.approve(w, cx);
-                quit(cx)
+                if self.depart(w, cx) {
+                    quit(cx)
+                }
             }
         }
     }
 
     /// Goes on with whatever was waiting for the window to be free.
     pub(super) fn settle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.saves.waiting == 0 {
+            self.trees_saved(w, cx)
+        }
         if self.leaving == Some(Leaving::Waiting) && !self.writing(cx) {
             if self.stopping {
                 self.stop_now(w, cx)
@@ -270,7 +316,7 @@ impl Accounts {
 
     /// The system is ending the app, so there is no time for a question.
     pub(super) fn stop(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.stopping || self.leaving == Some(Leaving::Approved) {
+        if self.stopping || self.leaves() {
             return;
         }
         self.stopping = true;
@@ -309,8 +355,9 @@ impl Accounts {
         if let Err(e) = self.checkpoint(cx) {
             eprintln!("{e}")
         }
-        self.approve(w, cx);
-        quit(cx)
+        if self.depart(w, cx) {
+            quit(cx)
+        }
     }
 
     pub(super) fn leaving_panel(
@@ -364,6 +411,11 @@ impl Accounts {
                     ("Quit without saving", Choice::SkipSaving),
                     ("Try again", Choice::Retry),
                 ],
+            ),
+            Leaving::SavingTrees => (
+                "Quitting",
+                "Saving your issue trees on this computer.",
+                &[],
             ),
             Leaving::Approved => ("Quitting", "", &[]),
         };

@@ -18,6 +18,9 @@ pub(super) struct Store {
     #[cfg(feature = "pilot")]
     account: Option<(crate::accounts::Account, crate::accounts::EditTitle)>,
     busy: bool,
+    /// How many saves have ended, whether or not they worked.
+    #[cfg(feature = "pilot")]
+    ended: u64,
     pub(super) titles: BTreeMap<Identity, String>,
     #[cfg(test)]
     fault: Fault,
@@ -42,8 +45,21 @@ pub(crate) enum Problem {
     Invalid,
     Denied,
     Conflict(String),
+    /// Nothing was sent, and why.
+    #[cfg(feature = "pilot")]
+    Held(&'static str),
     Retry,
     Unknown,
+}
+
+impl Problem {
+    fn can_retry(&self) -> bool {
+        #[cfg(feature = "pilot")]
+        if matches!(self, Self::Held(_)) {
+            return true;
+        }
+        matches!(self, Self::Retry)
+    }
 }
 
 impl Store {
@@ -193,6 +209,11 @@ impl Desk {
     pub(crate) fn saving(&self) -> bool {
         self.trial.edits.busy
     }
+    /// Differs from an earlier value if a save ended in between.
+    #[cfg(feature = "pilot")]
+    pub(crate) fn saves(&self) -> u64 {
+        self.trial.edits.ended
+    }
     #[cfg(feature = "pilot")]
     pub(crate) fn draft(&self, cx: &App) -> Option<Draft> {
         let Some(Editor::Field {
@@ -261,6 +282,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.trial.edits.busy = false;
+        self.trial.edits.ended += 1;
         match result {
             Ok(()) => {
                 let titles = BTreeMap::from([(identity, value)]);
@@ -273,7 +295,6 @@ impl Desk {
                 {
                     tab.page.apply_titles(&titles);
                 }
-                self.page.reconcile();
                 self.refresh(Some(self.list.logical_scroll_top()));
                 self.editor = None;
                 self.notice = Some("Saved and verified");
@@ -311,11 +332,18 @@ impl Desk {
         false
     }
 
+    /// Why the provider can't be asked to change this tree right now.
+    #[cfg(feature = "pilot")]
+    fn held(&self) -> Option<&'static str> {
+        let freshness = self.trial.freshness.get(&self.page.root)?;
+        freshness.problem.filter(|_| self.live_edit_account() && freshness.old)
+    }
     pub(super) fn editable(&self) -> bool {
         (self.trial.can_edit()
             || (self.live_edit_account()
-                && self.trial.stale.is_none()
+                && !self.trial.is_old(self.page.root)
                 && self.trial.pending.is_none()))
+            && self.page.lost().is_none()
             && self.page.completeness() == Completeness::Complete
             && self
                 .rows
@@ -328,6 +356,8 @@ impl Desk {
             return;
         }
         let eligible = self.editable();
+        #[cfg(feature = "pilot")]
+        let held = self.held();
         let issue = self.page.issue(self.page.selected);
         match action {
             Open if eligible && self.editor.is_none() => {
@@ -412,6 +442,15 @@ impl Desk {
                     return;
                 }
                 let value = submission(&input.read(cx).value(), original).to_owned();
+                #[cfg(feature = "pilot")]
+                if let Some(reason) = held {
+                    // Whether an earlier save arrived is still unknown. The panel says so.
+                    if matches!(action, Save) {
+                        *problem = Some(Problem::Held(reason));
+                    }
+                    cx.notify();
+                    return;
+                }
                 #[cfg(feature = "pilot")]
                 if eligible && issue.identity == *identity {
                     if let Some((account, edit)) = self.trial.edits.account.clone() {
@@ -591,7 +630,18 @@ impl Desk {
                         Problem::Conflict(current) => {
                             format!("Changed during editing. Current value: {current}")
                         }
+                        #[cfg(feature = "pilot")]
+                        Problem::Held(reason) => format!("Change was not sent. {reason}"),
                         Problem::Retry => "Change was not saved. You can retry.".into(),
+                        #[cfg(feature = "pilot")]
+                        Problem::Unknown if self.held().is_some() => format!(
+                            "Save unconfirmed, and Canopy can't check it right now. {} Try Check again later, or look at the issue in {}.",
+                            self.held().unwrap_or_default(),
+                            match issue.identity.project.connection.provider {
+                                Provider::Jira => "Jira",
+                                Provider::Github => "GitHub",
+                            },
+                        ),
                         Problem::Unknown => "Save unconfirmed. Check before retrying.".into(),
                     };
                     panel = panel.child(
@@ -613,7 +663,7 @@ impl Desk {
                     ),
                     if waiting {
                         ("Check", Check)
-                    } else if matches!(problem, Some(Problem::Retry)) {
+                    } else if problem.as_ref().is_some_and(Problem::can_retry) {
                         ("Retry", Save)
                     } else {
                         ("Save", Save)
@@ -714,6 +764,7 @@ mod tests {
                     id: "123".into(),
                     label: "Offline".into(),
                     temporary: true,
+                    limit: Default::default(),
                 };
                 s.allow_live_edits(account.clone(), crate::accounts::Account::edit_title);
                 s.edit_action(Action::Open, w, cx);
@@ -856,7 +907,7 @@ mod tests {
                     .edits
                     .titles
                     .insert(other.clone(), s.page.issue(419).title);
-                s.page.selected = 402;
+                s.page.choose(402);
                 s.edit_action(Action::Save, w, cx);
                 assert_eq!(s.trial.edits.writes, 0);
                 assert!(matches!(
@@ -867,7 +918,7 @@ mod tests {
                     })
                 ));
                 s.trial.edits.titles.remove(&other);
-                s.page.selected = 419;
+                s.page.choose(419);
                 s.trial
                     .edits
                     .titles

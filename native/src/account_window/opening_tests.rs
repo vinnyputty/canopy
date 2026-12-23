@@ -1,7 +1,7 @@
-use super::{super::workspace::MISSING, LIFETIME, OPENING, REFUSED, handoff};
+use super::{LIFETIME, OPENING, REFUSED, handoff};
 use crate::account_window::{
     Accounts, Action,
-    harness::{self, App, OPENED, account, issue, view},
+    harness::{self, ANSWER, App, OPENED, REPLY, account, issue, view},
 };
 use gpui_kit::{Context, TestAppContext, Window};
 
@@ -111,7 +111,7 @@ fn commands_that_match_nothing_known_are_refused(cx: &mut TestAppContext) {
         (issue("session", "TEAM-10", "TEAM-11"), "shown", 0),
         (issue("alpha", "OPS-10", "OPS-11"), "shown", 0),
         (issue("alpha", "TEAM-70", "TEAM-71"), "shown", 0),
-        (issue("alpha", "TEAM-10", "TEAM-21"), "shown", 0),
+        (issue("alpha", "TEAM-10", "TEAM-21"), "shown", 1),
         (known.replace("host=alpha", "host=beta"), "shown", 0),
         (view("missing"), "shown", 0),
         (view("both"), "shown", 0),
@@ -129,6 +129,39 @@ fn commands_that_match_nothing_known_are_refused(cx: &mut TestAppContext) {
     }
     assert_eq!(app.saved(), before);
     assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
+}
+
+#[gpui_kit::test]
+fn a_command_does_not_bring_back_a_title_from_before_a_save(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let reads = std::cell::Cell::new(0);
+    ANSWER.set(Box::new(move |_, _, rows| {
+        reads.set(reads.get() + 1);
+        if reads.get() > 1 {
+            rows[0]["title"] = "Half typed".into();
+        }
+        let mut added = rows[1].clone();
+        (added["id"], added["key"]) = ("19".into(), "TEAM-19".into());
+        rows.push(added);
+        Ok(())
+    }));
+    REPLY.set(|| Ok(()));
+    app.update(|s, w, cx| {
+        let command = [handoff::SWITCH.into(), issue("alpha", "TEAM-10", "TEAM-19")];
+        assert!(s.admit(&command, w, cx).is_ok());
+        s.advance(w, cx);
+    });
+    app.desk(|desk, w, cx| {
+        desk.type_title("Half typed", w, cx);
+        desk.save_draft(w, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(OPENED.take().len(), 2);
+    assert_eq!(app.place(), at("TEAM-10", "TEAM-19"));
+    app.desk(|desk, _, _| {
+        let page = desk.tree("TEAM-10").unwrap();
+        assert_eq!(page.issue(page.root).title, "Half typed");
+    });
 }
 
 #[gpui_kit::test]
@@ -231,7 +264,8 @@ fn a_warning_about_missing_roots_goes_with_its_tree(cx: &mut TestAppContext) {
         s.problem = Some(WARNING);
     });
     app.command(&issue("alpha", "TEAM-20", "TEAM-22"));
-    assert_eq!(app.problem(), format!("{WARNING} {MISSING}"));
+    let missing = format!("{WARNING} TEAM-90 couldn't be opened.");
+    assert!(app.problem().starts_with(&missing));
     app.command(&issue("beta", "OPS-10", "OPS-11"));
     assert_eq!(app.problem(), WARNING);
 }
@@ -334,4 +368,38 @@ fn a_launch_that_gave_up_changes_nothing(cx: &mut TestAppContext) {
     app.shown();
     assert_eq!(harness::said(launch), "shown");
     assert_eq!(app.place(), at("TEAM-10", "TEAM-10"));
+}
+
+#[gpui_kit::test]
+fn a_command_does_not_replace_a_newer_tree(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let reads = std::cell::Cell::new(0);
+    ANSWER.set(Box::new(move |_, _, rows| {
+        reads.set(reads.get() + 1);
+        if reads.get() > 1 {
+            rows[0]["title"] = "Newer".into();
+        }
+        let mut added = rows[1].clone();
+        (added["id"], added["key"]) = ("19".into(), "TEAM-19".into());
+        rows.push(added);
+        Ok(())
+    }));
+    app.update(|s, w, cx| {
+        let command = [handoff::SWITCH.into(), issue("alpha", "TEAM-10", "TEAM-19")];
+        assert!(s.admit(&command, w, cx).is_ok());
+        s.advance(w, cx);
+        // A refresh that began later ends first.
+        let tree = s.tree.clone().unwrap();
+        let mut newer = tree.read(cx).tree("TEAM-10").unwrap().clone();
+        newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
+        s.accept(&tree, "team-10", &newer, crate::saved_trees::Turn::next(), true, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(OPENED.take().len(), 2);
+    assert_eq!(app.place(), at("TEAM-10", "TEAM-19"));
+    let (saved, _) = app
+        .update(|s, _, _| s.trees.clone())
+        .get(&account("alpha"), "TEAM-10")
+        .unwrap();
+    assert_eq!(saved.issue(saved.root).title, "Newer");
 }

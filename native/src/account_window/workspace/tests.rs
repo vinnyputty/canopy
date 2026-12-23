@@ -10,6 +10,7 @@ fn account(id: &str) -> Account {
         id: id.into(),
         label: format!("Offline {id}"),
         temporary: false,
+        limit: Default::default(),
         credentials: Credentials {
             provider: "github".into(),
             repositories: vec![format!("{id}/repo")],
@@ -281,7 +282,7 @@ fn damaged_busy_and_concurrent_workspace_writes_preserve_the_original() {
 
 #[test]
 fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
-    let open: super::OpenTree = |_, key| {
+    let open: fn(&Account, &str) -> super::Check<super::Tree> = |_, key| {
         if key == "offline" {
             Err("Access denied")
         } else {
@@ -298,18 +299,32 @@ fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
         tabs: vec![tab("offline"), tab("other")],
         ..Default::default()
     };
-    let loaded = super::load(a.clone(), workspace, None, open).unwrap();
+    let source = super::Source {
+        services: super::Services {
+            open,
+            ..super::Services::default()
+        },
+        trees: super::SavedTrees::new(&Profile::unused()),
+    };
+    let any = |_: &Page| true;
+    let loaded = super::load(a.clone(), workspace, None, any, &source).unwrap();
     assert_eq!(loaded.missing[0].root, "offline");
     assert_eq!(loaded.active, 0);
     assert_eq!(loaded.tabs.len(), 1);
-    assert_eq!(loaded.tree.2.root, 400);
-    let (tasks, missing) = super::tasks(
-        vec![(0, a.clone(), vec!["offline".into(), "other".into()])],
-        open,
+    assert_eq!(loaded.tabs[0].opened.page.root, 400);
+    let found = super::tasks(
+        vec![super::Roots {
+            account: 0,
+            permit: source.trees.permit(&a),
+            a: a.clone(),
+            keys: vec!["offline".into(), "other".into()],
+        }],
+        &source,
+        std::time::SystemTime::UNIX_EPOCH,
     );
-    assert_eq!(missing, 1);
-    assert!(!tasks.is_empty());
-    assert!(tasks.iter().all(|t| t.root == "other"));
+    assert!(found.unavailable && !found.old);
+    assert!(!found.tasks.is_empty());
+    assert!(found.tasks.iter().all(|t| t.root == "other"));
     assert!(
         super::load(
             a,
@@ -318,7 +333,8 @@ fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
                 ..Default::default()
             },
             None,
-            open
+            any,
+            &source
         )
         .is_err()
     );
@@ -459,7 +475,7 @@ fn pilot_data() -> Vec<u8> {
             .collect(),
         ..Default::default()
     };
-    let data = std::collections::BTreeMap::from([(super::identity(&account("alpha")), workspace)]);
+    let data = std::collections::BTreeMap::from([(account("alpha").name(), workspace)]);
     let mut bytes = serde_json::to_vec_pretty(&data).unwrap();
     bytes.push(b'\n');
     assert!(bytes.len() > 4096);

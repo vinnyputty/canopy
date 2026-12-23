@@ -47,10 +47,8 @@ impl Accounts {
             return;
         }
         if self.stopping
-            || matches!(
-                self.leaving,
-                Some(leaving::Leaving::Waiting | leaving::Leaving::Approved)
-            )
+            || self.leaves()
+            || self.leaving == Some(leaving::Leaving::Waiting)
         {
             request.answer(Answer::Closing);
             return;
@@ -209,23 +207,43 @@ impl Accounts {
             return Some(false);
         };
         let account = self.book.entries[i].clone();
-        let open = self.services.open;
+        let source = self.source();
+        let sought = goal.clone();
+        let fits = move |page: &Page| sought.is_in(page);
         let current = self.tree.clone().filter(|_| self.selected == Some(i));
         if let Some(tree) = current {
-            if tree.read(cx).has_root(&root) {
-                return Some(tree.update(cx, |t, cx| t.show(&root, &goal, None, w, cx)));
+            let open = tree.read(cx).tree(&root).cloned();
+            if open.is_some() && tree.update(cx, |t, cx| t.show(&root, &goal, None, w, cx)) {
+                return Some(true);
             }
-            let read = root.clone();
+            self.keep_titles(cx);
+            let (read, began) = (root.clone(), Turn::next());
             self.run(
                 w,
                 cx,
-                move || open(&account, &read),
+                // The open tree may be from before the issue was there.
+                move || match &open {
+                    Some(open) => source.reread(&account, open),
+                    None => source.find(&account, &read, fits),
+                },
                 move |s, result, w, cx| {
                     if s.postponed(cx) {
                         return;
                     }
+                    // A title was saved or the tree was updated in the meantime, so look again.
+                    s.keep_titles(cx);
+                    if s.refreshing.as_ref().is_some_and(|r| r.is_newer(&root, began)) {
+                        s.commands.postpone();
+                        return;
+                    }
                     let found = s.tree.as_ref() == Some(&tree)
-                        && result.is_ok_and(|(_, _, page)| {
+                        && result.is_ok_and(|opened| {
+                            let page = opened.page;
+                            if opened.saved.is_none() {
+                                s.accept(&tree, &root, &page, opened.turn, true, cx);
+                            } else if let Some(r) = &mut s.refreshing {
+                                r.expect(&root, opened.saved, opened.turn);
+                            }
                             tree.update(cx, |t, cx| t.show(&root, &goal, Some(page), w, cx))
                         });
                     s.opened(found, cx);
@@ -241,7 +259,7 @@ impl Accounts {
         self.run(
             w,
             cx,
-            move || load(account, workspace, Some((root, Some(position))), open),
+            move || load(account, workspace, Some((root, Some(position))), fits, &source),
             move |s, result, w, cx| {
                 if s.postponed(cx) {
                     return;
@@ -261,7 +279,7 @@ impl Accounts {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let page = &loaded.tabs[0].0;
+        let page = &loaded.tabs[0].opened.page;
         if !goal.is_in(page) {
             return false;
         }
@@ -272,7 +290,6 @@ impl Accounts {
             return false;
         }
         self.unsaved = false;
-        self.problem = without(self.problem, workspace::MISSING);
         self.show_workspace(i, loaded, w, cx);
         let tree = self.tree.clone().unwrap();
         tree.update(cx, |t, cx| t.show(&root, goal, None, w, cx))

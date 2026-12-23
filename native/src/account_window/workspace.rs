@@ -1,5 +1,10 @@
 use super::*;
-use crate::{desk::position::Position, live::intern_name, profile::Lock};
+use crate::{
+    desk::{freshness::slot, position::Position},
+    limits::wait_message,
+    live::intern_name,
+    profile::Lock,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -24,22 +29,12 @@ pub(super) struct Store {
 
 const FAILED: &str = "Cannot save workspace. Check available space and file permissions.";
 const BUSY: &str = "Workspace is busy. Try again.";
-pub(super) const MISSING: &str = "Some roots are unavailable. Resume workspace to retry.";
 const CHANGED: &str = "Another pilot changed the workspace. Reopen Accounts before saving.";
 const COPIED: &str = "Your saved workspaces were just copied from an earlier pilot, so this change was not saved. Reopen Accounts and try again.";
 
 /// Whether saving the same tabs again could work. The other failures last until Accounts reopens.
 pub(super) fn can_retry(problem: &str) -> bool {
     ![CHANGED, COPIED].contains(&problem)
-}
-
-fn identity(a: &Account) -> String {
-    format!(
-        "{}:{}:{}",
-        a.credentials.provider,
-        a.credentials.scope().to_ascii_lowercase(),
-        a.id
-    )
 }
 
 fn decode(bytes: &[u8]) -> Option<BTreeMap<String, Workspace>> {
@@ -176,7 +171,7 @@ impl Store {
         if a.temporary {
             return None;
         }
-        self.data.get(&identity(a))
+        self.data.get(&a.name())
     }
     pub(super) fn put(&mut self, a: &Account, workspace: Option<Workspace>) -> Check<()> {
         if a.temporary {
@@ -191,8 +186,8 @@ impl Store {
         }
         let mut next = self.data.clone();
         if let Some(w) = workspace {
-            next.insert(identity(a), w);
-        } else if next.remove(&identity(a)).is_none() {
+            next.insert(a.name(), w);
+        } else if next.remove(&a.name()).is_none() {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&next).map_err(|_| FAILED)?;
@@ -212,19 +207,105 @@ pub(super) struct Task {
     key: String,
     label: String,
 }
-type OpenTree = fn(&Account, &str) -> Check<Tree>;
 
-fn tasks(roots: Vec<(usize, Account, Vec<String>)>, open: OpenTree) -> (Vec<Task>, usize) {
-    let mut result = vec![];
-    let mut missing = 0;
-    for (account, a, keys) in roots {
+/// A tree and where it came from.
+pub(super) struct Opened {
+    pub(super) page: Page,
+    /// When the provider sent it, if it was read from this computer's disk.
+    pub(super) saved: Option<SystemTime>,
+    pub(super) turn: Turn,
+    session: Option<(Session, Provider)>,
+}
+
+/// Reads trees from this computer and from providers.
+#[derive(Clone)]
+pub(super) struct Source {
+    services: Services,
+    trees: SavedTrees,
+}
+
+impl Source {
+    pub(super) fn read(&self, a: &Account, root: &str) -> Check<Opened> {
+        let turn = Turn::next();
+        let (session, provider, page) = (self.services.open)(a, root)?;
+        Ok(Opened {
+            page,
+            saved: None,
+            turn,
+            session: Some((session, provider)),
+        })
+    }
+    fn saved(&self, a: &Account, root: &str) -> Option<Opened> {
+        let (page, saved) = self.trees.get(a, &a.root(root).ok()?)?;
+        Some(Opened {
+            page,
+            saved: Some(saved),
+            turn: Turn::default(),
+            session: None,
+        })
+    }
+    /// What the provider has now, for a tree that is open already.
+    pub(super) fn reread(&self, a: &Account, open: &Page) -> Check<Opened> {
+        let mut opened = self.read(a, open.root_key())?;
+        opened.page = opened.page.keeping_unread_links(open)?;
+        Ok(opened)
+    }
+    /// The saved tree if there is one that `fits`, and what the provider has otherwise.
+    pub(super) fn find(
+        &self,
+        a: &Account,
+        root: &str,
+        fits: impl Fn(&Page) -> bool,
+    ) -> Check<Opened> {
+        match self.saved(a, root).filter(|opened| fits(&opened.page)) {
+            Some(opened) => Ok(opened),
+            None => self.read(a, root),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Found {
+    tasks: Vec<Task>,
+    unavailable: bool,
+    old: bool,
+}
+
+/// The saved roots of one account, and leave to save their trees.
+struct Roots {
+    account: usize,
+    a: Account,
+    permit: Option<Permit>,
+    keys: Vec<String>,
+}
+
+fn tasks(roots: Vec<Roots>, source: &Source, now: SystemTime) -> Found {
+    let mut found = Found::default();
+    for roots in roots {
+        let (account, a, permit, keys) = (roots.account, roots.a, roots.permit, roots.keys);
         for root in keys {
-            let Ok((_, _, page)) = open(&a, &root) else {
-                missing += 1;
-                continue;
+            let page = match source.read(&a, &root) {
+                Ok(opened) => {
+                    if let Some(permit) = &permit
+                        && opened.page.completeness() == crate::model::Completeness::Complete
+                    {
+                        let _ = source.trees.put(permit, &opened.page, opened.turn, now, true);
+                    }
+                    opened.page
+                }
+                Err(_) => match source.saved(&a, &root) {
+                    Some(opened) => {
+                        found.old = true;
+                        opened.page
+                    }
+                    None => {
+                        found.unavailable = true;
+                        continue;
+                    }
+                },
             };
             if page.completeness() != crate::model::Completeness::Complete {
-                missing += 1
+                found.unavailable = true
             }
             for id in page.tasks() {
                 let issue = page.issue(id);
@@ -244,7 +325,7 @@ fn tasks(roots: Vec<(usize, Account, Vec<String>)>, open: OpenTree) -> (Vec<Task
                     issue.status,
                     issue.who
                 );
-                result.push(Task {
+                found.tasks.push(Task {
                     account,
                     root: root.clone(),
                     key: issue.key,
@@ -253,65 +334,93 @@ fn tasks(roots: Vec<(usize, Account, Vec<String>)>, open: OpenTree) -> (Vec<Task
             }
         }
     }
-    (result, missing)
+    found
+}
+
+pub(super) struct Tab {
+    pub(super) opened: Opened,
+    position: Option<Position>,
 }
 
 pub(super) struct Loaded {
-    tree: Tree,
-    pub(super) tabs: Vec<(Page, Option<Position>)>,
+    session: Session,
+    provider: Provider,
+    pub(super) tabs: Vec<Tab>,
     active: usize,
     missing: Vec<Position>,
+    /// Roots the provider was already asked for, and why it didn't send them.
+    failed: Vec<(String, &'static str)>,
+    order: Vec<String>,
 }
 
+/// Opens `requested` in front of the saved tabs, or else the saved tabs. Only one tree is ever read
+/// from the provider here. Saved tabs that have no tree on this computer are left as missing.
 pub(super) fn load(
     a: Account,
     workspace: Workspace,
     requested: Option<(String, Option<Position>)>,
-    open: OpenTree,
+    fits: impl Fn(&Page) -> bool,
+    source: &Source,
 ) -> Check<Loaded> {
-    let mut tabs = vec![];
-    let mut missing = vec![];
-    let mut active = 0;
-    let mut selected = None;
-    let mut roots = BTreeSet::new();
-    if let Some((key, pos)) = requested {
-        let tree = open(&a, &key)?;
-        roots.insert(tree.2.root);
-        tabs.push((tree.2.clone(), pos));
-        selected = Some(tree);
-    }
-    let explicit = selected.is_some();
-    let mut error = "No saved roots are available.";
-    for (i, pos) in workspace.tabs.into_iter().enumerate() {
-        if explicit
-            && tabs[0]
-                .0
-                .issue(tabs[0].0.root)
-                .key
-                .eq_ignore_ascii_case(&pos.root)
-        {
-            continue;
+    let order = workspace.tabs.iter().map(|tab| tab.root.clone()).collect();
+    let mut rest: Vec<_> = workspace.tabs.into_iter().enumerate().collect();
+    let mut failed = vec![];
+    let (first, first_ix) = match requested {
+        Some((root, position)) => {
+            let opened = source.find(&a, &root, fits)?;
+            let key = opened.page.issue(opened.page.root).key;
+            rest.retain(|(_, tab)| !tab.root.eq_ignore_ascii_case(&key));
+            (Tab { opened, position }, None)
         }
-        match open(&a, &pos.root) {
-            Ok(tree) if roots.insert(tree.2.root) => {
-                tabs.push((tree.2.clone(), Some(pos)));
-                if selected.is_none() || (!explicit && i == workspace.active) {
-                    active = tabs.len() - 1;
-                    selected = Some(tree);
+        None => {
+            let mut wanted: Vec<_> = (0..rest.len()).collect();
+            wanted.sort_by_key(|ix| *ix != workspace.active);
+            let mut found = None;
+            for ix in wanted {
+                match source.find(&a, &rest[ix].1.root, |_| true) {
+                    Ok(opened) => {
+                        found = Some((opened, ix));
+                        break;
+                    }
+                    Err(reason) => failed.push((rest[ix].1.root.clone(), reason)),
                 }
             }
-            Ok(_) => {}
-            Err(e) => {
-                error = e;
-                missing.push(pos)
-            }
+            let reason = failed.last().map(|(_, reason)| *reason);
+            let (opened, ix) = found.ok_or(reason.unwrap_or("No saved roots are available."))?;
+            let position = Some(rest.remove(ix).1);
+            (Tab { opened, position }, Some(ix))
+        }
+    };
+    let root = first.opened.page.issue(first.opened.page.root).key;
+    let (session, provider) = match &first.opened.session {
+        Some(used) => used.clone(),
+        None => (source.services.connect)(&a, &root)?,
+    };
+    let mut shown = BTreeSet::from([first.opened.page.root]);
+    let mut tabs = vec![(first_ix, first)];
+    let mut missing = vec![];
+    for (ix, position) in rest {
+        match source.saved(&a, &position.root) {
+            Some(opened) if shown.insert(opened.page.root) => tabs.push((
+                Some(ix),
+                Tab {
+                    opened,
+                    position: Some(position),
+                },
+            )),
+            Some(_) => {}
+            None => missing.push(position),
         }
     }
+    tabs.sort_by_key(|(ix, _)| *ix);
     Ok(Loaded {
-        tree: selected.ok_or(error)?,
-        tabs,
-        active,
+        session,
+        provider,
+        active: tabs.iter().position(|(ix, _)| *ix == first_ix).unwrap_or(0),
+        tabs: tabs.into_iter().map(|(_, tab)| tab).collect(),
         missing,
+        failed,
+        order,
     })
 }
 
@@ -348,16 +457,26 @@ impl Accounts {
         if a.temporary {
             return Ok(());
         }
-        let (mut tabs, active) = tree.read(cx).capture();
+        let (mut tabs, mut active) = tree.read(cx).capture();
         for pos in &self.missing {
-            if !tabs.iter().any(|t| t.root == pos.root) {
-                tabs.push(pos.clone())
+            let roots: Vec<_> = tabs.iter().map(|tab| tab.root.clone()).collect();
+            if !roots.iter().any(|root| root.eq_ignore_ascii_case(&pos.root)) {
+                let ix = slot(&self.order, &roots, &pos.root);
+                active += usize::from(ix <= active);
+                tabs.insert(ix, pos.clone())
             }
         }
         let mut ws = self.store.get(a).cloned().unwrap_or_default();
         ws.tabs = tabs;
         ws.active = active;
         self.store.put(a, Some(ws))
+    }
+
+    pub(super) fn source(&self) -> Source {
+        Source {
+            services: self.services,
+            trees: self.trees.clone(),
+        }
     }
 
     pub(super) fn open_workspace(
@@ -369,13 +488,21 @@ impl Accounts {
     ) {
         let a = self.book.entries[i].clone();
         let ws = self.store.get(&a).cloned().unwrap_or_default();
-        let open = self.services.open;
+        let source = self.source();
+        let account = a.clone();
+        let sought = request.as_ref().and_then(|(_, position)| position.clone());
+        let fits = move |page: &Page| sought.as_ref().is_none_or(|position| position.fits(page));
         self.run(
             w,
             cx,
-            move || load(a, ws, request, open),
+            move || load(a, ws, request, fits, &source),
             move |s, result, w, cx| match result {
-                Err(e) => s.problem = Some(e),
+                Err(e) => {
+                    let now = s.now(cx);
+                    let until = account.limit.until(now);
+                    let wait = until.map(|t| wait_message(account.provider_name(), now, t));
+                    s.problem = Some(wait.unwrap_or(e))
+                }
                 Ok(loaded) => s.show_workspace(i, loaded, w, cx),
             },
         );
@@ -392,29 +519,55 @@ impl Accounts {
         self.screen = Screen::List;
         self.tasks.clear();
         self.missing = loaded.missing;
-        if !self.missing.is_empty() {
-            self.problem = also(self.problem, MISSING)
-        }
+        self.order = loaded.order;
+        self.stop_refreshing();
         let account = self.book.entries[i].clone();
         let edit = self.services.edit;
+        let active = loaded.tabs[loaded.active].opened.page.clone();
+        let root = active.issue(active.root).key;
+        // Following a link must not wait for a refresh, so it has a session of its own.
+        let session = (self.services.connect)(&account, &root)
+            .map_or_else(|_| loaded.session.clone(), |(session, _)| session);
+        let opened: Vec<_> = loaded
+            .tabs
+            .iter()
+            .map(|Tab { opened, .. }| {
+                (opened.page.root_key().to_owned(), opened.saved, opened.turn)
+            })
+            .collect();
         let tree = cx.new(|cx| {
-            let mut desk = Desk::pilot(w, cx, loaded.tree);
+            let mut desk = Desk::pilot(w, cx, (session, loaded.provider, active));
+            desk.refresh_from_window();
             if !account.temporary {
                 if cfg!(target_os = "macos") {
-                    desk.allow_live_edits(account, edit);
+                    desk.allow_live_edits(account.clone(), edit);
                 }
-                if loaded.tabs.len() > 1 || loaded.tabs[0].1.is_some() {
-                    desk.restore(loaded.tabs, loaded.active, w, cx);
+                if loaded.tabs.len() > 1 || loaded.tabs[0].position.is_some() {
+                    let tabs = loaded.tabs.into_iter();
+                    let tabs = tabs.map(|tab| (tab.opened.page, tab.position)).collect();
+                    desk.restore(tabs, loaded.active, w, cx);
                 }
             }
             desk
         });
-        cx.observe_in(&tree, w, |s, _, w, cx| s.settle(w, cx))
-            .detach();
+        cx.observe_in(&tree, w, |s, _, w, cx| {
+            s.settle(w, cx);
+            s.drive(w, cx);
+        })
+        .detach();
+        let mut refreshing =
+            refreshing::Refreshing::new(&tree, account, loaded.session, &self.trees, w, cx);
+        for (root, saved, turn) in opened {
+            refreshing.expect(&root, saved, turn);
+        }
+        refreshing.expect_missing(loaded.failed, self.now(cx));
+        self.refreshing = Some(refreshing);
         self.tree = Some(tree);
         if let Err(e) = self.checkpoint(cx) {
             self.problem = also(self.problem, e)
         }
+        self.tell_missing();
+        self.tick(w, cx);
     }
 
     pub(super) fn saved_controls(&self, a: &Account, cx: &mut Context<Self>) -> Div {
@@ -512,21 +665,30 @@ impl Accounts {
                     .filter(|key| seen.insert(key.to_lowercase()))
                     .cloned()
                     .collect();
-                roots.push((i, a.clone(), keys))
+                roots.push(Roots {
+                    account: i,
+                    a: a.clone(),
+                    // Taken here, because the account may be gone when its turn comes.
+                    permit: self.trees.permit(a),
+                    keys,
+                })
             }
         }
-        let open = self.services.open;
+        let (source, now) = (self.source(), self.now(cx));
         self.screen = Screen::Tasks;
         self.focus.focus(w, cx);
-        self.run(w, cx, move || Ok(tasks(roots, open)), |s, result, _, _| {
-            if let Ok((list, missing)) = result {
+        self.run(w, cx, move || Ok(tasks(roots, &source, now)), |s, result, _, _| {
+            if let Ok(found) = result {
                 s.task_selected = s.tasks.get(s.task_selected)
-                    .and_then(|old| list.iter().position(|t| t.account == old.account && t.root == old.root && t.key == old.key))
+                    .and_then(|old| found.tasks.iter().position(|t| t.account == old.account && t.root == old.root && t.key == old.key))
                     .unwrap_or(0);
-                s.tasks = list;
+                s.tasks = found.tasks;
                 s.task_scroll.scroll_to_item(s.task_selected);
-                if missing > 0 {
-                    s.problem = Some("Some saved roots are unavailable or incomplete. Showing available tasks.");
+                if found.old {
+                    s.problem = Some("Some trees couldn't be updated. Their tasks come from the copies saved on this computer and may be out of date.");
+                }
+                if found.unavailable {
+                    s.problem = also(s.problem, "Some saved roots are unavailable or incomplete. Showing available tasks.");
                 }
             }
         });

@@ -1,9 +1,69 @@
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { readJira, jiraConnection } from './jira-tree.mjs';
+import { readJira, jiraConnection, retryAfterTime } from './jira-tree.mjs';
 
-export async function handle(request, transport = globalThis.fetch) {
+const MAX_KNOWN_BYTES = 32 * 1024 * 1024;
+/** Both providers count requests by the hour at most. */
+const LONGEST_WAIT_UNTIL = 60 * 60 * 1000;
+
+/** What one process remembers between reads, so an unchanged tree costs little to read again. */
+export class Memory {
+  forget() {
+    this.bytes = 0;
+    this.pages = new Map();
+    this.comments = new Map();
+  }
+  serve(account) {
+    const owner = JSON.stringify(account);
+    if (this.owner === owner) return;
+    this.owner = owner;
+    this.forget();
+  }
+  keep(url, etag, body) {
+    this.bytes += body.length - (this.pages.get(url)?.body.length ?? 0);
+    if (this.bytes > MAX_KNOWN_BYTES) {
+      this.forget();
+      this.bytes = body.length;
+    }
+    this.pages.set(url, { etag, body });
+  }
+}
+
+/** Whether a provider asked for a pause, and for how many milliseconds if it said. */
+async function requestedPause(provider, response, now) {
+  const { status, headers } = response;
+  // Times are compared with the provider's clock, because this computer's may be wrong.
+  const theirs = Date.parse(headers.get('date'));
+  const from = Number.isFinite(theirs) ? theirs : now;
+  const until = (time) => Math.min(time - from, LONGEST_WAIT_UNTIL);
+  const retryAfter = headers.get('retry-after');
+  const named = retryAfterTime(retryAfter, from);
+  const asked =
+    named === undefined
+      ? null
+      : /^\s*\d/.test(retryAfter)
+        ? named - from
+        : until(named);
+  if (provider === 'jira') return status === 429 ? { wait: asked } : undefined;
+  const spent = headers.get('x-ratelimit-remaining') === '0';
+  if (status !== 429 && status !== 403) return undefined;
+  if (status === 403 && !spent) {
+    const body = await response.json().catch(() => null);
+    if (!/rate limit/i.test(String(body?.message ?? ''))) return undefined;
+  }
+  const reset = Number(headers.get('x-ratelimit-reset')) * 1000;
+  return { wait: asked ?? (spent && reset > from ? until(reset) : null) };
+}
+
+export async function handle(
+  request,
+  transport = globalThis.fetch,
+  memory = new Memory(),
+  now = Date.now,
+) {
   let failure = 'invalid';
+  let pause;
+  const reply = (result) => (pause ? { ...result, pause } : result);
   try {
     const { action, account: a, path, key } = request;
     if (
@@ -15,31 +75,43 @@ export async function handle(request, transport = globalThis.fetch) {
       /[\r\n\x00]/.test(a.token)
     )
       throw Error();
+    memory.serve(a);
     let signal = AbortSignal.timeout(60000);
     let calls = 0;
     const fetch = async (url, init = {}) => {
-      if (++calls > 128) {
+      if (pause || ++calls > 128) {
         failure = 'limited';
         throw Error();
       }
       failure = 'offline';
+      // GitHub doesn't count an unchanged answer against the account's limit.
+      const known = action === 'github' ? memory.pages.get(url) : undefined;
       const response = await transport(url, {
         ...init,
+        ...(known
+          ? { headers: { ...init.headers, 'If-None-Match': known.etag } }
+          : {}),
         redirect: 'error',
         signal,
       });
+      if (known && response.status === 304)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => JSON.parse(known.body),
+        };
+      pause = await requestedPause(a.provider, response, now());
       if (
         !response.ok &&
         !(a.provider === 'jira' && action === 'jira' && response.status === 400)
       ) {
-        failure =
-          response.status === 401
+        failure = pause
+          ? 'limited'
+          : response.status === 401
             ? 'expired'
             : response.status === 403 || response.status === 404
               ? 'denied'
-              : response.status === 429
-                ? 'limited'
-                : 'offline';
+              : 'offline';
         throw Error();
       }
       failure = 'invalid';
@@ -49,6 +121,8 @@ export async function handle(request, transport = globalThis.fetch) {
         throw Error();
       }
       const data = response.status === 204 ? null : JSON.parse(body);
+      const etag = response.headers.get('etag');
+      if (action === 'github' && etag) memory.keep(url, etag, body);
       return {
         ok: response.ok,
         status: response.status,
@@ -249,14 +323,14 @@ export async function handle(request, transport = globalThis.fetch) {
           ['jira', a.site, key, ...(a.scoped ? ['--scoped'] : [])],
           () => a.email + '\n' + a.token,
           fetch,
-          { single: true, descriptions: true },
+          { single: true, descriptions: true, known: memory.comments },
         );
         data = result[0];
       }
     }
-    return { ok: true, data };
+    return reply({ ok: true, data });
   } catch {
-    return { ok: false, error: failure };
+    return reply({ ok: false, error: failure });
   }
 }
 
@@ -264,6 +338,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  const memory = new Memory();
   for await (const line of createInterface({
     input: process.stdin,
     crlfDelay: Infinity,
@@ -273,7 +348,7 @@ if (
       result =
         line.length > 1024 * 1024
           ? { ok: false, error: 'limited' }
-          : await handle(JSON.parse(line));
+          : await handle(JSON.parse(line), globalThis.fetch, memory);
     } catch {
       result = { ok: false, error: 'invalid' };
     }

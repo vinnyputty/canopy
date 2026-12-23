@@ -1,10 +1,10 @@
-use super::{ACCOUNT, Choice, Duration, LAST_WRITE, LOST, Leaving, SETTLED, UNFINISHED};
+use super::{ACCOUNT, Choice, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, SETTLED, UNFINISHED};
 use crate::{
     account_window::{
         Action,
-        harness::{App, REPLY, WRITTEN, issue, said},
+        harness::{App, REPLY, WRITTEN, account, issue, said},
     },
-    desk::edit::Problem,
+    desk::{edit::Problem, position::Goal},
     handoff::SWITCH,
     placement::Placement,
     profile::{Profile, tests::Home},
@@ -34,6 +34,12 @@ fn leaving(app: &mut App) -> Option<Leaving> {
 fn move_on(app: &mut App) {
     app.command(&issue("alpha", "TEAM-20", "TEAM-22"));
     assert!(!app.saved().contains("TEAM-22"));
+}
+
+fn move_on_quietly(app: &mut App) {
+    app.desk(|desk, w, cx| {
+        assert!(desk.show("TEAM-20", &Goal::Issue("TEAM-22".into()), None, w, cx));
+    });
 }
 
 #[gpui_kit::test]
@@ -91,6 +97,81 @@ fn save_and_quit_sends_the_draft_once(cx: &mut TestAppContext) {
     assert_eq!(leaving(&mut app), Some(Leaving::Approved));
     assert_eq!(QUITS.get(), 1);
     assert_eq!(WRITTEN.take(), [DRAFT]);
+}
+
+/// The title of the issue that `with_draft` edits, as this computer would show it offline.
+fn title_on_disk(app: &mut App) -> String {
+    let trees = app.update(|s, _, _| s.trees.clone());
+    let (page, _) = trees.get(&account("alpha"), "TEAM-10").unwrap();
+    page.issue(page.selected).title
+}
+
+#[gpui_kit::test]
+fn save_and_quit_puts_the_title_in_the_saved_tree(cx: &mut TestAppContext) {
+    let mut app = with_draft(cx);
+    assert!(!app.v.simulate_close());
+    app.update(|s, w, cx| s.decide(Choice::Save, w, cx));
+    app.shown();
+    assert_eq!(QUITS.get(), 1);
+    assert_eq!(title_on_disk(&mut app), DRAFT);
+}
+
+#[gpui_kit::test]
+fn quitting_waits_for_saved_trees(cx: &mut TestAppContext) {
+    let mut app = with_draft(cx);
+    app.desk(|desk, w, cx| desk.save_draft(w, cx));
+    while app.desk(|desk, _, _| desk.saving()) {
+        assert!(app.v.executor().tick());
+    }
+    move_on_quietly(&mut app);
+    assert!(!app.v.simulate_close());
+    assert_eq!(QUITS.get(), 0);
+    // The tabs are safe already, whatever happens to the trees.
+    assert!(app.saved().contains("TEAM-22"));
+    app.shown();
+    assert_eq!(QUITS.get(), 1);
+    assert_eq!(leaving(&mut app), Some(Leaving::Approved));
+    assert_eq!(title_on_disk(&mut app), DRAFT);
+}
+
+#[gpui_kit::test]
+fn a_stuck_disk_does_not_keep_the_app_open(cx: &mut TestAppContext) {
+    let ways: [fn(&mut App); 3] = [
+        |app| assert!(!app.v.simulate_close()),
+        |app| app.terminate(),
+        |app| {
+            // The tabs can't be saved either.
+            app.update(|s, w, cx| {
+                s.leaving = Some(Leaving::SaveFailed("Not saved."));
+                s.decide(Choice::SkipSaving, w, cx)
+            });
+        },
+    ];
+    for (way, leave) in ways.into_iter().enumerate() {
+        QUITS.set(0);
+        let mut app = App::with_tree(cx);
+        move_on_quietly(&mut app);
+        app.update(|s, _, _| s.saves.waiting += 1);
+        leave(&mut app);
+        assert!(app.shown().contains("Saving your issue trees on this computer."), "{way}");
+        assert_eq!(app.saved().contains("TEAM-22"), way < 2);
+        // Nothing brings the window back, asks again or starts another wait.
+        app.v.simulate_keystrokes("escape enter");
+        assert!(!app.v.simulate_close());
+        let launch = app.launch(&[]);
+        app.v.run_until_parked();
+        app.terminate();
+        app.v.executor().advance_clock(LAST_TREES - Duration::from_secs(1));
+        app.shown();
+        assert_eq!(said(launch), "closing");
+        assert_eq!((leaving(&mut app), QUITS.get()), (Some(Leaving::SavingTrees), 0), "{way}");
+        app.v.executor().advance_clock(Duration::from_secs(1));
+        app.v.run_until_parked();
+        assert_eq!((leaving(&mut app), QUITS.get()), (Some(Leaving::Approved), 1), "{way}");
+        app.v.executor().advance_clock(LAST_TREES);
+        app.v.run_until_parked();
+        assert_eq!(QUITS.get(), 1);
+    }
 }
 
 #[gpui_kit::test]

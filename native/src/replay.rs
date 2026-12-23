@@ -17,14 +17,22 @@ mod handoff;
 mod instance;
 mod jira;
 #[cfg(feature = "pilot")]
+mod limits;
+#[cfg(feature = "pilot")]
 mod live;
 pub mod model;
+#[cfg(feature = "pilot")]
+mod network;
 #[cfg(feature = "pilot")]
 pub mod pilot;
 #[cfg(feature = "pilot")]
 mod placement;
 #[cfg(feature = "pilot")]
 mod profile;
+#[cfg(feature = "pilot")]
+mod refresh;
+#[cfg(feature = "pilot")]
+mod saved_trees;
 #[cfg(feature = "pilot")]
 mod system;
 #[cfg(all(target_os = "linux", feature = "pilot"))]

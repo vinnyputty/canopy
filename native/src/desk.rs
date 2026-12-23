@@ -1,4 +1,6 @@
 pub(crate) mod edit;
+#[cfg(feature = "pilot")]
+pub(crate) mod freshness;
 mod help;
 #[cfg(feature = "pilot")]
 pub(crate) mod position;
@@ -82,6 +84,8 @@ pub struct Desk {
     tabs: Vec<Id>,
     notice: Option<&'static str>,
     body_scroll: ScrollHandle,
+    /// Where the open details were scrolled to, while their text is still to be loaded.
+    body_waits: Option<Point<Pixels>>,
     saved: HashMap<Id, Snapshot>,
     list: ListState,
     rows: Vec<Row>,
@@ -89,6 +93,28 @@ pub struct Desk {
 }
 fn bar() -> Div {
     div().flex().items_center().gap(px(9.))
+}
+/// The top of each issue in the graph, and the height of all of them.
+fn graph_rows(rows: &[Row]) -> (HashMap<Id, f32>, f32) {
+    let mut ys = HashMap::new();
+    let mut leaf = 0.;
+    for r in rows {
+        if !rows.iter().any(|a| a.parent == r.id) {
+            ys.insert(r.id, leaf + 11.);
+            leaf += 67.;
+        }
+    }
+    for r in rows.iter().rev() {
+        let kids = rows
+            .iter()
+            .filter(|a| a.parent == r.id)
+            .map(|a| ys[&a.id])
+            .collect::<Vec<f32>>();
+        if !kids.is_empty() {
+            ys.insert(r.id, (kids[0] + kids[kids.len() - 1]) / 2.);
+        }
+    }
+    (ys, leaf)
 }
 fn text(t: impl Into<SharedString>, c: u32, s: f32) -> Div {
     div().text_color(rgb(c)).text_size(px(s)).child(t.into())
@@ -136,7 +162,7 @@ impl Desk {
                 s.cancel_follow();
                 s.notice = None;
                 s.page.search(query);
-                s.body_scroll.set_offset(Point::default());
+                s.scroll_body(Point::default());
                 s.refresh(None);
                 s.reveal_selection();
                 s.reveal_node = true;
@@ -170,6 +196,7 @@ impl Desk {
             tabs,
             notice: None,
             body_scroll: ScrollHandle::new(),
+            body_waits: None,
             saved: HashMap::new(),
             list: ListState::new(rows.len(), ListAlignment::Top, px(250.)),
             pan: ScrollHandle::new(),
@@ -202,9 +229,15 @@ impl Desk {
             page: self.page.clone(),
             top: self.list.logical_scroll_top(),
             pan: self.pan.offset(),
-            body: self.body_scroll.offset(),
+            body: self.body_waits.unwrap_or(self.body_scroll.offset()),
             graph: self.graph,
         }
+    }
+    /// Scrolls the open details. If their text isn't there yet, they go to `offset` once it is.
+    fn scroll_body(&mut self, offset: Point<Pixels>) {
+        let opened = self.page.opened.map(|id| self.page.issue(id).body);
+        self.body_waits = matches!(opened, Some(Description::NotSaved)).then_some(offset);
+        self.body_scroll.set_offset(offset);
     }
     fn navigate(&mut self, action: DeskAction) -> Result<ListOffset, &'static str> {
         use DeskAction::*;
@@ -250,7 +283,7 @@ impl Desk {
         self.page = next.page;
         self.graph = next.graph;
         self.pan.set_offset(next.pan);
-        self.body_scroll.set_offset(next.body);
+        self.scroll_body(next.body);
         Ok(top)
     }
 
@@ -363,8 +396,7 @@ impl Desk {
                 reveal = true;
             }
             ResetFilters => {
-                self.page.query.clear();
-                self.page.reconcile();
+                self.page.clear_search();
                 top = None;
                 reveal = true;
             }
@@ -374,7 +406,7 @@ impl Desk {
             }
             Close => self.page.opened = None,
             Move(n) => {
-                self.page.selected = n;
+                self.page.choose(n);
                 reveal = true
             }
             Fold(n) => self.page.fold(n),
@@ -389,9 +421,8 @@ impl Desk {
                 top = None
             }
             Links => {
-                self.page.links = !self.page.links;
                 let previous = self.page.selected;
-                self.page.reconcile();
+                self.page.show_links(!self.page.links);
                 reveal = self.page.selected != previous;
             }
             Graph(g) => {
@@ -417,7 +448,7 @@ impl Desk {
         }
         if opened != self.page.opened && !matches!(a, Tab(_) | Jump(_) | Back | Forward | CloseTab)
         {
-            self.body_scroll.set_offset(Point::default());
+            self.scroll_body(Point::default());
         }
         if self.input.read(cx).value().as_ref() != self.page.query.as_str() {
             self.input
@@ -538,6 +569,11 @@ impl Desk {
         let (mut description, role) = match i.body {
             Description::Loading => ("Loading description…".to_owned(), Role::Status),
             Description::Unavailable => ("Description unavailable".to_owned(), Role::Alert),
+            Description::NotSaved => (
+                "This computer keeps no descriptions or comments. They appear once the tree updates."
+                    .to_owned(),
+                Role::Paragraph,
+            ),
             Description::Text(t) | Description::Rich(t) if t.trim().is_empty() => {
                 ("No description".to_owned(), Role::Paragraph)
             }
@@ -716,25 +752,7 @@ impl Desk {
         let width = (f32::from(w.viewport_size().width) - 26.)
             .max(cols as f32 * if self.trial.connected() { 230. } else { 190. });
         let step = width / cols as f32;
-        let mut ys = HashMap::new();
-        let mut leaf = 0.;
-        for r in &self.rows {
-            if !self.rows.iter().any(|a| a.parent == r.id) {
-                ys.insert(r.id, leaf + 11.);
-                leaf += 67.;
-            }
-        }
-        for r in self.rows.iter().rev() {
-            let kids = self
-                .rows
-                .iter()
-                .filter(|a| a.parent == r.id)
-                .map(|a| ys[&a.id])
-                .collect::<Vec<f32>>();
-            if !kids.is_empty() {
-                ys.insert(r.id, (kids[0] + kids[kids.len() - 1]) / 2.);
-            }
-        }
+        let (ys, leaf) = graph_rows(&self.rows);
         let mut map = div()
             .relative()
             .w(px(width))
@@ -1174,8 +1192,16 @@ impl Render for Desk {
                     ),
             )
         }
-        let notice = self
-            .notice
+        let lost = self.page.lost();
+        // What just happened may be why the issue is hidden, so both are said.
+        let both = self.notice.zip(lost.as_deref()).map(|(said, lost)| {
+            let stop = if said.ends_with(char::is_alphanumeric) { "." } else { "" };
+            format!("{said}{stop} {lost}")
+        });
+        let notice = both
+            .as_deref()
+            .or(self.notice)
+            .or(lost.as_deref())
             .or(self.trial.stale)
             .or_else(|| match self.page.completeness() {
                 Completeness::Complete => None,
@@ -1190,6 +1216,8 @@ impl Render for Desk {
         } else {
             "↑ ↓ Select    ↵ Details    ← → Branch    / Find    G View    O Follow    S Status    L Links"
         };
+        #[cfg(feature = "pilot")]
+        let panel = panel.children(self.freshness_strip());
         panel
             .child(self.trial_footer(compact, hint, notice, cx))
             .into_any_element()

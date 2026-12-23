@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handle } from './account-reader.mjs';
+import { handle, Memory } from './account-reader.mjs';
 const account = {
   provider: 'github',
   repositories: ['owner/repo'],
   token: 'secret',
 };
-const response = (data, status = 200) =>
-  new Response(JSON.stringify(data), { status });
+const response = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers });
 test('verifies identity and selected repository access', async () => {
   const urls = [];
   const result = await handle(
@@ -44,7 +44,6 @@ test('sanitizes transport and provider failures', async () => {
     [401, 'expired'],
     [403, 'denied'],
     [404, 'denied'],
-    [429, 'limited'],
     [500, 'offline'],
   ]) {
     assert.deepEqual(
@@ -82,6 +81,159 @@ test('classic Jira identity uses fixed site and credentials', async () => {
     },
   );
   assert.deepEqual(result, { ok: true, data: { id: '123', label: 'Person' } });
+});
+
+test('a rate limit says when the provider allows the next read', async () => {
+  const now = Date.parse('2026-12-23T10:00:00Z');
+  const date = 'Wed, 23 Dec 2026 10:02:00 GMT';
+  const reset = String(now / 1000 + 600);
+  // The provider's own clock, when this computer's is behind or ahead.
+  const later = 'Wed, 23 Dec 2026 10:05:00 GMT';
+  const hourEarlier = 'Wed, 23 Dec 2026 09:00:00 GMT';
+  const spent = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset };
+  const github = {
+    action: 'github',
+    account,
+    path: '/repos/owner/repo/issues/1',
+  };
+  const jira = { action: 'jira', account: jiraAccount, key: 'A-1' };
+  for (const [request, status, headers, body, wait] of [
+    [github, 429, { 'retry-after': '90' }, {}, 90_000],
+    [jira, 429, { 'retry-after': '90' }, {}, 90_000],
+    [jira, 429, { 'retry-after': '7200' }, {}, 7_200_000],
+    [jira, 429, { 'retry-after': date }, {}, 120_000],
+    [jira, 429, { 'retry-after': date, date: hourEarlier }, {}, 3_600_000],
+    [github, 403, { ...spent, date: later }, {}, 300_000],
+    [github, 403, { ...spent, date: 'soon' }, {}, 600_000],
+    [github, 403, { ...spent, date: hourEarlier }, {}, 3_600_000],
+    [jira, 429, {}, {}, null],
+    [jira, 429, { 'retry-after': 'soon' }, {}, null],
+    [jira, 429, { 'retry-after': '-5' }, {}, null],
+    [jira, 429, { 'retry-after': 'Wed, 23 Dec 2020 10:00:00 GMT' }, {}, null],
+    [github, 403, spent, {}, 600_000],
+    [github, 403, { 'x-ratelimit-remaining': '0' }, {}, null],
+    [
+      github,
+      403,
+      { 'x-ratelimit-remaining': '7', 'x-ratelimit-reset': reset },
+      { message: 'You have exceeded a secondary rate limit.' },
+      null,
+    ],
+  ]) {
+    assert.deepEqual(
+      await handle(
+        request,
+        async () => response(body, status, headers),
+        new Memory(),
+        () => now,
+      ),
+      { ok: false, error: 'limited', pause: { wait } },
+      JSON.stringify([request.action, status, headers]),
+    );
+  }
+});
+test('an unchanged GitHub answer is asked for by its tag and served from memory', async () => {
+  const memory = new Memory();
+  const sent = [];
+  const read = (who = account) =>
+    handle(
+      { action: 'github', account: who, path: '/repos/owner/repo/issues/1' },
+      async (url, init) => {
+        sent.push(init.headers['If-None-Match']);
+        return init.headers['If-None-Match']
+          ? new Response(null, { status: 304 })
+          : response({ title: 'Same' }, 200, { etag: '"one"' });
+      },
+      memory,
+    );
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await read(), { ok: true, data: { title: 'Same' } });
+  assert.deepEqual(sent, [undefined, '"one"']);
+  await read({ ...account, token: 'another' });
+  assert.equal(sent[2], undefined);
+  memory.keep('large', '"two"', 'x'.repeat(33 * 1024 * 1024));
+  await read({ ...account, token: 'another' });
+  assert.equal(sent[3], undefined);
+});
+const jiraTree = (issues, comments) => async (url) => {
+  const { pathname, searchParams } = new URL(url);
+  const found = /issue\/([^/]+)(\/comment)?$/.exec(pathname);
+  if (found?.[2]) return comments(found[1]);
+  const issue = ([key, updated], i) => ({
+    id: String(i + 1),
+    key,
+    fields: {
+      summary: key,
+      updated,
+      status: { name: 'Open', statusCategory: { key: 'new' } },
+      parent: i ? { key: 'A-1' } : null,
+      issuetype: { name: 'Task' },
+      issuelinks: [],
+    },
+  });
+  const all = Object.entries(issues).map(issue);
+  if (found) return response(all[0]);
+  const root = searchParams.get('jql').startsWith('parent in ("A-1")');
+  return response({ issues: root ? all.slice(1) : [], isLast: true });
+};
+const comment = (text) =>
+  response({
+    startAt: 0,
+    total: 1,
+    comments: [{ author: { displayName: 'P' }, created: '', body: text }],
+  });
+test('Jira comments are read again when their issue changed, and a few in turn', async () => {
+  const issues = {};
+  for (let i = 1; i <= 12; i++) issues['A-' + i] = 'monday';
+  const memory = new Memory();
+  const read = async () => {
+    const asked = [];
+    const result = await handle(
+      { action: 'jira', account: jiraAccount, key: 'A-1' },
+      jiraTree(issues, (key) => {
+        asked.push(key);
+        return comment('Hello');
+      }),
+      memory,
+    );
+    assert.equal(result.ok, true);
+    assert.ok(
+      result.data.every(
+        (i) => !i.commentsIncomplete && i.comments.length === 1,
+      ),
+    );
+    return asked;
+  };
+  assert.equal((await read()).length, 12);
+  assert.deepEqual(await read(), ['A-1', 'A-2', 'A-3', 'A-4', 'A-5']);
+  issues['A-12'] = 'tuesday';
+  assert.deepEqual(await read(), ['A-6', 'A-7', 'A-8', 'A-9', 'A-10', 'A-12']);
+});
+test('a Jira limit during comments keeps the tree and stops asking', async () => {
+  const issues = { 'A-1': 'monday', 'A-2': 'monday' };
+  const memory = new Memory();
+  const read = (comments) =>
+    handle(
+      { action: 'jira', account: jiraAccount, key: 'A-1' },
+      jiraTree(issues, comments),
+      memory,
+    );
+  await read(() => comment('Hello'));
+  issues['A-2'] = 'tuesday';
+  let asked = 0;
+  const result = await read(() => {
+    asked++;
+    return response({}, 429, { 'retry-after': 'soon' });
+  });
+  assert.equal(asked, 1);
+  assert.deepEqual(result.pause, { wait: null });
+  assert.deepEqual(
+    result.data.map((i) => [i.comments.length, i.commentsIncomplete]),
+    [
+      [1, false],
+      [1, true],
+    ],
+  );
 });
 
 const jiraAccount = {
