@@ -429,7 +429,13 @@ impl Accounts {
             .flex_col()
             .gap(px(8.));
         if self.tasks.is_empty() {
-            list = list.child(label("No unfinished issues"));
+            let message = "No unfinished issues";
+            list = list.child(
+                label(message)
+                    .id("no-tasks")
+                    .role(Role::Status)
+                    .aria_label(message),
+            );
         }
         for (index, t) in self.tasks.iter().enumerate() {
             let selected = index == self.task_selected;
@@ -444,6 +450,7 @@ impl Accounts {
                     Action::Task(index),
                     cx,
                 )
+                .aria_label(t.label.clone())
                 .aria_selected(selected)
                 .when(selected, |d| d.aria_active_descendant())
                 .w_full()

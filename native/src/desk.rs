@@ -337,7 +337,7 @@ impl Desk {
             self.tasks = if self.tasks.is_some() {
                 None
             } else {
-                Some(tasks::Tasks::new(&self.page))
+                Some(tasks::Tasks::new(&self.page, self.focus.clone()))
             };
             self.focus.focus(w, cx);
             cx.notify();

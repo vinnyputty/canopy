@@ -1145,9 +1145,7 @@ mod tests {
             }
             v.simulate_keystrokes("escape");
             let restored = tree(&mut v);
-            let selected = |t: &Value| {
-                t["nodes"][t["active_descendant_focus"].as_str().unwrap()]["aria"]["label"].clone()
-            };
+            let selected = |t: &Value| focused(t)["label"].clone();
             assert_eq!(selected(&before), selected(&restored));
             if !keys.is_empty() {
                 v.simulate_keystrokes(keys.split_once(' ').unwrap().0);
@@ -1270,7 +1268,7 @@ mod tests {
             node(&tree(&mut v), "Button", "Reset filters");
             v.simulate_keystrokes("n");
             let tasks = tree(&mut v);
-            node(&tasks, "ListBox", "Next tasks");
+            node(&tasks, "ListBox", "Unfinished issues");
             let active = node(&tasks, "ListBoxOption", "#419 ");
             assert_eq!(active["selected"], true);
             assert!(

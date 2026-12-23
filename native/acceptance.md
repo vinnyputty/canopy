@@ -82,9 +82,9 @@ The 18 replay screenshots matched the earlier build pixel for pixel on macOS arm
 
 On December 23, 2026, we changed both panels to report their selected row as focused. The offscreen tests read GPUI’s accessibility tree and passed for these cases:
 
-- **Next tasks inside a tree.** Focus starts on the selected task and follows Up and Down. With no unfinished issues, it stays on the panel, named “Next tasks”.
+- **Next tasks inside a tree.** Focus starts on the selected task and follows Up and Down. With no unfinished issues, it stays on the panel, named “Next tasks”. The selected task keeps focus when you scroll it out of view.
 - **Next tasks from Accounts.** Focus follows Down and End through 200 tasks.
-- **Accounts.** The selected account has focus when you return to the list. While you type an issue key, focus stays in that field.
+- **Accounts.** The selected account has focus when you cancel back to the list. Up and Down move between accounts and scroll the selected one into view. Enter moves to that account’s issue field. While you type there, focus stays in the field and Enter opens the issue.
 
 We haven’t confirmed this on the Mac desktop because the screen was locked. Still to check there: `AXFocused` changes from 0 to 1 on the selected row, it follows the arrow keys, and VoiceOver reads each Next tasks row aloud.
 
