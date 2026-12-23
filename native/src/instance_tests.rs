@@ -251,12 +251,8 @@ fn a_stopped_copy_is_reported_and_ignores_the_late_request() {
         answered(launch(&profile, &launched(&["now"]), PATIENCE)),
         Answer::Shown
     );
-    // Requests arrive in order. macOS may drop the late one before the copy can look at it.
-    let mut said = copy.said();
-    while said == "ignored late" {
-        said = copy.said();
-    }
-    assert_eq!(said, "asked now");
+    assert_eq!(copy.said(), "ignored late");
+    assert_eq!(copy.said(), "asked now");
 }
 
 #[test]
@@ -271,6 +267,17 @@ fn a_request_knows_when_its_launch_gave_up() {
     let mut request = Request::read(running).unwrap();
     assert!(!request.waiting());
     request.answer(Answer::Shown);
+}
+
+#[test]
+fn an_answer_is_read_after_the_running_copy_hangs_up() {
+    for (sent, expected) in [("shown\n", Some(&b"shown"[..])), ("sho", None), ("", None)] {
+        let (mut running, mut launch) = UnixStream::pair().unwrap();
+        running.write_all(sent.as_bytes()).unwrap();
+        drop(running);
+        let line = read_line(&mut launch, 64, Instant::now() + PATIENCE);
+        assert_eq!(line.as_deref(), expected, "{sent:?}");
+    }
 }
 
 #[test]
