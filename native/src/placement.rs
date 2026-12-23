@@ -30,6 +30,8 @@ pub struct Placement {
     saved: Option<Place>,
     /// Where the window opened, for one that is maximized before its place is first saved.
     opened: Option<Bounds<Pixels>>,
+    /// macOS measures a window with its title bar and opens one by the size of its content.
+    title_bar: Pixels,
 }
 
 /// Moves and shrinks the window until all of it is inside `area`.
@@ -56,6 +58,7 @@ impl Placement {
             profile: profile.clone(),
             saved,
             opened: None,
+            title_bar: px(0.),
         }
     }
 
@@ -80,11 +83,20 @@ impl Placement {
 
     /// Notes where a new window is, before anyone can maximize it.
     pub fn opened(&mut self, w: &Window) {
+        if cfg!(target_os = "macos") {
+            let outer = w.inner_window_bounds().get_bounds().size.height;
+            self.title_bar = (outer - w.viewport_size().height).max(px(0.));
+        }
         if let WindowBounds::Windowed(bounds) = w.inner_window_bounds()
             && !w.is_maximized()
         {
-            self.opened = Some(bounds);
+            self.opened = Some(self.content(bounds));
         }
+    }
+
+    fn content(&self, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        bounds.size.height -= self.title_bar;
+        bounds
     }
 
     /// Asks for what a new window could not be given yet.
@@ -120,7 +132,7 @@ impl Placement {
                 None => return,
             }
         } else {
-            bounds
+            self.content(bounds)
         };
         let place = Place {
             display,
