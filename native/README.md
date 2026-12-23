@@ -108,7 +108,7 @@ When you return to Accounts or quit normally, the pilot saves issue references, 
 
 Live editing requires a saved account on macOS.
 
-**Save changes the issue on GitHub or Jira.** Use a saved account with permission to edit that issue. Choose **Enable edits** on a tree issue, check the account and scope, then choose **Enable** or **Cancel**. Press E or choose **Edit**. Compare the original with the new title or summary before choosing **Save**. Enter submits the form. Escape cancels. Returning to Accounts or quitting turns off editing.
+**Save changes the issue on GitHub or Jira.** Use a saved account with permission to edit that issue. Choose **Enable edits** on a tree issue, check the account and scope, then choose **Enable** or **Cancel**. Press E or choose **Edit**. Compare the original with the new title or summary before choosing **Save**. Spaces at the start and end are removed when you save. Enter submits the form. Escape cancels. Returning to Accounts or quitting turns off editing.
 
 If access is denied, use **Reconnect** with a token that can edit the issue. If the provider value changed, the pilot keeps your draft and shows the current value. **Check** reads the issue again after an uncertain save. **Retry** submits again after checking the original value. See [editing and recovery](editing.md) for the limits of conflict detection.
 
@@ -203,8 +203,8 @@ Like [Electron’s Jira reader](../docs/jira.md), the trial follows parent relat
 
 1. Connect to **GitHub trial** or **Jira trial**. Both start read-only. Select a regular issue in Outline or Graph. If you’re on a linked row, follow it to its owning tree first.
 2. Choose **Enable trial edits** or press E. **Cancel** leaves the trial read-only. **Enable** allows edits until you disconnect.
-3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value.
-4. Escape or **Cancel** closes an unchanged field. If you changed the text, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
+3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change and removes spaces at the start and end. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value.
+4. Escape or **Cancel** closes the field if saving would change nothing, such as when you only added spaces at the start or end. Otherwise, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
 5. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
 
 The local sample, linked rows and incomplete or stale trees have no edit control. Refresh a stale trial or reconnect after access expires. The [editing and authoring decisions](editing.md) cover simulated errors, safe retries and work that stays on the provider website.
@@ -268,6 +268,6 @@ The accessibility test inspects GPUI’s rendered tree, including the active row
 
 ## Toolkit scope
 
-GPUI Kit 0.13.0 supplies the application, theme, assets and search input. Its tree delegates to `gpui-base`’s `uniform_list`. Opening a body changes one row’s height, so the outline uses GPUI’s variable-height list. The graph and fixture actions are local to the sample.
+GPUI Kit 1.1.0 supplies the application, theme, assets and search input. Its tree delegates to `gpui-base`’s `uniform_list`. Opening a body changes one row’s height, so the outline uses GPUI’s variable-height list. The graph and fixture actions are local to the sample.
 
-The lockfile pins the pre-release GPUI backend (`gpui-pre` 0.3.16). The Kit, component, assets and backend crate manifests declare Apache-2.0. Before distributing anything, review platform support, transitive dependencies, bundled asset licenses and required notices.
+The lockfile pins the official GPUI release (`gpui` 0.3.0). The Kit, component, assets and backend crate manifests declare Apache-2.0. Before distributing anything, review platform support, transitive dependencies, bundled asset licenses and required notices.

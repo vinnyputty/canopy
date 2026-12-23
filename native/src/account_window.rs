@@ -96,6 +96,10 @@ fn input(
     })
 }
 
+fn without_whitespace(value: &str) -> String {
+    value.split_whitespace().collect()
+}
+
 impl Accounts {
     fn empty(w: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
@@ -393,7 +397,7 @@ impl Accounts {
                 let verify = self.services.verify;
                 let field = |e: &Entity<InputState>| e.read(cx).value().trim().to_string();
                 let scope = field(&self.scope);
-                let token = field(&self.token);
+                let token = without_whitespace(&self.token.read(cx).value());
                 let credentials = if jira {
                     Credentials {
                         provider: "jira".into(),
@@ -452,7 +456,7 @@ impl Accounts {
             }
             Open => {
                 let Some(i) = self.selected else { return };
-                let issue = self.root.read(cx).value().to_string();
+                let issue = without_whitespace(&self.root.read(cx).value());
                 self.open_workspace(i, Some((issue, None)), w, cx);
             }
         }
@@ -785,7 +789,8 @@ impl Render for Accounts {
 mod tests {
     use super::{Account, Accounts, Action, Check, Credentials, Page, Provider, Services, Session};
     use gpui_kit::{
-        AppContext, Context, TestAppContext, VisualTestContext, Window, base::Root, px, size,
+        AppContext, ClipboardItem, Context, TestAppContext, VisualTestContext, Window, base::Root, px,
+        size,
     };
     fn fake_account(credentials: Credentials) -> Check<Account> {
         credentials.validate()?;
@@ -927,5 +932,72 @@ mod tests {
         let remaining = act!(Action::Confirm(0));
         assert!(remaining.contains("owner/repo"));
         assert!(!remaining.contains("example.atlassian.net"));
+    }
+
+    #[gpui_kit::test]
+    fn wrapped_paste_reaches_provider_without_whitespace(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut view = None;
+        let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+            let accounts = cx.new(|cx| {
+                let mut s = Accounts::empty(w, cx);
+                s.services = Services {
+                    load: || panic!("unexpected load"),
+                    save: |_| panic!("unexpected save"),
+                    verify: |credentials| {
+                        assert_eq!(credentials.token, "synthetic-token");
+                        fake_account(credentials)
+                    },
+                    open: |_, issue| {
+                        assert_eq!(issue, "owner/repo#419");
+                        Ok((
+                            Session::new(|| panic!("unexpected request")),
+                            Provider::Github,
+                            Page::new(419),
+                        ))
+                    },
+                };
+                s
+            });
+            view = Some(accounts.clone());
+            Root::new(accounts, w, cx)
+        });
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        let view = view.unwrap();
+        v.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                s.act(Action::Add(false), w, cx);
+                s.scope.update(cx, |i, cx| i.set_value("owner/repo", w, cx));
+                s.token.update(cx, |i, cx| i.focus(w, cx));
+            })
+        });
+        paste(&mut v, "synthetic-\r\ntoken\n");
+        v.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert_eq!(s.token.read(cx).value().as_ref(), "synthetic- token ");
+                s.act(Action::Temporary, w, cx);
+            })
+        });
+        v.run_until_parked();
+        v.update(|_, cx| assert_eq!(view.read(cx).book.entries.len(), 1));
+        paste(&mut v, "owner/repo\n#419\n");
+        v.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                assert_eq!(s.root.read(cx).value().as_ref(), "owner/repo #419 ");
+                s.act(Action::Open, w, cx);
+            })
+        });
+        v.run_until_parked();
+        v.update(|_, cx| assert!(view.read(cx).tree.is_some()));
+    }
+
+    fn paste(v: &mut VisualTestContext, text: &str) {
+        v.run_until_parked();
+        v.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        v.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        v.simulate_keystrokes("secondary-v");
     }
 }
