@@ -47,10 +47,8 @@ impl Accounts {
             return;
         }
         if self.stopping
-            || matches!(
-                self.leaving,
-                Some(leaving::Leaving::Waiting | leaving::Leaving::Approved)
-            )
+            || self.leaves()
+            || self.leaving == Some(leaving::Leaving::Waiting)
         {
             request.answer(Answer::Closing);
             return;
@@ -218,7 +216,8 @@ impl Accounts {
             if open.is_some() && tree.update(cx, |t, cx| t.show(&root, &goal, None, w, cx)) {
                 return Some(true);
             }
-            let (read, saves) = (root.clone(), tree.read(cx).saves());
+            self.keep_titles(cx);
+            let (read, began) = (root.clone(), Turn::next());
             self.run(
                 w,
                 cx,
@@ -231,8 +230,9 @@ impl Accounts {
                     if s.postponed(cx) {
                         return;
                     }
-                    // The answer may be older than a title that was just saved.
-                    if tree.read(cx).saves() != saves {
+                    // A title was saved or the tree was updated in the meantime, so look again.
+                    s.keep_titles(cx);
+                    if s.refreshing.as_ref().is_some_and(|r| r.is_newer(&root, began)) {
                         s.commands.postpone();
                         return;
                     }
@@ -240,10 +240,9 @@ impl Accounts {
                         && result.is_ok_and(|opened| {
                             let page = opened.page;
                             if opened.saved.is_none() {
-                                s.accept(&tree, &root.to_ascii_lowercase(), &page, true, cx);
-                            }
-                            if let (Some(r), Some(saved)) = (&mut s.refreshing, opened.saved) {
-                                r.expect_saved(&root, saved);
+                                s.accept(&tree, &root, &page, opened.turn, true, cx);
+                            } else if let Some(r) = &mut s.refreshing {
+                                r.expect(&root, opened.saved, opened.turn);
                             }
                             tree.update(cx, |t, cx| t.show(&root, &goal, Some(page), w, cx))
                         });

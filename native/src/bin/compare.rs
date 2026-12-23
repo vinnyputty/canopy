@@ -77,8 +77,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timing = std::env::args().nth(1).as_deref() == Some("time");
     let mut results: Vec<Value> = vec![];
     for query in data.queries {
-        page.query = query;
-        page.links = false;
+        page.search(query);
+        page.show_links(false);
         if timing {
             black_box(page.rows());
             let mut samples = vec![];
@@ -99,8 +99,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if !links.is_empty() && !timing {
-        page.links = true;
-        page.query.clear();
+        page.show_links(true);
+        page.clear_search();
         let mut edges = vec![];
         for row in page.rows().into_iter().filter(|row| row.relation.is_some()) {
             edges.push((

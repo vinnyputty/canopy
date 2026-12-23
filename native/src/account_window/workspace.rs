@@ -213,6 +213,7 @@ pub(super) struct Opened {
     pub(super) page: Page,
     /// When the provider sent it, if it was read from this computer's disk.
     pub(super) saved: Option<SystemTime>,
+    pub(super) turn: Turn,
     session: Option<(Session, Provider)>,
 }
 
@@ -225,10 +226,12 @@ pub(super) struct Source {
 
 impl Source {
     pub(super) fn read(&self, a: &Account, root: &str) -> Check<Opened> {
+        let turn = Turn::next();
         let (session, provider, page) = (self.services.open)(a, root)?;
         Ok(Opened {
             page,
             saved: None,
+            turn,
             session: Some((session, provider)),
         })
     }
@@ -237,6 +240,7 @@ impl Source {
         Some(Opened {
             page,
             saved: Some(saved),
+            turn: Turn::default(),
             session: None,
         })
     }
@@ -267,17 +271,25 @@ struct Found {
     old: bool,
 }
 
-fn tasks(roots: Vec<(usize, Account, Vec<String>)>, source: &Source, now: SystemTime) -> Found {
+/// The saved roots of one account, and leave to save their trees.
+struct Roots {
+    account: usize,
+    a: Account,
+    permit: Option<Permit>,
+    keys: Vec<String>,
+}
+
+fn tasks(roots: Vec<Roots>, source: &Source, now: SystemTime) -> Found {
     let mut found = Found::default();
-    for (account, a, keys) in roots {
-        let permit = source.trees.permit(&a);
+    for roots in roots {
+        let (account, a, permit, keys) = (roots.account, roots.a, roots.permit, roots.keys);
         for root in keys {
             let page = match source.read(&a, &root) {
                 Ok(opened) => {
                     if let Some(permit) = &permit
                         && opened.page.completeness() == crate::model::Completeness::Complete
                     {
-                        let _ = source.trees.put(permit, &opened.page, now, true);
+                        let _ = source.trees.put(permit, &opened.page, opened.turn, now, true);
                     }
                     opened.page
                 }
@@ -516,12 +528,11 @@ impl Accounts {
         // Following a link must not wait for a refresh, so it has a session of its own.
         let session = (self.services.connect)(&account, &root)
             .map_or_else(|_| loaded.session.clone(), |(session, _)| session);
-        let saved: Vec<_> = loaded
+        let opened: Vec<_> = loaded
             .tabs
             .iter()
-            .filter_map(|tab| {
-                let page = &tab.opened.page;
-                Some((page.issue(page.root).key, tab.opened.saved?))
+            .map(|Tab { opened, .. }| {
+                (opened.page.root_key().to_owned(), opened.saved, opened.turn)
             })
             .collect();
         let tree = cx.new(|cx| {
@@ -546,8 +557,8 @@ impl Accounts {
         .detach();
         let mut refreshing =
             refreshing::Refreshing::new(&tree, account, loaded.session, &self.trees, w, cx);
-        for (root, loaded) in saved {
-            refreshing.expect_saved(&root, loaded);
+        for (root, saved, turn) in opened {
+            refreshing.expect(&root, saved, turn);
         }
         refreshing.expect_missing(loaded.failed, self.now(cx));
         self.refreshing = Some(refreshing);
@@ -654,7 +665,13 @@ impl Accounts {
                     .filter(|key| seen.insert(key.to_lowercase()))
                     .cloned()
                     .collect();
-                roots.push((i, a.clone(), keys))
+                roots.push(Roots {
+                    account: i,
+                    a: a.clone(),
+                    // Taken here, because the account may be gone when its turn comes.
+                    permit: self.trees.permit(a),
+                    keys,
+                })
             }
         }
         let (source, now) = (self.source(), self.now(cx));

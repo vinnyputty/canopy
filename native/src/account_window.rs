@@ -15,7 +15,7 @@ use crate::{
     pilot::Session,
     placement::Placement,
     profile::Profile,
-    saved_trees::SavedTrees,
+    saved_trees::{Permit, SavedTrees, Turn},
 };
 use gpui_kit::{
     component::input::{Input, InputState},
@@ -96,6 +96,7 @@ pub struct Accounts {
     profile: Profile,
     store: workspace::Store,
     trees: SavedTrees,
+    saves: refreshing::Saves,
     refreshing: Option<refreshing::Refreshing>,
     /// Saved tabs whose trees could not be shown yet.
     missing: Vec<crate::desk::position::Position>,
@@ -170,11 +171,15 @@ fn without(shown: Option<&'static str>, message: &str) -> Option<&'static str> {
     (!rest.is_empty()).then(|| crate::live::intern_name(&rest.join(" ")))
 }
 
+const TREES_GONE: &str = "This account is still connected, but its issue trees saved on this computer were removed. They're saved again when you next open them.";
+
 impl Accounts {
     fn empty(profile: Profile, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let trees = SavedTrees::new(&profile);
         Self {
             store: workspace::Store::new(&profile),
-            trees: SavedTrees::new(&profile),
+            saves: refreshing::Saves::new(&trees, cx),
+            trees,
             refreshing: None,
             profile,
             missing: vec![],
@@ -407,29 +412,35 @@ impl Accounts {
                 // An account without its trees only has to load them again. Trees without their
                 // account would stay for good.
                 let trees_left = forget.and_then(|a| trees.disconnect(&a).err());
-                Ok((save(book, &profile)?, trees_left))
+                Ok((crate::live::guarded(|| save(book, &profile)), trees_left))
             },
-            move |s, result, w, cx| match result {
-                Ok((b, trees_left)) => {
-                    s.book = b;
-                    if let Some(a) = removed
-                        && let Err(e) = s.store.put(&a, None)
-                    {
-                        s.problem = also(
-                            Some("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."),
-                            e,
-                        );
+            move |s, result, w, cx| {
+                let (saved, trees_left) = result.unwrap_or_else(|e| (Err(e), None));
+                let b = match saved {
+                    Ok(b) => b,
+                    Err(e) => {
+                        s.screen = Screen::SaveFailed;
+                        s.fallback = fallback;
+                        s.problem = Some(e);
+                        if removed.is_some() {
+                            s.problem = also(s.problem, trees_left.unwrap_or(TREES_GONE));
+                        }
+                        return;
                     }
-                    if let Some(e) = trees_left {
-                        s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
-                    }
-                    s.select(index, w, cx)
+                };
+                s.book = b;
+                if let Some(a) = removed
+                    && let Err(e) = s.store.put(&a, None)
+                {
+                    s.problem = also(
+                        Some("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."),
+                        e,
+                    );
                 }
-                Err(e) => {
-                    s.screen = Screen::SaveFailed;
-                    s.fallback = fallback;
-                    s.problem = Some(e);
+                if let Some(e) = trees_left {
+                    s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
                 }
+                s.select(index, w, cx)
             },
         );
     }

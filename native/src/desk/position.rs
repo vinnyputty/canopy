@@ -3,8 +3,23 @@ use super::*;
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct Occurrence {
     key: String,
+    /// The provider's own ID, which the issue keeps when its key changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     parent: String,
     relation: Option<String>,
+}
+
+impl Occurrence {
+    /// An issue has one row of its own, wherever it moves. A linked row belongs to its parent.
+    fn is_same(&self, other: &Self) -> bool {
+        let same = match (&self.id, &other.id) {
+            (Some(id), Some(other)) => id == other,
+            _ => self.key == other.key,
+        };
+        same && self.relation == other.relation
+            && (self.relation.is_none() || self.parent == other.parent)
+    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -25,16 +40,16 @@ pub(crate) struct Position {
 }
 
 fn occurrences(page: &Page) -> Vec<(Id, Occurrence)> {
-    let mut all = page.clone();
-    all.query.clear();
-    all.folded.clear();
-    all.rows()
+    page.whole()
+        .rows()
         .into_iter()
         .map(|row| {
+            let issue = page.issue(row.id);
             (
                 row.id,
                 Occurrence {
-                    key: page.issue(row.id).key.clone(),
+                    key: issue.key,
+                    id: Some(issue.identity.native_id),
                     parent: page.issue(row.parent).key.clone(),
                     relation: row.relation.map(str::to_owned),
                 },
@@ -84,7 +99,23 @@ impl Position {
         Self {
             root: page.issue(page.root).key.clone(),
             query: page.query.clone(),
-            selected: get(page.selected),
+            selected: page.wanted_place().and_then(|(place, key)| {
+                // Its row is gone, but Resume must not take the one that stands in for it.
+                let gone = |id| Occurrence {
+                    key,
+                    id,
+                    parent: String::new(),
+                    relation: None,
+                };
+                match (page.lost(), place) {
+                    (None, _) => get(page.selected),
+                    (_, Place::Issue(_, issue) | Place::Link { target: Ok(issue), .. }) => {
+                        Some(gone(Some(issue.native_id)))
+                    }
+                    (_, Place::Named { native_id, .. }) => Some(gone(native_id)),
+                    (_, Place::Link { target: Err(_), .. }) => Some(gone(None)),
+                }
+            }),
             opened: page.opened.and_then(get),
             folded: page.folded.iter().filter_map(|id| get(*id)).collect(),
             top: page
@@ -100,22 +131,28 @@ impl Position {
         }
     }
     pub(super) fn apply(self, mut page: Page) -> Snapshot {
-        page.links = self.links;
         let identities = occurrences(&page);
-        let resolve = |identity: &Occurrence| {
+        let resolve = |occurrence: &Occurrence| {
             identities
                 .iter()
-                .find(|(_, i)| i == identity)
+                .find(|(_, i)| i.is_same(occurrence))
                 .map(|(id, _)| *id)
         };
-        page.folded = self.folded.iter().filter_map(resolve).collect();
-        page.selected = self
-            .selected
-            .as_ref()
-            .and_then(resolve)
-            .unwrap_or(page.root);
-        page.opened = self.opened.as_ref().and_then(resolve);
-        page.query = self.query;
+        let selected = self.selected.as_ref().and_then(resolve);
+        let gone = self.selected.clone().filter(|_| selected.is_none()).map(|was| {
+            let place = Place::Named {
+                key: was.key.clone(),
+                native_id: was.id,
+            };
+            (place, was.key)
+        });
+        let view = crate::model::View {
+            selected: selected.unwrap_or(page.root),
+            folded: self.folded.iter().filter_map(resolve).collect(),
+            query: self.query,
+            links: self.links,
+        };
+        page.restore(view, self.opened.as_ref().and_then(resolve), gone);
         let task_requested = self.task.is_some();
         if let Some(key) = self.task {
             if let Some((id, _)) = identities
@@ -124,16 +161,6 @@ impl Position {
             {
                 page.reveal(*id);
             }
-        }
-        let visible = page.rows().iter().any(|r| r.id == page.selected);
-        if let Some(was) = self.selected.as_ref().filter(|_| !task_requested) {
-            let exists = resolve(was).is_some();
-            if !exists || !visible {
-                page.lost = Some(crate::model::lost(&was.key, exists));
-            }
-        }
-        if !visible {
-            page.selected = page.rows().first().map_or(page.root, |r| r.id);
         }
         let top_id = if task_requested {
             Some(page.selected)
@@ -187,13 +214,7 @@ impl Goal {
             page.search(query.clone());
             return true;
         }
-        for parent in page.ancestors(id).unwrap_or_default() {
-            page.folded.remove(&parent);
-        }
-        if !page.rows().iter().any(|row| row.id == id) {
-            page.query.clear();
-        }
-        page.choose(id);
+        page.bring_up(id);
         true
     }
 }
@@ -312,8 +333,28 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Desk, Page, Position, base, px, size};
+    use super::{Desk, Occurrence, Page, Position, base, px, size};
     use gpui_kit::{AppContext, TestAppContext};
+
+    #[test]
+    fn an_issue_is_found_by_its_id_or_else_by_its_key() {
+        let issue = |key: &str, id: Option<&str>, parent: &str, relation: Option<&str>| Occurrence {
+            key: key.into(),
+            id: id.map(str::to_owned),
+            parent: parent.into(),
+            relation: relation.map(str::to_owned),
+        };
+        let now = issue("T-2", Some("2"), "T-1", None);
+        assert!(now.is_same(&issue("T-2", None, "T-9", None)));
+        assert!(now.is_same(&issue("OLD-2", Some("2"), "T-9", None)));
+        assert!(!now.is_same(&issue("T-2", Some("3"), "T-1", None)));
+        assert!(!now.is_same(&issue("T-2", Some("2"), "T-1", Some("blocks"))));
+        let link = issue("T-2", Some("2"), "T-1", Some("blocks"));
+        assert!(!link.is_same(&issue("T-2", Some("2"), "T-9", Some("blocks"))));
+        // Files from before the ID was stored can still be read.
+        let old = r#"{"key":"T-2","parent":"T-9","relation":null}"#;
+        assert!(now.is_same(&serde_json::from_str(old).unwrap()));
+    }
 
     #[gpui_kit::test]
     fn position_roundtrip(cx: &mut TestAppContext) {
@@ -340,8 +381,7 @@ mod tests {
                 assert!(desk.graph);
                 desk.restore(Vec::new(), 99, w, cx);
                 assert_eq!(desk.page.root, expected.root);
-                let mut page = Page::new(419);
-                page.folded.clear();
+                let page = Page::new(419).whole();
                 let target = page.rows().last().unwrap().id;
                 let key = page.issue(target).key.clone();
                 let root = page.issue(page.root).key.clone();

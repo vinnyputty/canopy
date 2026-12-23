@@ -221,6 +221,7 @@ impl Desk {
         self.trial.following = true;
         self.notice = Some("Opening linked issue…");
         cx.notify();
+        let turn = crate::saved_trees::Turn::next();
         let read = cx.background_spawn(async move { session.read_target(&target) });
         cx.spawn_in(w, async move |this, cx| {
             let result = read.await;
@@ -230,6 +231,10 @@ impl Desk {
                 }
                 match result {
                     Ok(page) if !s.tabs.contains(&page.root) => {
+                        cx.emit(freshness::Followed {
+                            page: page.clone(),
+                            turn,
+                        });
                         let view = Snapshot {
                             page,
                             top: ListOffset::default(),
@@ -397,7 +402,7 @@ impl Desk {
             }
             self.trial.stale = None;
             self.apply_trial_page(&page);
-            if self.page.lost.is_some() {
+            if self.page.lost().is_some() {
                 self.notice = None;
                 return;
             }
@@ -769,6 +774,6 @@ pub(super) fn large_review_page() -> (Page, serde_json::Value) {
     let mut page =
         Page::from_issues(&issues, &[], crate::model::Completeness::Complete, root).unwrap();
     page.opened = None;
-    page.links = false;
+    page.show_links(false);
     (page, fixture)
 }

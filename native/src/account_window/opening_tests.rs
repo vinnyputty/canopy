@@ -369,3 +369,37 @@ fn a_launch_that_gave_up_changes_nothing(cx: &mut TestAppContext) {
     assert_eq!(harness::said(launch), "shown");
     assert_eq!(app.place(), at("TEAM-10", "TEAM-10"));
 }
+
+#[gpui_kit::test]
+fn a_command_does_not_replace_a_newer_tree(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let reads = std::cell::Cell::new(0);
+    ANSWER.set(Box::new(move |_, _, rows| {
+        reads.set(reads.get() + 1);
+        if reads.get() > 1 {
+            rows[0]["title"] = "Newer".into();
+        }
+        let mut added = rows[1].clone();
+        (added["id"], added["key"]) = ("19".into(), "TEAM-19".into());
+        rows.push(added);
+        Ok(())
+    }));
+    app.update(|s, w, cx| {
+        let command = [handoff::SWITCH.into(), issue("alpha", "TEAM-10", "TEAM-19")];
+        assert!(s.admit(&command, w, cx).is_ok());
+        s.advance(w, cx);
+        // A refresh that began later ends first.
+        let tree = s.tree.clone().unwrap();
+        let mut newer = tree.read(cx).tree("TEAM-10").unwrap().clone();
+        newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
+        s.accept(&tree, "team-10", &newer, crate::saved_trees::Turn::next(), true, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(OPENED.take().len(), 2);
+    assert_eq!(app.place(), at("TEAM-10", "TEAM-19"));
+    let (saved, _) = app
+        .update(|s, _, _| s.trees.clone())
+        .get(&account("alpha"), "TEAM-10")
+        .unwrap();
+    assert_eq!(saved.issue(saved.root).title, "Newer");
+}

@@ -396,8 +396,7 @@ impl Desk {
                 reveal = true;
             }
             ResetFilters => {
-                self.page.query.clear();
-                self.page.reconcile();
+                self.page.clear_search();
                 top = None;
                 reveal = true;
             }
@@ -422,9 +421,8 @@ impl Desk {
                 top = None
             }
             Links => {
-                self.page.links = !self.page.links;
                 let previous = self.page.selected;
-                self.page.reconcile();
+                self.page.show_links(!self.page.links);
                 reveal = self.page.selected != previous;
             }
             Graph(g) => {
@@ -1194,9 +1192,16 @@ impl Render for Desk {
                     ),
             )
         }
-        let notice = self
-            .notice
-            .or(self.page.lost.as_deref())
+        let lost = self.page.lost();
+        // What just happened may be why the issue is hidden, so both are said.
+        let both = self.notice.zip(lost.as_deref()).map(|(said, lost)| {
+            let stop = if said.ends_with(char::is_alphanumeric) { "." } else { "" };
+            format!("{said}{stop} {lost}")
+        });
+        let notice = both
+            .as_deref()
+            .or(self.notice)
+            .or(lost.as_deref())
             .or(self.trial.stale)
             .or_else(|| match self.page.completeness() {
                 Completeness::Complete => None,

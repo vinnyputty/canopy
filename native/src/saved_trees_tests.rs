@@ -67,7 +67,7 @@ impl Disk {
     fn put_titled(&self, root: &str, title: &str, loaded: SystemTime, changed: bool) -> Check<()> {
         let permit = self.trees.permit(&self.account).unwrap();
         let page = page(&self.account, root, title);
-        self.trees.put(&permit, &page, loaded, changed)
+        self.trees.put(&permit, &page, Turn::next(), loaded, changed)
     }
     fn get(&self, root: &str) -> Option<(Page, SystemTime)> {
         self.trees.get(&self.account, root)
@@ -191,8 +191,16 @@ fn unchanged_trees_are_written_again_only_to_keep_their_age_right() {
     assert_eq!(age(), at(0));
     disk.put_titled("TEAM-10", "Harbor", at(300), false).unwrap();
     assert_eq!(age(), at(300));
+    let overtaken = Turn::next();
     disk.put_titled("TEAM-10", "Lantern", at(301), true).unwrap();
     assert_eq!(age(), at(301));
+    // The read that began first ends last, and the clock was moved forward and back.
+    let permit = disk.trees.permit(&disk.account).unwrap();
+    let older = page(&disk.account, "TEAM-10", "Older");
+    disk.trees.put(&permit, &older, overtaken, at(900), true).unwrap();
+    assert_eq!(age(), at(301));
+    disk.put_titled("TEAM-10", "Newer", at(200), true).unwrap();
+    assert_eq!(age(), at(200));
 }
 
 #[test]
@@ -296,13 +304,13 @@ fn disconnecting_deletes_the_account_and_stops_late_saves() {
     disk.trees.disconnect(&one).unwrap();
     assert!(disk.trees.get(&one, "TEAM-10").is_none());
     let tree = page(&one, "TEAM-10", "Harbor");
-    disk.trees.put(&late, &tree, at(9), true).unwrap();
+    disk.trees.put(&late, &tree, Turn::next(), at(9), true).unwrap();
     assert!(disk.trees.get(&one, "TEAM-10").is_none());
     assert_eq!(disk.files().len(), 1);
     assert!(disk.get("TEAM-10").is_some());
     // Connecting it again starts over, and disconnecting what was never saved is fine.
     let again = disk.trees.permit(&one).unwrap();
-    disk.trees.put(&again, &tree, at(10), true).unwrap();
+    disk.trees.put(&again, &tree, Turn::next(), at(10), true).unwrap();
     assert!(disk.trees.get(&one, "TEAM-10").is_some());
     disk.trees.disconnect(&account("three")).unwrap();
 }

@@ -113,7 +113,7 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 - The tree you're looking at updates every 30 seconds while the pilot is in front. It also updates when you come back to the pilot and when the network returns.
 - Other open tabs update after a minute, then less and less often, down to once an hour. The same applies to every tab while another app is in front.
 - Choose **Refresh** at any time. If the tree is already updating, Refresh uses that update and doesn't start another.
-- An update keeps your selection, folds, search, scroll position, focus, open details and history. If the selected issue is gone from the tree or your search now hides it, a message says so. Editing is off until you choose another issue.
+- An update keeps your selection, folds, search, scroll position, focus, open details and history. If the selected issue is gone from the tree or your search now hides it, a message says so. Editing is off until you choose another issue. If the first one comes back before that, the pilot selects it again.
 - Updates wait while you edit a title or summary or while a save is running.
 
 | What you see                                                                                                 | What it means                                                                                                         | What to do                                                                                                                                     |
@@ -126,12 +126,12 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 | `Canopy can't reach GitHub. This tree may be out of date.`                                                   | The network is up but the provider didn't answer.                                                                     | Choose **Retry**, or wait for the next try.                                                                                                    |
 | `This tree couldn't be updated.` and a reason                                                                | The provider answered, but the pilot couldn't use the answer. The tree is from the time shown.                        | Choose **Retry**, or wait for the next try. If it keeps failing, open the issue on the provider's website to check that you still have access. |
 | `TEAM-10 couldn't be opened.` and a reason                                                                   | A tab from your workspace has no saved tree and couldn't be read.                                                     | Use the other tabs. The tab appears when a later try works. If your sign-in expired, choose **Reconnect**.                                     |
-| `TEAM-12 is no longer in this tree. Choose another issue.` or `TEAM-12 is now hidden. Choose another issue.` | An update removed the issue you had selected, or your search no longer matches it.                                    | Select another issue, or clear the search.                                                                                                     |
+| `TEAM-12 is no longer in this tree. Choose another issue.` or `TEAM-12 is now hidden. Choose another issue.` | The issue you selected left the tree, or your search doesn't match it, for example after you saved a new title.       | Select another issue, or choose **Reset filters** to clear the search and get this one back.                                                   |
 | `GitHub asked Canopy to slow down.` `Next update in 4 minutes.`                                              | This account reached the provider's request limit. Other accounts aren't affected.                                    | Wait. Refresh tells you when to try again.                                                                                                     |
 | `Your GitHub sign-in expired or was revoked. Choose Reconnect to update this tree.`                          | The pilot stopped updating this account.                                                                              | Choose **Reconnect** above the tree.                                                                                                           |
 | `Not saved for offline use.` or `Too large to save for offline use.`                                         | The tree on screen is current, but this computer couldn't keep a copy of it. Offline you'd see an older copy or none. | For the first message, check disk space and the folder's permissions.                                                                          |
 
-Jira trees show `Jira` in place of `GitHub`. You can't edit a tree while it's out of date, while you're offline or signed out, or while the provider asks Canopy to slow down. The bottom of the tree then says `Editing is off until this tree updates`. If you were already typing, your text stays. Saving shows `Change was not sent.` with the reason, and **Retry** sends it once you're back online or the wait is over. If your sign-in expired, copy your text before you choose **Reconnect**. Every save still checks the current value with the provider first.
+Jira trees show `Jira` in place of `GitHub`. You can't edit a tree while it's out of date, while you're offline or signed out, or while the provider asks Canopy to slow down. The bottom of the tree then says `Editing is off until this tree updates`. If you were already typing, your text stays. Saving shows `Change was not sent.` with the reason, and **Retry** sends it once you're back online or the wait is over. If an earlier save is unconfirmed, **Check** can't look for it until then either, and says so. If your sign-in expired, copy your text before you choose **Reconnect**. Every save still checks the current value with the provider first.
 
 Trees that you open with a command, such as `bazel run //native:pilot -- github OWNER/REPOSITORY ISSUE`, update only when you choose **Refresh**.
 
@@ -145,7 +145,7 @@ After each successful read the pilot saves the tree, so that it's there the next
 
 **How much.** Up to 32 trees and 16 MB in all, with no tree over 2 MB. The tree you used longest ago goes first.
 
-**How to remove it.** **Disconnect** deletes that account's trees. If it can't, Accounts names the folder to delete. You can also quit the pilot and delete `trees-v1` yourself. The pilot reads the trees again and saves them the next time you open them.
+**How to remove it.** **Disconnect** deletes that account's trees. If it can't, Accounts names the folder to delete. If the trees are gone but the account couldn't be removed, Accounts says that too. The account still works and its trees are saved again when you open them. You can also quit the pilot and delete `trees-v1` yourself. The pilot reads the trees again and saves them the next time you open them.
 
 **Use for this session** and trees that you open with a command save nothing.
 
@@ -189,18 +189,19 @@ Canopy Pilot can't use the folder /Users/you/Library/Application Support/Canopy 
 
 Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl-Q on Linux) all save your tabs first. The pilot asks before it quits in these cases:
 
-| The window says                 | Your choices                                                                 |
-| ------------------------------- | ---------------------------------------------------------------------------- |
-| `Save changes before quitting?` | **Keep editing**, **Discard and quit**, **Save and quit**                    |
-| `Quit without this change?`     | **Keep editing**, **Discard and quit**                                       |
-| `Finishing a save`              | **Keep open**, or wait and the pilot quits on its own                        |
-| `Your tabs aren't saved`        | **Keep open**, **Quit without saving**, and **Try again** if that could help |
+| The window says                 | Your choices                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------- |
+| `Save changes before quitting?` | **Keep editing**, **Discard and quit**, **Save and quit**                         |
+| `Quit without this change?`     | **Keep editing**, **Discard and quit**                                            |
+| `Finishing a save`              | **Keep open**, or wait and the pilot quits on its own                             |
+| `Your tabs aren't saved`        | **Keep open**, **Quit without saving**, and **Try again** if that could help      |
+| `Quitting`                      | None. The pilot is saving issue trees on this computer and quits within 3 seconds |
 
 `Quit without this change?` appears when a title or summary can't be saved, or when an earlier save couldn't be confirmed. Choose **Keep editing**, then **Check**, to see what the provider has.
 
 `Your tabs aren't saved` gives the reason, which stays on screen if you keep the pilot open. **Try again** is missing when the workspace file changed after the pilot read it, because the pilot won't overwrite those changes. You can quit without saving, or keep the pilot open and note which issues you had open.
 
-Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished title or summary without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. When something is lost or unconfirmed, it says so in the terminal:
+Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished title or summary without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. When something is lost or unconfirmed, it says so in the terminal:
 
 ```text
 Canopy Pilot was told to quit. Your unsaved title or summary was lost.

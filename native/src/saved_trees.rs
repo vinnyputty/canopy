@@ -16,7 +16,10 @@ use std::{
     io::{ErrorKind, Read},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -189,6 +192,19 @@ fn folder(text: &str) -> String {
     digest[..12].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Says which of two trees is newer: the one that was asked for later. Saving a title takes a turn
+/// as well. The computer's clock can't tell, because it may be moved back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Turn(u64);
+
+impl Turn {
+    /// To be taken before the read starts.
+    pub fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
 /// Allows saving trees for one account until that account is disconnected.
 #[derive(Clone)]
 pub struct Permit {
@@ -209,6 +225,8 @@ struct Files {
     profile: Profile,
     /// When the tree in each file came from the provider.
     loaded: BTreeMap<PathBuf, SystemTime>,
+    /// The newest tree that was to be saved in each file.
+    newest: BTreeMap<PathBuf, Turn>,
 }
 
 impl SavedTrees {
@@ -216,6 +234,7 @@ impl SavedTrees {
         let files = Files {
             profile: profile.clone(),
             loaded: BTreeMap::new(),
+            newest: BTreeMap::new(),
         };
         Self {
             files: Arc::new(Mutex::new(files)),
@@ -265,11 +284,13 @@ impl SavedTrees {
         Some((page, loaded))
     }
 
-    /// Saves a tree the provider sent at `loaded`. `changed` is false if it equals the last one.
+    /// Saves a tree the provider sent at `loaded`, unless a newer one came first. `changed` is false
+    /// if it equals the last one.
     pub fn put(
         &self,
         permit: &Permit,
         page: &Page,
+        turn: Turn,
         loaded: SystemTime,
         changed: bool,
     ) -> Check<()> {
@@ -278,6 +299,11 @@ impl SavedTrees {
             return Ok(());
         }
         let path = files.path(&permit.account, &page.issue(page.root).key);
+        let newest = files.newest.entry(path.clone()).or_default();
+        if turn < *newest {
+            return Ok(());
+        }
+        *newest = turn;
         // A clock that was moved back makes the last save look later than this one.
         if let Some(saved) = files.loaded.get(&path)
             && !changed

@@ -41,7 +41,7 @@ fn verify(mut load: impl FnMut() -> Check<Page>) -> Check<(usize, usize)> {
     page.search(query.clone());
     check_path(&page)?;
     // Substring search can match a longer issue number first.
-    page.selected = id;
+    page.choose(id);
     let fresh = load()?;
     if page.root != fresh.root {
         return Err("root changed during refresh");

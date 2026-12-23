@@ -7,9 +7,8 @@ fn check_review_order(source: &Page) {
     for (name, root) in [("relay", 400), ("storage", 500)] {
         let mut page = source.clone();
         page.root = root;
-        page.query.clear();
-        page.folded.clear();
-        page.links = false;
+        page = page.whole();
+        page.show_links(false);
         let actual = page
             .rows()
             .iter()

@@ -313,7 +313,12 @@ fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
     assert_eq!(loaded.tabs.len(), 1);
     assert_eq!(loaded.tabs[0].opened.page.root, 400);
     let found = super::tasks(
-        vec![(0, a.clone(), vec!["offline".into(), "other".into()])],
+        vec![super::Roots {
+            account: 0,
+            permit: source.trees.permit(&a),
+            a: a.clone(),
+            keys: vec!["offline".into(), "other".into()],
+        }],
         &source,
         std::time::SystemTime::UNIX_EPOCH,
     );

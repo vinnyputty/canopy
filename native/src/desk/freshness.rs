@@ -1,10 +1,18 @@
 //! Shows how current a live tree is, and takes in newer data without moving the reader.
 
 use super::{position::Position, *};
+use crate::saved_trees::Turn;
 
 /// The person asked for the tree on screen to be read again.
 pub(crate) struct RefreshAsked;
 impl EventEmitter<RefreshAsked> for Desk {}
+
+/// Following a link opened the tree of another root.
+pub(crate) struct Followed {
+    pub(crate) page: Page,
+    pub(crate) turn: Turn,
+}
+impl EventEmitter<Followed> for Desk {}
 
 pub(crate) const UNCHANGED: &str = "Up to date. Nothing changed.";
 pub(crate) const CHANGED: &str = "Updated with changes.";
@@ -86,7 +94,7 @@ impl Desk {
     /// Says how a refresh of `root` that the person asked for went, if they are still looking at it.
     pub(crate) fn announce(&mut self, root: &str, message: &'static str, cx: &mut Context<Self>) {
         if !self.active_root().eq_ignore_ascii_case(root)
-            || ([CHANGED, UNCHANGED].contains(&message) && self.page.lost.is_some())
+            || ([CHANGED, UNCHANGED].contains(&message) && self.page.lost().is_some())
         {
             return;
         }
@@ -265,7 +273,7 @@ mod tests {
         let key = |desk: &Desk, top: ListOffset| desk.page.issue(desk.page.rows()[top.item_ix].id).key;
         v.update(|_, cx| {
             desk.update(cx, |desk, cx| {
-                desk.page.selected = 60;
+                desk.page.choose(60);
                 let top = ListOffset {
                     item_ix: 50,
                     offset_in_item: px(7.),
@@ -311,7 +319,7 @@ mod tests {
         v.update(|_, cx| {
             desk.update(cx, |desk, cx| {
                 desk.graph = true;
-                desk.page.selected = 30;
+                desk.page.choose(30);
                 desk.pan.set_offset(point(px(0.), px(-1500.)));
                 desk.receive(&page(40, 2), cx);
                 assert_eq!(desk.pan.offset().y, px(-1500. - 2. * 67.));

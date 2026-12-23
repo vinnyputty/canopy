@@ -1,7 +1,7 @@
 use crate::{
     account_window::{
         Account, Action,
-        also,
+        TREES_GONE, also,
         harness::{
             ANSWER, App, ONLINE, OPENED, REPLY, WRITTEN, account, clock, issue, open, view,
         },
@@ -15,6 +15,7 @@ use crate::{
     },
     limits::Limit,
     live::Check,
+    saved_trees::{SavedTrees, Turn},
 };
 use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
@@ -291,7 +292,8 @@ fn a_draft_is_left_alone(cx: &mut TestAppContext) {
     assert_eq!(app.title("TEAM-10"), "Quay");
 }
 
-#[gpui_kit::test]
+// The order in which the save and the read end differs from run to run.
+#[gpui_kit::test(iterations = 20)]
 fn an_answer_from_before_a_save_is_not_shown(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     let reads = Rc::new(Cell::new(0));
@@ -440,6 +442,139 @@ fn an_issue_that_no_longer_matches_the_search_is_not_replaced(cx: &mut TestAppCo
     app.v.simulate_input("lighthouse");
     let shown = app.shown();
     assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
+}
+
+#[gpui_kit::test]
+fn resetting_the_filters_brings_a_hidden_issue_back(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.desk(|desk, w, cx| {
+        desk.show("TEAM-10", &Goal::Issue("TEAM-11".into()), None, w, cx);
+    });
+    answer(|_, _, rows| {
+        rows[1]["title"] = json!("Lighthouse");
+        Ok(())
+    });
+    app.v.simulate_keystrokes("cmd-r");
+    assert!(app.shown().contains("TEAM-11 is now hidden."));
+    app.v.simulate_keystrokes("r");
+    let shown = app.shown();
+    assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
+    assert_eq!(app.place(), Some(("TEAM-10".into(), "TEAM-11".into())));
+}
+
+#[gpui_kit::test]
+fn an_issue_that_comes_back_is_selected_again(cx: &mut TestAppContext) {
+    let select = |app: &mut App| {
+        app.desk(|desk, w, cx| {
+            desk.show("TEAM-20", &Goal::Issue("TEAM-21".into()), None, w, cx);
+        });
+    };
+    let lose = |app: &mut App| {
+        answer(|_, _, rows| {
+            rows.truncate(1);
+            Ok(())
+        });
+        app.v.simulate_keystrokes("cmd-r");
+        assert!(app.shown().contains("TEAM-21 is no longer in this tree."));
+        answer(|_, _, _| Ok(()));
+    };
+    let mut app = App::with_tree(cx);
+    let there = Some(("TEAM-20".to_owned(), "TEAM-21".to_owned()));
+    select(&mut app);
+    lose(&mut app);
+    app.v.simulate_keystrokes("cmd-r");
+    let shown = app.shown();
+    assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
+    assert_eq!(app.place(), there);
+
+    // It is still wanted after a visit to Accounts.
+    lose(&mut app);
+    app.go_back();
+    app.resume();
+    app.pass(1);
+    assert_eq!(app.place(), there);
+
+    // The person's own choice counts, even of the row that stood in for it.
+    app.allow_edits();
+    lose(&mut app);
+    app.v.simulate_keystrokes("home cmd-r");
+    app.shown();
+    assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-20".into())));
+}
+
+#[gpui_kit::test]
+fn an_issue_with_another_parent_and_key_is_still_selected_after_resume(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.desk(|desk, w, cx| {
+        desk.show("TEAM-20", &Goal::Issue("TEAM-22".into()), None, w, cx);
+    });
+    app.go_back();
+    std::fs::remove_dir_all(app.profile.trees()).unwrap();
+    answer(|_, _, rows| {
+        rows[2]["parent"] = rows[0]["key"].clone();
+        rows[2]["key"] = json!("TEAM-99");
+        Ok(())
+    });
+    let shown = app.resume();
+    assert!(!shown.contains("Choose another issue."));
+    assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-99".into())));
+}
+
+#[gpui_kit::test]
+fn a_saved_title_that_hides_its_issue_keeps_the_next_edit_away_from_others(
+    cx: &mut TestAppContext,
+) {
+    let mut app = App::with_tree(cx);
+    app.desk(|desk, w, cx| {
+        desk.show("TEAM-10", &Goal::Issue("TEAM-11".into()), None, w, cx);
+        desk.type_title("Lighthouse", w, cx);
+        desk.save_draft(w, cx);
+    });
+    let shown = app.shown();
+    let told = "Saved and verified. TEAM-11 is now hidden. Choose another issue.";
+    assert!(shown.contains(told) && !shown.contains("Enable edits"));
+    app.v.simulate_keystrokes("e");
+    assert!(!app.desk(|desk, _, _| desk.editing()));
+}
+
+#[gpui_kit::test]
+fn following_a_link_to_a_closed_root_shows_it_as_new(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let titled = |title: &'static str| {
+        answer(move |_, root, rows| {
+            if root == "TEAM-20" {
+                rows[1]["links"] = json!([{"id": "1", "key": "FAR-1", "title": "Elsewhere",
+                    "label": "blocks", "direction": "outward", "done": false}]);
+            } else {
+                rows[0]["title"] = json!(title);
+            }
+            Ok(())
+        });
+    };
+    titled("Older");
+    app.v.simulate_keystrokes("cmd-2 cmd-r");
+    app.shown();
+    let follow = |app: &mut App| {
+        app.v.simulate_keystrokes("home down down down");
+        assert_eq!(app.place(), Some(("TEAM-20".into(), "FAR-1".into())));
+        app.v.simulate_keystrokes("o");
+        let shown = app.shown();
+        assert_eq!(app.place(), Some(("FAR-1".into(), "FAR-1".into())));
+        shown
+    };
+    follow(&mut app);
+    app.v.simulate_keystrokes("cmd-w cmd-2");
+    app.pass(120);
+    titled("Newer");
+    // Nothing but the link itself may read it.
+    ONLINE.set(false);
+    let shown = follow(&mut app);
+    assert!(shown.contains("Newer") && shown.contains("Updated just now"));
+    assert_eq!(saved_title(&mut app, "alpha", "FAR-1").unwrap(), "Newer");
+    ONLINE.set(true);
+    app.update(|s, w, cx| s.drive(w, cx));
+    let shown = app.drawn();
+    assert!(!shown.contains(CLOSED) && shown.contains("Enable edits"));
 }
 
 #[gpui_kit::test]
@@ -657,20 +792,24 @@ fn a_command_uses_a_saved_tree_only_if_it_has_the_issue(cx: &mut TestAppContext)
     assert!(!app.shown().contains("Enable edits"));
 }
 
-#[gpui_kit::test]
+#[gpui_kit::test(iterations = 10)]
 fn a_command_reads_an_open_tree_again_before_it_gives_up(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
+    // A refresh is under way, and what it found is from before the issue was there.
+    app.v.simulate_keystrokes("cmd-2");
+    app.ask();
+    while OPENED.with_borrow(|opened| opened.is_empty()) {
+        assert!(app.v.executor().tick());
+    }
     answer(|_, _, rows| {
         let mut added = rows[1].clone();
         (added["id"], added["key"]) = (json!("29"), json!("TEAM-29"));
         rows.push(added);
         Ok(())
     });
-    // This read began earlier, so what it finds must not replace what the command finds.
-    app.pass(29);
-    OPENED.take();
     assert_eq!(app.command(&issue("alpha", "TEAM-20", "TEAM-29")), "shown");
-    assert_eq!(OPENED.take(), ["TEAM-20"]);
+    let reads = OPENED.take();
+    assert!(reads.len() >= 2 && reads.iter().all(|root| root == "TEAM-20"), "{reads:?}");
     assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-29".into())));
     assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
     let shown = app.shown();
@@ -717,8 +856,12 @@ fn an_answer_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
         let tree = s.tree.clone().unwrap();
         let mut newer = tree.read(cx).tree("TEAM-10").unwrap().clone();
         newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
-        s.accept(&tree, "team-10", &newer, true, cx);
+        s.accept(&tree, "team-10", &newer, Turn::next(), true, cx);
+        let older = open(&account("alpha"), "TEAM-10").unwrap().2;
+        s.accept(&tree, "team-10", &older, Turn::default(), true, cx);
+        OPENED.take();
     });
+    assert_eq!(app.title("TEAM-10"), "Newer");
     app.v.run_until_parked();
     // The older answer was dropped, so it took another read to answer the person.
     assert_eq!(OPENED.take(), ["TEAM-10", "TEAM-10"]);
@@ -748,7 +891,7 @@ fn a_closed_tab_comes_back_with_its_age(cx: &mut TestAppContext) {
             let mut newer = s.trees.get(&account("alpha"), "TEAM-20").unwrap().0;
             newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
             let permit = s.trees.permit(&account("alpha")).unwrap();
-            s.trees.put(&permit, &newer, s.now(cx), true).unwrap();
+            s.trees.put(&permit, &newer, Turn::next(), s.now(cx), true).unwrap();
         });
         ONLINE.set(false);
         app.pass(1);
@@ -844,10 +987,13 @@ fn an_unconfirmed_save_stays_unconfirmed_while_offline(cx: &mut TestAppContext) 
     app.pass(1);
     WRITTEN.take();
     app.v.simulate_keystrokes("enter");
-    assert!(app.shown().contains("Save unconfirmed."));
+    let shown = app.shown();
+    assert!(shown.contains("Save unconfirmed, and Canopy can't check it right now. You're offline."));
+    assert!(shown.contains("Try Check again later, or look at the issue in Jira."));
     assert_eq!(WRITTEN.take(), Vec::<String>::new());
     ONLINE.set(true);
     app.pass(1);
+    assert!(app.shown().contains("Save unconfirmed. Check before retrying."));
     REPLY.set(|| Ok(()));
     app.v.simulate_keystrokes("enter");
     app.v.run_until_parked();
@@ -884,7 +1030,7 @@ fn a_waiting_tree_does_not_replace_its_newer_copy_on_disk(cx: &mut TestAppContex
             let mut newer = s.trees.get(&account("alpha"), "TEAM-20").unwrap().0;
             newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
             let permit = s.trees.permit(&account("alpha")).unwrap();
-            s.trees.put(&permit, &newer, s.now(cx), true).unwrap();
+            s.trees.put(&permit, &newer, Turn::next(), s.now(cx), true).unwrap();
         });
     });
     app.v.simulate_keystrokes("cmd-1");
@@ -1035,7 +1181,7 @@ fn a_read_that_breaks_is_reported_and_tried_again(cx: &mut TestAppContext) {
     app.act(Action::Remove(1));
     app.act(Action::Confirm(1));
     app.v.run_until_parked();
-    assert_eq!(app.problem(), "Something went wrong inside Canopy.");
+    assert!(app.problem().starts_with("Something went wrong inside Canopy."));
     assert!(!app.update(|s, _, _| s.pending));
 }
 
@@ -1089,7 +1235,8 @@ fn a_tree_that_cannot_be_saved_says_so(cx: &mut TestAppContext) {
     assert!(!app.shown().contains("Not saved for offline use."));
     // A save of a tree that is closed by now says nothing about the one on screen.
     app.update(|s, _, cx| {
-        s.saved(cx.entity_id(), "team-10", Some("Not saved for offline use."), cx);
+        s.saves.waiting += 1;
+        s.saved((cx.entity_id(), "team-10".into()), Some("Not saved for offline use."), cx);
     });
     assert!(!app.shown().contains("Not saved for offline use."));
 }
@@ -1116,7 +1263,7 @@ fn disconnecting_removes_saved_trees(cx: &mut TestAppContext) {
     });
     app.act(Action::Confirm(1));
     app.v.run_until_parked();
-    assert_eq!(app.problem(), "The Keychain said no.");
+    assert_eq!(app.problem(), format!("The Keychain said no. {TREES_GONE}"));
     app.update(|s, _, _| s.services.save = |book, _| Ok(book));
     app.act(Action::Cancel);
     app.act(Action::Remove(1));
@@ -1131,6 +1278,15 @@ fn disconnecting_removes_saved_trees(cx: &mut TestAppContext) {
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap()
     };
     allow(0o500);
+    app.update(|s, _, _| s.services.save = |_, _| Err("The Keychain said no."));
+    app.act(Action::Remove(0));
+    app.act(Action::Confirm(0));
+    app.v.run_until_parked();
+    let problem = app.problem();
+    assert!(problem.starts_with("The Keychain said no. Its saved issue trees were not removed."));
+    assert!(problem.contains(folder.to_str().unwrap()));
+    app.update(|s, _, _| s.services.save = |book, _| Ok(book));
+    app.act(Action::Cancel);
     app.act(Action::Remove(0));
     app.act(Action::Confirm(0));
     app.v.run_until_parked();
@@ -1211,4 +1367,75 @@ fn a_task_is_opened_from_a_saved_tree_only_if_it_is_there(cx: &mut TestAppContex
     });
     assert_eq!(open(&mut app, "TEAM-28"), ["TEAM-20"]);
     assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-28".into())));
+}
+
+/// Gives the saved tree of `root` another title, as a newer read or a save would.
+fn put_newer(trees: &SavedTrees, name: &str, root: &str, title: &str) {
+    let account = account(name);
+    let (mut page, loaded) = trees.get(&account, root).unwrap();
+    page.apply_titles(&[(page.issue(page.root).identity, title.into())].into());
+    let permit = trees.permit(&account).unwrap();
+    trees.put(&permit, &page, Turn::next(), loaded, true).unwrap();
+}
+fn saved_title(app: &mut App, name: &str, root: &str) -> Option<String> {
+    let trees = app.update(|s, _, _| s.trees.clone());
+    let (page, _) = trees.get(&account(name), root)?;
+    Some(page.issue(page.root).title)
+}
+
+#[gpui_kit::test]
+fn next_tasks_brings_back_no_tree_of_a_disconnected_account(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.go_back();
+    let trees = app.update(|s, _, _| s.trees.clone());
+    // Beta is disconnected while alpha's trees are still being read.
+    answer(move |_, root, _| {
+        if root == "TEAM-10" {
+            trees.disconnect(&account("beta")).unwrap();
+        }
+        Ok(())
+    });
+    app.act(Action::Tasks);
+    app.v.run_until_parked();
+    assert!(OPENED.take().contains(&"OPS-10".into()));
+    assert!(saved_title(&mut app, "beta", "OPS-10").is_none());
+    assert!(saved_title(&mut app, "alpha", "TEAM-30").is_some());
+}
+
+#[gpui_kit::test]
+fn next_tasks_does_not_replace_a_newer_saved_tree(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.go_back();
+    let trees = app.update(|s, _, _| s.trees.clone());
+    answer(move |_, root, _| {
+        if root == "TEAM-10" {
+            put_newer(&trees, "alpha", root, "Newer");
+        }
+        Ok(())
+    });
+    app.act(Action::Tasks);
+    app.v.run_until_parked();
+    assert_eq!(saved_title(&mut app, "alpha", "TEAM-10").unwrap(), "Newer");
+}
+
+#[gpui_kit::test(iterations = 20)]
+fn trees_are_saved_one_at_a_time(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    std::fs::remove_dir_all(app.profile.trees()).unwrap();
+    app.update(|s, _, _| {
+        for root in ["TEAM-10", "TEAM-20", "TEAM-30", "TEAM-40"] {
+            let (_, _, page) = open(&account("alpha"), root).unwrap();
+            s.save_tree(page, Turn::next(), clock(), true);
+        }
+    });
+    loop {
+        let folders = app.profile.trees().read_dir().into_iter().flatten().flatten();
+        let written: usize = folders.map(|folder| folder.path().read_dir().unwrap().count()).sum();
+        let ended = 4 - app.update(|s, _, _| s.saves.waiting);
+        assert!(written <= ended + 1, "{written} trees were written after {ended} saves ended");
+        if ended == 4 {
+            break;
+        }
+        assert!(app.v.executor().tick());
+    }
 }

@@ -295,7 +295,6 @@ impl Desk {
                 {
                     tab.page.apply_titles(&titles);
                 }
-                self.page.reconcile();
                 self.refresh(Some(self.list.logical_scroll_top()));
                 self.editor = None;
                 self.notice = Some("Saved and verified");
@@ -344,7 +343,7 @@ impl Desk {
             || (self.live_edit_account()
                 && !self.trial.is_old(self.page.root)
                 && self.trial.pending.is_none()))
-            && self.page.lost.is_none()
+            && self.page.lost().is_none()
             && self.page.completeness() == Completeness::Complete
             && self
                 .rows
@@ -445,7 +444,7 @@ impl Desk {
                 let value = submission(&input.read(cx).value(), original).to_owned();
                 #[cfg(feature = "pilot")]
                 if let Some(reason) = held {
-                    // Whether an earlier save arrived is still unknown.
+                    // Whether an earlier save arrived is still unknown. The panel says so.
                     if matches!(action, Save) {
                         *problem = Some(Problem::Held(reason));
                     }
@@ -634,6 +633,15 @@ impl Desk {
                         #[cfg(feature = "pilot")]
                         Problem::Held(reason) => format!("Change was not sent. {reason}"),
                         Problem::Retry => "Change was not saved. You can retry.".into(),
+                        #[cfg(feature = "pilot")]
+                        Problem::Unknown if self.held().is_some() => format!(
+                            "Save unconfirmed, and Canopy can't check it right now. {} Try Check again later, or look at the issue in {}.",
+                            self.held().unwrap_or_default(),
+                            match issue.identity.project.connection.provider {
+                                Provider::Jira => "Jira",
+                                Provider::Github => "GitHub",
+                            },
+                        ),
                         Problem::Unknown => "Save unconfirmed. Check before retrying.".into(),
                     };
                     panel = panel.child(
@@ -899,7 +907,7 @@ mod tests {
                     .edits
                     .titles
                     .insert(other.clone(), s.page.issue(419).title);
-                s.page.selected = 402;
+                s.page.choose(402);
                 s.edit_action(Action::Save, w, cx);
                 assert_eq!(s.trial.edits.writes, 0);
                 assert!(matches!(
@@ -910,7 +918,7 @@ mod tests {
                     })
                 ));
                 s.trial.edits.titles.remove(&other);
-                s.page.selected = 419;
+                s.page.choose(419);
                 s.trial
                     .edits
                     .titles
