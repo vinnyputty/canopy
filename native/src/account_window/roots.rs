@@ -20,9 +20,9 @@ const REOPEN_KEYS: &str = if cfg!(target_os = "macos") {
     "Ctrl+Shift+T"
 };
 
-fn heading(name: &'static str) -> Stateful<Div> {
-    label(name)
-        .pt(px(4.))
+fn heading(l: Look, name: &'static str) -> Stateful<Div> {
+    label(l, name)
+        .pt(u(4.))
         .id(name)
         .role(Role::Label)
         .aria_label(name)
@@ -261,7 +261,7 @@ impl Accounts {
                     let _ = pressed.update(cx, |s, cx| s.act(Action::Roots, w, cx));
                 }
             });
-        Popover::new("roots-menu")
+        let popover = Popover::new("roots-menu")
             .trigger(trigger)
             .open(self.roots_open)
             .track_focus(&self.roots.focus)
@@ -272,10 +272,12 @@ impl Accounts {
                     }
                 });
             })
-            .content(move |_, w, cx| view.update(cx, |s, cx| s.root_choices(w, cx)))
+            .content(move |_, w, cx| view.update(cx, |s, cx| s.root_choices(w, cx)));
+        settings::above(popover, cx)
     }
 
     fn root_choices(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let l = look(cx);
         let Some(tree) = &self.tree else {
             return div().into_any_element();
         };
@@ -309,18 +311,19 @@ impl Accounts {
                 cx,
             )
             .disabled(closed.is_none())
+            .when(closed.is_none(), |button| button.text_color(rgb(l.soft)))
             .into_any_element(),
         );
         let pinned = self.pinned().to_vec();
         if !pinned.is_empty() {
-            items.push(heading("Pinned").into_any_element());
+            items.push(heading(l, "Pinned").into_any_element());
         }
         for (ix, root) in pinned.iter().enumerate() {
             items.push(self.pin_row(ix, root, cx).into_any_element());
         }
         let recent = self.recent(cx);
         if !recent.is_empty() {
-            items.push(heading("Recent").into_any_element());
+            items.push(heading(l, "Recent").into_any_element());
         }
         for (ix, root) in recent.into_iter().enumerate() {
             let spoken = format!("Open {root}");
@@ -333,24 +336,26 @@ impl Accounts {
             .into_iter()
             .map(|item| row().child(item).into_any_element())
             .collect();
-        let height = (w.viewport_size().height - px(110.)).clamp(px(120.), px(420.));
+        let height = |size| u(size).to_pixels(w.rem_size());
+        let height = (w.viewport_size().height - height(110.)).clamp(height(120.), height(420.));
         div()
             .id("root-choices")
             .role(Role::Group)
             .aria_label("Roots")
-            .w(px(260.))
+            .w(u(260.))
             .child(self.roots.draw("root-options", None, items, height, w, cx))
             .into_any_element()
     }
 
     /// Pinned and recent roots on the Accounts screen.
     pub(super) fn saved_roots(&self, account: &Account, cx: &mut Context<Self>) -> Div {
-        let mut out = div().flex().flex_col().gap(px(6.));
+        let l = look(cx);
+        let mut out = div().flex().flex_col().gap(u(l.gap() - 2.));
         let Some(workspace) = self.store.get(account) else {
             return out;
         };
         if !workspace.pinned.is_empty() {
-            out = out.child(heading("Pinned"));
+            out = out.child(heading(l, "Pinned"));
         }
         for (ix, root) in workspace.pinned.iter().enumerate() {
             out = out.child(self.pin_row(ix, root, cx));
@@ -366,7 +371,7 @@ impl Accounts {
                 )
             });
             out = out
-                .child(heading("Recent"))
+                .child(heading(l, "Recent"))
                 .child(row().children(recent.collect::<Vec<_>>()));
         }
         out

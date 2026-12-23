@@ -1,13 +1,13 @@
 use super::{Desk, Menu};
 use crate::{
-    account_window::harness::{ANSWER, App},
+    account_window::harness::{ANSWER, App, Screen},
     model::{
         Arrangement, Choice, Completeness, Connection, Facet, Identity, Issue, Link, Page, Project,
         Provider, SortBy,
     },
 };
 use gpui_kit::{
-    AppContext, Bounds, KeyUpEvent, Keystroke, Pixels, TestAppContext, VisualTestContext, base, point,
+    AppContext, Bounds, Pixels, TestAppContext, VisualTestContext, base, point,
     px, size,
 };
 use serde_json::{Value, json};
@@ -96,62 +96,9 @@ impl App {
     fn toggle(&mut self, facet: Facet, choice: Choice) {
         self.desk(|desk, _, cx| desk.toggle_filter(facet, choice, cx));
     }
-    /// Presses and releases each key, and lets the window answer before the next one.
-    fn press(&mut self, keys: &str) -> Screen {
-        for key in keys.split(' ') {
-            self.v.simulate_keystrokes(key);
-            let keystroke = Keystroke {
-                key: key.into(),
-                ..Default::default()
-            };
-            self.v.simulate_event(KeyUpEvent { keystroke });
-            self.screen();
-        }
-        self.screen()
-    }
-    fn screen(&mut self) -> Screen {
-        // A menu takes the focus once it is drawn, and its first control after that.
-        self.shown();
-        self.shown();
-        Screen(serde_json::from_str(&self.shown()).unwrap())
-    }
     fn refresh_tree(&mut self) {
         self.v.simulate_keystrokes("cmd-r");
         self.v.run_until_parked();
-    }
-    fn small(&mut self) {
-        self.v.simulate_resize(size(px(640.), px(380.)));
-        self.v.run_until_parked();
-    }
-}
-
-/// What assistive technology is told.
-struct Screen(Value);
-
-impl Screen {
-    fn nodes(&self) -> impl Iterator<Item = &Value> {
-        self.0["nodes"].as_object().unwrap().values().map(|node| &node["aria"])
-    }
-    fn named(&self, role: &str, label: &str) -> Option<&Value> {
-        self.nodes().find(|node| node["role"] == role && node["label"] == label)
-    }
-    fn get(&self, role: &str, label: &str) -> &Value {
-        self.named(role, label)
-            .unwrap_or_else(|| panic!("no {role} named {label:?} in {:?}", self.labels()))
-    }
-    fn labels(&self) -> Vec<&str> {
-        self.nodes().filter_map(|node| node["label"].as_str()).collect()
-    }
-    fn with_role(&self, role: &str) -> Vec<&str> {
-        let nodes = self.nodes().filter(|node| node["role"] == role);
-        nodes.filter_map(|node| node["label"].as_str()).collect()
-    }
-    fn focused(&self) -> &str {
-        let id = self.0["active_descendant_focus"]
-            .as_str()
-            .or(self.0["gpui_focus"].as_str())
-            .expect("nothing is focused");
-        self.0["nodes"][id]["aria"]["label"].as_str().unwrap()
     }
 }
 

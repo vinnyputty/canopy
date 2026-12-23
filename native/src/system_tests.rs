@@ -1,4 +1,5 @@
-use super::on_signal;
+use super::{PORTAL, on_signal, portal, preference, soon};
+use gpui_kit::{TestAppContext, WindowAppearance};
 use std::{
     io::{BufRead, BufReader},
     os::unix::process::{CommandExt, ExitStatusExt},
@@ -110,4 +111,73 @@ fn a_closing_session_does_not_count_as_a_second_request() {
         std::thread::sleep(Duration::from_millis(300));
         assert!(app.child.try_wait().unwrap().is_none());
     }
+}
+
+/// A desktop's settings, with or without the one for light and dark.
+struct Desktop(Option<u32>);
+
+#[zbus::interface(name = "org.freedesktop.portal.Settings")]
+impl Desktop {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        2
+    }
+    fn read(&self, namespace: &str, key: &str) -> zbus::fdo::Result<zbus::zvariant::OwnedValue> {
+        assert_eq!((namespace, key), ("org.freedesktop.appearance", "color-scheme"));
+        let missing = || zbus::fdo::Error::Failed("no such setting".into());
+        self.0.map(Into::into).ok_or_else(missing)
+    }
+}
+
+#[test]
+fn the_desktop_says_light_or_dark() {
+    let ask = |desktop: Option<Desktop>| {
+        use zbus::connection::Builder;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let desk = Builder::async_io_unix_stream(theirs).server(zbus::Guid::generate()).unwrap().p2p();
+        let desk = match desktop {
+            Some(desktop) => desk.serve_at("/org/freedesktop/portal/desktop", desktop),
+            None => desk.serve_at("/elsewhere", Desktop(None)),
+        }
+        .unwrap();
+        futures_lite::future::block_on(async {
+            let app = Builder::async_io_unix_stream(ours).p2p().build();
+            let (_desk, app) = futures_lite::future::try_zip(desk.build(), app).await.unwrap();
+            preference(portal::Settings::with_connection(app).await).await
+        })
+    };
+    assert_eq!(ask(Some(Desktop(Some(1)))), Some(WindowAppearance::Dark));
+    for light in [0, 2] {
+        assert_eq!(ask(Some(Desktop(Some(light)))), Some(WindowAppearance::Light));
+    }
+    assert_eq!(ask(Some(Desktop(None))), None);
+    assert_eq!(ask(None), None);
+}
+
+#[gpui_kit::test]
+fn a_desktop_that_does_not_say_is_not_waited_for(cx: &mut TestAppContext) {
+    let mut app = cx.to_async();
+    let known = cx.foreground_executor().spawn(async move {
+        soon(async { Some(WindowAppearance::Dark) }, &mut app).await
+    });
+    let mut app = cx.to_async();
+    let missing = cx
+        .foreground_executor()
+        .spawn(async move { soon(async { None }, &mut app).await });
+    let mut app = cx.to_async();
+    let silent = cx
+        .foreground_executor()
+        .spawn(async move { soon(std::future::pending(), &mut app).await });
+    cx.run_until_parked();
+    assert!(known.is_ready() && missing.is_ready() && !silent.is_ready());
+    cx.executor().advance_clock(PORTAL);
+    cx.run_until_parked();
+    assert!(silent.is_ready());
+    let answers = cx.foreground_executor().block_test(async move {
+        [known.await, missing.await, silent.await]
+    });
+    assert_eq!(
+        answers,
+        [WindowAppearance::Dark, WindowAppearance::Light, WindowAppearance::Light]
+    );
 }

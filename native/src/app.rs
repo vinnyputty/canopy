@@ -8,6 +8,7 @@ use crate::{
     pilot,
     placement::Placement,
     profile::Profile,
+    settings::{self, Kept},
     system,
 };
 use gpui_kit::*;
@@ -30,8 +31,8 @@ fn refuse(reason: String) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// Opens the tree the command line describes. It reads and writes nothing in the profile, so it
-/// runs beside a copy that has the profile open.
+/// Opens the tree the command line describes. It only reads the settings of the profile and writes
+/// nothing there, so it runs beside a copy that has the profile open.
 fn tree() -> ExitCode {
     let profile = match profile() {
         Ok(profile) => profile,
@@ -44,7 +45,7 @@ fn tree() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    run(None, |_| {}, |w, cx| Accounts::tree(profile, tree, w, cx));
+    run(Kept::read(&profile), None, |_| {}, |w, cx| Accounts::tree(profile, tree, w, cx));
     ExitCode::SUCCESS
 }
 
@@ -73,6 +74,7 @@ fn workspace(arguments: Vec<String>, services: Services) -> ExitCode {
             let folder = profile.instance();
             let (send, events) = async_channel::unbounded();
             run(
+                Kept::load(&profile),
                 Some(window),
                 move |_| receive(listener, &folder, send),
                 move |w, cx| {
@@ -113,6 +115,7 @@ fn receive(listener: Option<Listener>, folder: &Path, send: async_channel::Sende
 }
 
 fn run(
+    kept: Kept,
     placement: Option<Placement>,
     ready: impl FnOnce(&mut App) + 'static,
     create: impl FnOnce(&mut Window, &mut Context<Accounts>) -> Accounts + 'static,
@@ -123,15 +126,21 @@ fn run(
             desktop::prepare(cx);
             offer_quit(cx);
             ready(cx);
-            let mut options = desktop::options(cx);
-            if let Some(placement) = placement {
-                placement.apply(&mut options, cx);
-            }
-            let open = gpui_kit::open_window(options, cx, move |w, cx| {
-                desktop::take_focus(w);
-                cx.new(|cx| create(w, cx))
-            });
             cx.spawn(async move |cx| {
+                // A window that opened sooner could start in the wrong theme.
+                let system = system::appearance(cx).await;
+                let open = cx.update(|cx| {
+                    settings::start(kept, system, cx);
+                    let mut options = desktop::options(cx);
+                    if let Some(placement) = placement {
+                        placement.apply(&mut options, cx);
+                    }
+                    gpui_kit::open_window(options, cx, move |w, cx| {
+                        desktop::take_focus(w);
+                        settings::follow(w);
+                        cx.new(|cx| create(w, cx))
+                    })
+                });
                 if open.await.is_err() {
                     eprintln!("Live pilot failed to open window");
                     std::process::exit(1)

@@ -16,7 +16,11 @@ pub(crate) fn offer_quit(cx: &mut App) {
         "ctrl-q"
     };
     cx.bind_keys([KeyBinding::new(key, Quit, None)]);
-    cx.set_menus([Menu::new("Canopy Pilot").items([MenuItem::action("Quit Canopy Pilot", Quit)])]);
+    cx.set_menus([Menu::new("Canopy Pilot").items([
+        MenuItem::action("Settings…", settings::OpenSettings),
+        MenuItem::separator(),
+        MenuItem::action("Quit Canopy Pilot", Quit),
+    ])]);
 }
 
 /// How long the app waits for a save after it was told to stop from outside.
@@ -251,6 +255,7 @@ impl Accounts {
         if reason != Leaving::Waiting {
             answer_system(false, cx);
         }
+        settings::close(w, cx);
         self.focus.focus(w, cx);
         cx.activate(true);
         w.activate_window();
@@ -282,6 +287,7 @@ impl Accounts {
             return true;
         }
         self.leaving = Some(Leaving::SavingTrees);
+        settings::close(w, cx);
         self.focus.focus(w, cx);
         cx.notify();
         cx.spawn_in(w, async |this, cx| {
@@ -414,6 +420,7 @@ impl Accounts {
         leaving: Leaving,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let l = look(cx);
         let draft = self.draft(cx);
         let can_save = draft == Some(Draft::Savable);
         let (heading, message, choices): (_, _, &[(&'static str, Choice)]) = match leaving {
@@ -481,20 +488,20 @@ impl Accounts {
             .unwrap_or(("", Choice::Stay));
         let content = div()
             .w_full()
-            .max_w(px(670.))
+            .max_w(u(670.))
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .p(px(24.))
-            .child(label("CANOPY PILOT").text_color(rgb(TEAL)))
+            .gap(u(14.))
+            .p(u(24.))
+            .child(label(l, "CANOPY PILOT").text_color(rgb(l.accent)))
             .child(
                 div()
-                    .text_size(px(25.))
+                    .text_size(u(25.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(heading),
             )
             .child(
-                label(message)
+                label(l, message)
                     .id("quit-message")
                     .role(Role::Alert)
                     .aria_label(message),
@@ -509,9 +516,9 @@ impl Accounts {
             .flex()
             .flex_col()
             .items_center()
-            .text_size(px(14.))
-            .bg(rgb(BG))
-            .text_color(rgb(INK))
+            .text_size(u(14.))
+            .bg(rgb(l.bg))
+            .text_color(rgb(l.ink))
             .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
                 match e.keystroke.key.as_str() {
                     "escape" => s.decide(Choice::Stay, w, cx),

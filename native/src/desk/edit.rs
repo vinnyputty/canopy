@@ -510,6 +510,7 @@ impl Desk {
     }
 
     pub(super) fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = look(cx);
         use self::Action::*;
         use DeskAction::Edit;
         let issue = self.page.issue(self.page.selected);
@@ -521,12 +522,12 @@ impl Desk {
         let mut panel = div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(u(16.))
             .w_full()
-            .max_w(px(620.))
-            .p(px(24.))
-            .rounded(px(10.))
-            .bg(rgb(PANEL));
+            .max_w(u(620.))
+            .p(u(24.))
+            .rounded(u(10.))
+            .bg(rgb(l.panel));
         let mut buttons = bar().justify_end();
         let (heading, primary, secondary) = match self.editor.as_ref().unwrap() {
             Editor::Permission => {
@@ -552,7 +553,7 @@ impl Desk {
                     "Only the current trial changes. Disconnecting clears edits to titles and summaries.".to_owned()
                 };
                 panel = panel.child(
-                    text(prompt.clone(), SOFT, 14.)
+                    text(prompt.clone(), l.soft, 14.)
                         .id("edit-scope")
                         .role(Role::Paragraph)
                         .aria_label(prompt),
@@ -573,7 +574,7 @@ impl Desk {
                 close_after_discard,
                 ..
             } => {
-                panel = panel.child(text("Your unsaved text will be lost.", SOFT, 14.));
+                panel = panel.child(text("Your unsaved text will be lost.", l.soft, 14.));
                 (
                     if *close_after_discard {
                         "Discard changes and close?"
@@ -592,11 +593,11 @@ impl Desk {
                 ..
             } => {
                 let waiting = matches!(problem, Some(Problem::Unknown));
-                panel = panel.child(text(format!("Before: {original}"), SOFT, 13.));
+                panel = panel.child(text(format!("Before: {original}"), l.soft, 13.));
                 if self.trial.edits.busy {
-                    panel = panel.child(text("Saving or checking…", SOFT, 13.));
+                    panel = panel.child(text("Saving or checking…", l.soft, 13.));
                 }
-                panel = panel.child(text(format!("New {field}"), SOFT, 13.));
+                panel = panel.child(text(format!("New {field}"), l.soft, 13.));
                 // Disabling an Input clears its undo history.
                 panel = if waiting || self.trial.edits.busy {
                     let draft = input.read(cx).value();
@@ -605,17 +606,17 @@ impl Desk {
                             .id("locked-draft")
                             .role(Role::Paragraph)
                             .aria_label(format!("{field}: {draft}"))
-                            .min_h(px(32.))
-                            .px(px(12.))
-                            .py(px(5.))
+                            .min_h(u(32.))
+                            .px(u(12.))
+                            .py(u(5.))
                             .border_1()
-                            .border_color(rgb(EDGE))
-                            .rounded(px(6.))
-                            .text_color(rgb(SOFT))
+                            .border_color(rgb(l.edge))
+                            .rounded(u(6.))
+                            .text_color(rgb(l.soft))
                             .child(draft),
                     )
                 } else {
-                    panel.child(Input::new(input).aria_label(field))
+                    panel.child(Input::new(input).aria_label(field).bg(rgb(l.bg)))
                 };
                 if let Some(problem) = problem {
                     let message = match problem {
@@ -645,7 +646,7 @@ impl Desk {
                         Problem::Unknown => "Save unconfirmed. Check before retrying.".into(),
                     };
                     panel = panel.child(
-                        text(message.clone(), 0xffac79, 13.)
+                        text(message.clone(), l.warning, 13.)
                             .id("edit-error")
                             .role(Role::Alert)
                             .aria_label(message),
@@ -673,10 +674,10 @@ impl Desk {
             }
         };
         buttons = buttons
-            .child(self.btn("secondary", secondary.0, Edit(secondary.1), SOFT, cx))
+            .child(self.btn("secondary", secondary.0, Edit(secondary.1), l.soft, cx))
             .child(
-                self.btn("primary", primary.0, Edit(primary.1), TEAL, cx)
-                    .bg(rgb(EDGE)),
+                self.btn("primary", primary.0, Edit(primary.1), l.accent, cx)
+                    .bg(rgb(l.hover)),
             );
         div()
             .id("edit-panel")
@@ -687,13 +688,12 @@ impl Desk {
             .size_full()
             .flex()
             .flex_col()
-            .justify_center()
             .items_center()
-            .bg(rgb(BG))
-            .text_color(rgb(INK))
-            .text_size(px(14.))
-            .line_height(px(21.))
-            .p(px(18.))
+            .bg(rgb(l.bg))
+            .text_color(rgb(l.ink))
+            .text_size(u(14.))
+            .line_height(u(21.))
+            .p(u(18.))
             .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
                 if e.is_held {
                     return;
@@ -707,14 +707,20 @@ impl Desk {
                 w.prevent_default();
                 s.edit_action(action, w, cx);
             }))
+            // Centered by its margins, so that a card taller than the window starts at the top.
             .child(
                 div()
+                    .my_auto()
                     .w_full()
-                    .max_w(px(620.))
-                    .mb(px(14.))
-                    .child(text(heading, INK, 18.).font_weight(FontWeight::SEMIBOLD)),
+                    .max_w(u(620.))
+                    .flex_none()
+                    .child(
+                        div()
+                            .mb(u(14.))
+                            .child(text(heading, l.ink, 18.).font_weight(FontWeight::SEMIBOLD)),
+                    )
+                    .child(panel.child(buttons)),
             )
-            .child(panel.child(buttons))
     }
 }
 

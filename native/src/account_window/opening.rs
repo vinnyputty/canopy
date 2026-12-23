@@ -55,6 +55,7 @@ impl Accounts {
         }
         cx.activate(true);
         w.activate_window();
+        settings::close(w, cx);
         let answer = match self.admit(&request.arguments, w, cx) {
             Ok(()) => Answer::Shown,
             Err(Refused) => Answer::Refused,

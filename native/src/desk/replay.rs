@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::{Theme, ThemeMode};
 
 fn check_review_order(source: &Page) {
     let expected: std::collections::BTreeMap<String, Vec<(String, usize)>> =
@@ -25,10 +24,17 @@ pub fn run() {
         platform::current_headless_renderer,
     );
     ctx.update(gpui_kit::init);
-    ctx.update(|cx| Theme::change(ThemeMode::Dark, None, cx));
+    ctx.update(|cx| {
+        let kept = crate::settings::Kept {
+            stored: Some(br#"{"theme": "dark"}"#.to_vec()),
+            save: None,
+        };
+        crate::settings::start(kept, WindowAppearance::Dark, cx)
+    });
     let mut saved = None;
     let handle = ctx
         .open_window(size(px(1000.), px(650.)), |w, cx| {
+            crate::settings::follow(w);
             let view = cx.new(|cx| Desk::new(w, cx));
             saved = Some(view.clone());
             cx.new(|cx| base::Root::new(view, w, cx))
@@ -90,6 +96,12 @@ pub fn run() {
             .unwrap();
             ctx.run_until_parked();
             ctx.capture_screenshot($window.into()).unwrap();
+        }};
+    }
+    macro_rules! click_row {
+        ($x:expr,$ix:expr) => {{
+            let row = update!(|s: &mut Desk, _, _| s.list.bounds_for_item($ix).unwrap());
+            click!($x, f32::from(row.origin.y) + 20.)
         }};
     }
     macro_rules! key {
@@ -196,20 +208,20 @@ pub fn run() {
     ctx.capture_screenshot(handle.into()).unwrap();
     assert_eq!(state!().1, 423);
     assert_eq!(child, update!(|s: &mut Desk, _, _| y(s)));
-    click!(190., 216.);
+    click_row!(190., 3);
     assert_eq!(state!(), (400, 419, None, false, 11));
     println!(
         "Child movement on explicit toggle {:?}",
         child - update!(|s: &mut Desk, _, _| y(s))
     );
     assert_eq!(child - update!(|s: &mut Desk, _, _| y(s)), px(36.));
-    click!(190., 216.);
+    click_row!(190., 3);
     assert_eq!(state!(), (400, 419, Some(419), false, 11));
-    click!(61., 216.);
+    click_row!(61., 3);
     assert_eq!(state!(), (400, 419, Some(419), false, 9));
-    click!(61., 216.);
+    click_row!(61., 3);
     assert_eq!(state!().4, 11);
-    click!(148., 249.);
+    click!(148., 273.);
     assert_eq!(state!(), (500, 514, Some(514), false, 8));
     ctx.capture_screenshot(handle.into())
         .unwrap()
@@ -241,16 +253,16 @@ pub fn run() {
     assert_eq!(state!(), (400, linked, Some(linked), true, 11));
     click!(39., 73.);
     assert_eq!(state!(), (400, linked, Some(linked), false, 11));
-    click!(190., 215.);
+    click_row!(190., 3);
     assert_eq!(state!(), (400, 419, Some(419), false, 11));
     click!(937., 74.);
     assert_eq!(state!().4, 9);
     click!(937., 74.);
     assert_eq!(state!().4, 11);
-    click!(942., 215.);
+    click_row!(942., 3);
     // The open details stay, and the line that names the filter moves the rows down.
     assert_eq!(state!(), (400, 419, Some(419), false, 4));
-    click!(944., 212.);
+    click_row!(944., 2);
     assert_eq!(state!().4, 11);
     click!(820., 24.);
     update!(|s: &mut Desk, w: &mut Window, cx: &mut Context<Desk>| s

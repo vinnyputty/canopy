@@ -152,7 +152,9 @@ fn a_stuck_disk_does_not_keep_the_app_open(cx: &mut TestAppContext) {
         let mut app = App::with_tree(cx);
         move_on_quietly(&mut app);
         app.update(|s, _, _| s.saves.waiting += 1);
+        app.press("secondary-,").get("Dialog", "Settings");
         leave(&mut app);
+        assert!(app.screen().named("Dialog", "Settings").is_none(), "{way}");
         assert!(app.shown().contains("Saving your issue trees on this computer."), "{way}");
         assert_eq!(app.saved().contains("TEAM-22"), way < 2);
         // Nothing brings the window back, asks again or starts another wait.

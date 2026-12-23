@@ -137,15 +137,15 @@ impl Desk {
         let trigger = trigger
             .ghost()
             .xsmall()
-            .h(px(26.))
-            .px(px(8.))
+            .h(u(26.))
+            .px(u(8.))
             .aria_expanded(self.menu == Some(menu))
             .on_click(move |e, w, cx| {
                 if e.is_keyboard() {
                     let _ = pressed.update(cx, |s, cx| s.toggle_menu(Some(menu), w, cx));
                 }
             });
-        Popover::new(name)
+        let popover = Popover::new(name)
             .trigger(trigger)
             .open(self.menu == Some(menu))
             .track_focus(focus)
@@ -156,7 +156,8 @@ impl Desk {
                     }
                 });
             })
-            .content(move |_, w, cx| view.update(cx, |s, cx| content(s, w, cx)))
+            .content(move |_, w, cx| view.update(cx, |s, cx| content(s, w, cx)));
+        settings::above(popover, cx)
     }
 
     fn sort_label(&self) -> String {
@@ -216,8 +217,8 @@ impl Desk {
             Button::new("hide-done")
                 .ghost()
                 .xsmall()
-                .h(px(26.))
-                .px(px(8.))
+                .h(u(26.))
+                .px(u(8.))
                 .label(if *hide_done {
                     format!("✓ {hide}")
                 } else {
@@ -247,15 +248,22 @@ impl Desk {
 
     /// How tall a menu can be without leaving the window.
     fn menu_height(w: &Window) -> Pixels {
-        (w.viewport_size().height - px(185.)).clamp(px(120.), px(420.))
+        let u = |size| u(size).to_pixels(w.rem_size());
+        (w.viewport_size().height - u(185.)).clamp(u(120.), u(420.))
+    }
+
+    /// The orders to sort by can't scroll to the chosen one, so they get all the room there is.
+    fn sort_height(w: &Window) -> Pixels {
+        w.viewport_size().height - u(45.).to_pixels(w.rem_size())
     }
 
     fn filter_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let l = look(cx);
         let sought = self.find_filter.read(cx).value().trim().to_lowercase();
         let unavailable = self.page.me_unavailable();
         let mut items = vec![];
         for facet in Facet::ALL {
-            let mut heading = Some(text(facet.name(), SOFT, 12.).pt(px(4.)));
+            let mut heading = Some(text(facet.name(), l.soft, 12.).pt(u(4.)));
             for (ix, offer) in self.page.offers(facet).into_iter().enumerate() {
                 if !offer.name.to_lowercase().contains(&sought) {
                     continue;
@@ -286,7 +294,7 @@ impl Desk {
                 items.push(
                     div()
                         .child(check)
-                        .children(reason.map(|reason| text(reason, SOFT, 12.).pl(px(24.))))
+                        .children(reason.map(|reason| text(reason, l.soft, 12.).pl(u(24.))))
                         .into_any_element(),
                 );
             }
@@ -294,7 +302,7 @@ impl Desk {
         if items.is_empty() {
             let none = "No filter has that name.";
             items.push(
-                text(none, SOFT, 13.)
+                text(none, l.soft, 13.)
                     .id("no-filter")
                     .role(Role::Status)
                     .aria_label(none)
@@ -302,6 +310,7 @@ impl Desk {
             );
         }
         let find = Input::new(&self.find_filter)
+            .bg(rgb(l.bg))
             .aria_label("Find a filter")
             .small()
             .into_any_element();
@@ -309,7 +318,7 @@ impl Desk {
             .id("filter-choices")
             .role(Role::Group)
             .aria_label("Filters")
-            .w(px(280.))
+            .w(u(280.))
             .child(self.options.draw(
                 "filter-options",
                 Some(find),
@@ -322,6 +331,7 @@ impl Desk {
     }
 
     fn sort_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let l = look(cx);
         let provider = self.page.provider();
         let sort = self.page.arrangement.sort;
         // GitHub issues have no priority.
@@ -337,7 +347,7 @@ impl Desk {
             .enumerate()
             .map(|(ix, by)| Radio::new(("by", ix)).label(sort_name(*by, provider)));
         let by = RadioGroup::vertical("sort-by")
-            .gap(px(7.))
+            .gap(u(7.))
             .children(radios)
             .selected_index(chosen)
             .on_change(cx.listener(move |s, ix: &usize, w, cx| {
@@ -345,7 +355,7 @@ impl Desk {
             }));
         let directions = direction_names(sort.by);
         let direction = RadioGroup::vertical("sort-direction")
-            .gap(px(7.))
+            .gap(u(7.))
             .children(directions.map(|name| Radio::new(name).label(name)))
             .selected_index(Some(usize::from(sort.descending)))
             .disabled(sort.by == SortBy::Provider)
@@ -353,7 +363,7 @@ impl Desk {
                 s.do_it(DeskAction::SortDescending(*ix == 1), w, cx)
             }));
         let unknown = self.lacks_order().then(|| {
-            text(PRIORITY_PROBLEM, SOFT, 12.)
+            text(PRIORITY_PROBLEM, l.soft, 12.)
                 .id("priority-order")
                 .role(Role::Status)
                 .aria_label(PRIORITY_PROBLEM)
@@ -364,14 +374,14 @@ impl Desk {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
-                .child(text(name, SOFT, 12.))
+                .gap(u(6.))
+                .child(text(name, l.soft, 12.))
                 .child(choices)
         };
         let items = vec![
             div()
                 .flex()
-                .gap(px(12.))
+                .gap(u(12.))
                 .child(column("Sort by", by))
                 .child(column("Direction", direction).children(unknown))
                 .into_any_element(),
@@ -380,16 +390,17 @@ impl Desk {
             .id("sort-choices")
             .role(Role::Group)
             .aria_label("Sort issues under each parent")
-            .w(px(280.))
+            .w(u(280.))
             .child(
                 self.orders
-                    .draw("sort-options", None, items, Self::menu_height(w), w, cx),
+                    .draw("sort-options", None, items, Self::sort_height(w), w, cx),
             )
             .into_any_element()
     }
 
     /// Says what narrows the tree, with a way to take each part away. `None` if nothing does.
     pub(super) fn narrowing_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let l = look(cx);
         let Arrangement {
             filters, hide_done, ..
         } = &self.page.arrangement;
@@ -435,7 +446,7 @@ impl Desk {
             )));
         }
         let unchecked = self.page.me_unchecked().map(|note| {
-            text(note.clone(), SOFT, 12.)
+            text(note.clone(), l.soft, 12.)
                 .id("me-unchecked")
                 .role(Role::Label)
                 .aria_label(note)
@@ -443,9 +454,9 @@ impl Desk {
         let line = div()
             .flex()
             .items_start()
-            .gap(px(9.))
+            .gap(u(9.))
             .child(
-                text(count.clone(), INK, 12.)
+                text(count.clone(), l.ink, 12.)
                     .id("match-count")
                     .role(Role::Label)
                     .aria_label(count)
@@ -458,11 +469,11 @@ impl Desk {
                     .aria_label("Active filters")
                     .flex_1()
                     .min_w_0()
-                    .max_h(px(82.))
+                    .max_h(u(82.))
                     .overflow_y_scroll()
                     .flex()
                     .flex_wrap()
-                    .gap(px(5.))
+                    .gap(u(5.))
                     .children(chips),
             )
             .child(self.reset_button("reset-filters", cx).flex_none());
@@ -471,11 +482,11 @@ impl Desk {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(4.))
-                .px(px(14.))
-                .py(px(5.))
+                .gap(u(4.))
+                .px(u(14.))
+                .py(u(5.))
                 .border_b_1()
-                .border_color(rgb(EDGE))
+                .border_color(rgb(l.edge))
                 .child(line)
                 .children(unchecked)
                 .into_any_element(),
@@ -516,6 +527,7 @@ impl Desk {
     }
 
     pub(super) fn empty_tree(&self, cx: &mut Context<Self>) -> AnyElement {
+        let l = look(cx);
         let reason = self.empty_reason();
         div()
             .flex_1()
@@ -524,9 +536,9 @@ impl Desk {
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(12.))
+            .gap(u(12.))
             .child(
-                text(reason.clone(), INK, 14.)
+                text(reason.clone(), l.ink, 14.)
                     .id("empty-search")
                     .role(Role::Status)
                     .aria_label(reason),

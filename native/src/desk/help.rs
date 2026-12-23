@@ -14,6 +14,7 @@ fn diagnostics(session: &'static str) -> [(&'static str, &'static str); 5] {
 
 impl Desk {
     pub(super) fn help_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = look(cx);
         let updates = if self.trial.is_live() {
             "Updates unavailable in this pilot."
         } else {
@@ -29,15 +30,15 @@ impl Desk {
                 Provider::Jira => "Jira trial",
             }
         };
-        let mut fields = div().flex().flex_col().gap(px(4.)).w_full();
+        let mut fields = div().flex().flex_col().gap(u(4.)).w_full();
         for (label, value) in diagnostics(session) {
             fields = fields.child(
                 bar()
                     .id(label)
                     .role(Role::Paragraph)
                     .aria_label(format!("{label}: {value}"))
-                    .child(text(label, SOFT, 13.).w(px(88.)))
-                    .child(text(value, INK, 13.)),
+                    .child(text(label, l.soft, 13.).w(u(88.)))
+                    .child(text(value, l.ink, 13.)),
             );
         }
         let setup = "Explore Relay and Storage without an account. Choose GitHub trial or Jira trial, then Connect. Disconnect restores the sample.";
@@ -60,6 +61,10 @@ impl Desk {
         } else {
             (setup, retry)
         };
+        let look = format!(
+            "Settings ({}) has the theme, the text size and the row spacing.",
+            settings::KEYS
+        );
         div()
             .id("help-panel")
             .role(Role::Dialog)
@@ -68,10 +73,10 @@ impl Desk {
             .flex()
             .flex_col()
             .items_center()
-            .bg(rgb(BG))
-            .text_color(rgb(INK))
-            .text_size(px(14.))
-            .line_height(px(19.))
+            .bg(rgb(l.bg))
+            .text_color(rgb(l.ink))
+            .text_size(u(14.))
+            .line_height(u(19.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if matches!(e.keystroke.key.as_str(), "escape" | "f1" | "h") {
@@ -81,15 +86,15 @@ impl Desk {
             .child(
                 bar()
                     .w_full()
-                    .h(px(48.))
+                    .min_h(u(48.))
                     .flex_none()
-                    .px(px(18.))
-                    .bg(rgb(PANEL))
-                    .child(text("Canopy Study", INK, 16.).font_weight(FontWeight::BOLD))
-                    .child(text("Help", TEAL, 14.))
+                    .px(u(18.))
+                    .bg(rgb(l.panel))
+                    .child(text("Canopy Study", l.ink, 16.).font_weight(FontWeight::BOLD))
+                    .child(text("Help", l.accent, 14.))
                     .child(div().flex_1())
                     .child(
-                        self.btn("close-help", "Close  ×", DeskAction::Help, INK, cx)
+                        self.btn("close-help", "Close  ×", DeskAction::Help, l.ink, cx)
                             .aria_label("Close help"),
                     ),
             )
@@ -97,7 +102,7 @@ impl Desk {
                 div()
                     .id("help-content")
                     .w_full()
-                    .max_w(px(720.))
+                    .max_w(u(720.))
                     .overflow_y_scroll()
                     .flex_1()
                     .min_h_0()
@@ -105,40 +110,46 @@ impl Desk {
                         div()
                             .flex()
                             .flex_col()
-                            .p(px(16.))
-                            .gap(px(10.))
+                            .p(u(16.))
+                            .gap(u(10.))
                             .child(
-                                text("Getting started", TEAL, 15.)
+                                text("Getting started", l.accent, 15.)
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                text(setup, INK, 14.)
+                                text(setup, l.ink, 14.)
                                     .id("setup")
                                     .role(Role::Paragraph)
                                     .aria_label(setup),
                             )
                             .child(
-                                text(retry, SOFT, 13.)
+                                text(retry, l.soft, 13.)
                                     .id("setup-retry")
                                     .role(Role::Paragraph)
                                     .aria_label(retry),
                             )
                             .child(
+                                text(look.clone(), l.soft, 13.)
+                                    .id("setup-look")
+                                    .role(Role::Paragraph)
+                                    .aria_label(look),
+                            )
+                            .child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.))
-                                    .bg(rgb(PANEL))
-                                    .rounded(px(7.))
-                                    .p(px(12.))
+                                    .gap(u(8.))
+                                    .bg(rgb(l.panel))
+                                    .rounded(u(7.))
+                                    .p(u(12.))
                                     .child(
-                                        text("Diagnostics preview", TEAL, 14.)
+                                        text("Diagnostics preview", l.accent, 14.)
                                             .font_weight(FontWeight::SEMIBOLD),
                                     )
                                     .child(fields),
                             )
                             .child(
-                                text(updates, SOFT, 13.)
+                                text(updates, l.soft, 13.)
                                     .id("updates")
                                     .role(Role::Status)
                                     .aria_label(updates),

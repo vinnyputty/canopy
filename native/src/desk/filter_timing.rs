@@ -1,8 +1,11 @@
 //! Times narrowing the 1,000-issue sample. Run it by name, on its own.
 
 use super::{Choice, Desk, Facet, Page, Provider, SortBy};
-use crate::pilot::Session;
-use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, base::Root, px, size};
+use crate::{
+    pilot::Session,
+    settings::{self, TextSize, Theme},
+};
+use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, WindowAppearance, base::Root, px, size};
 use std::time::Instant;
 
 fn page() -> Page {
@@ -56,6 +59,7 @@ fn draw(v: &mut VisualTestContext) {
 
 fn open(cx: &mut TestAppContext) -> (Entity<Desk>, VisualTestContext) {
     cx.update(gpui_kit::init);
+    cx.update(|cx| settings::start(Default::default(), WindowAppearance::Light, cx));
     let mut desk = None;
     let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
         let view = cx.new(|cx| {
@@ -78,6 +82,22 @@ fn filter_timing(cx: &mut TestAppContext) {
         "draw alone",
         (0..50).map(|_| milliseconds(|| draw(&mut v))).collect(),
     );
+    let themes = [Theme::Dark, Theme::Light];
+    let times = themes.iter().cycle().take(50).map(|theme| {
+        milliseconds(|| {
+            v.update(|_, cx| settings::change(cx, |c| c.theme = *theme));
+            draw(&mut v)
+        })
+    });
+    report("theme change and its frame", times.collect());
+    let sizes = [TextSize::Large, TextSize::Small, TextSize::Medium];
+    let times = sizes.iter().cycle().take(51).map(|size| {
+        milliseconds(|| {
+            v.update(|_, cx| settings::change(cx, |c| c.text = *size));
+            draw(&mut v)
+        })
+    });
+    report("text size change and its frame", times.collect());
     v.simulate_keystrokes("/");
     let keys = ["r", "e", "g", "i", "o", "n"];
     let mut rows = vec![];

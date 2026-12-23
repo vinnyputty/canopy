@@ -1,5 +1,8 @@
-//! Requests to stop that come from outside the window.
+//! What the system asks of the app: to stop, and to look light or dark.
 
+#[cfg(any(target_os = "linux", test))]
+use gpui_kit::AppContext as _;
+use gpui_kit::{AsyncApp, WindowAppearance};
 use std::{
     io::{self, Read},
     os::{fd::IntoRawFd, unix::net::UnixStream},
@@ -66,6 +69,52 @@ pub fn on_signal(stop: impl FnOnce() + Send + 'static) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn appearance(cx: &mut AsyncApp) -> WindowAppearance {
+    cx.update(|cx| cx.window_appearance())
+}
+
+/// Whether the desktop is light or dark. A desktop without a settings portal, or one that doesn't
+/// answer in time, counts as light until GPUI hears otherwise.
+#[cfg(target_os = "linux")]
+pub async fn appearance(cx: &mut AsyncApp) -> WindowAppearance {
+    soon(async { preference(portal::Settings::new().await).await }, cx).await
+}
+
+#[cfg(any(target_os = "linux", test))]
+use ashpd::desktop::settings as portal;
+
+/// How long the first window waits to learn whether the desktop is light or dark.
+#[cfg(any(target_os = "linux", test))]
+const PORTAL: Duration = Duration::from_millis(300);
+
+#[cfg(any(target_os = "linux", test))]
+async fn soon(
+    answer: impl Future<Output = Option<WindowAppearance>> + Send + 'static,
+    cx: &mut AsyncApp,
+) -> WindowAppearance {
+    let late = cx.background_executor().timer(PORTAL);
+    let answer = futures_lite::future::or(cx.background_spawn(answer), async {
+        late.await;
+        None
+    });
+    match answer.await {
+        Some(appearance) => appearance,
+        None => cx.update(|cx| cx.window_appearance()),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+async fn preference(
+    desktop: Result<portal::Settings, ashpd::Error>,
+) -> Option<WindowAppearance> {
+    use portal::ColorScheme::*;
+    Some(match desktop.ok()?.color_scheme().await.ok()? {
+        PreferDark => WindowAppearance::Dark,
+        PreferLight | NoPreference => WindowAppearance::Light,
+    })
 }
 
 #[cfg(target_os = "macos")]

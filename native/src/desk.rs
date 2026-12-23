@@ -6,13 +6,19 @@ pub(crate) mod focus_list;
 pub(crate) mod freshness;
 mod help;
 mod narrowing;
+#[cfg(all(test, feature = "pilot"))]
+mod resize_tests;
 #[cfg(feature = "pilot")]
 pub(crate) use narrowing::arrangement_summary;
 #[cfg(feature = "pilot")]
 pub(crate) mod position;
 mod tasks;
 mod trial;
-use crate::model::*;
+use crate::{
+    look::{Look, look, u},
+    model::*,
+    settings,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::{
@@ -21,22 +27,7 @@ use gpui_kit::{
     },
     *,
 };
-use std::collections::HashMap;
-const BG: u32 = 0x141c22;
-const PANEL: u32 = 0x1b262e;
-const EDGE: u32 = 0x30414b;
-const SOFT: u32 = 0xa1b5c1;
-const INK: u32 = 0xe6eef1;
-const TEAL: u32 = 0x80ddcd;
-const PURPLE: u32 = 0xc4affb;
-fn color(s: &str) -> u32 {
-    match s {
-        "Blocked" => 0xffac79,
-        "Active" => 0x7cc7fd,
-        "Closed" | "Done" => 0x75d1a7,
-        _ => SOFT,
-    }
-}
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 #[derive(Clone, Copy)]
 enum DeskAction {
     Help,
@@ -111,15 +102,20 @@ pub struct Desk {
     tabs: Vec<Id>,
     notice: Option<&'static str>,
     body_scroll: ScrollHandle,
+    /// How far down the open details to scroll once they are drawn at a new size, from 0 to 1.
+    body_part: Rc<Cell<Option<f32>>>,
     /// Where the open details were scrolled to, while their text is still to be loaded.
     body_waits: Option<Point<Pixels>>,
     saved: HashMap<Id, Snapshot>,
     list: ListState,
     rows: Vec<Row>,
     pan: ScrollHandle,
+    /// The look everything was last measured for.
+    look: Look,
+    _look: Subscription,
 }
 fn bar() -> Div {
-    div().flex().items_center().gap(px(9.))
+    div().flex().items_center().gap(u(9.))
 }
 /// The top of each issue in the graph, and the height of all of them.
 fn graph_rows(rows: &[Row]) -> (HashMap<Id, f32>, f32) {
@@ -144,7 +140,7 @@ fn graph_rows(rows: &[Row]) -> (HashMap<Id, f32>, f32) {
     (ys, leaf)
 }
 fn text(t: impl Into<SharedString>, c: u32, s: f32) -> Div {
-    div().text_color(rgb(c)).text_size(px(s)).child(t.into())
+    div().text_color(rgb(c)).text_size(u(s)).child(t.into())
 }
 impl Desk {
     #[cfg(any(not(any(feature = "review", feature = "pilot")), feature = "capture"))]
@@ -231,10 +227,43 @@ impl Desk {
             tabs,
             notice: None,
             body_scroll: ScrollHandle::new(),
+            body_part: Rc::default(),
             body_waits: None,
             saved: HashMap::new(),
             list: ListState::new(rows.len(), ListAlignment::Top, px(250.)),
             pan: ScrollHandle::new(),
+            look: look(cx),
+            _look: cx.observe_global::<Look>(Self::resize),
+        }
+    }
+    /// Measures again for a new text size or row spacing, at the same place in every tab.
+    fn resize(&mut self, cx: &mut Context<Self>) {
+        let old = std::mem::replace(&mut self.look, look(cx));
+        cx.notify();
+        if (old.text, old.spacing) == (self.look.text, self.look.spacing) {
+            return;
+        }
+        self.list.remeasure();
+        if let Some(tasks) = &self.tasks {
+            tasks.remeasure();
+        }
+        let by = self.look.scale() / old.scale();
+        self.pan.set_offset(self.pan.offset() * by);
+        for view in self
+            .history
+            .iter_mut()
+            .chain(&mut self.forward)
+            .chain(self.saved.values_mut())
+        {
+            view.pan = view.pan * by;
+            view.body = view.body * by;
+            // The row that was first stays first. How far into it the old view was no longer fits.
+            view.top.offset_in_item = px(0.);
+        }
+        self.body_waits = self.body_waits.map(|at| at * by);
+        let (at, end) = (self.body_scroll.offset().y, self.body_scroll.max_offset().y);
+        if end > px(0.) {
+            self.body_part.set(Some(at / end));
         }
     }
     fn refresh(&mut self, top: Option<ListOffset>) {
@@ -272,6 +301,7 @@ impl Desk {
     fn scroll_body(&mut self, offset: Point<Pixels>) {
         let opened = self.page.opened.map(|id| self.page.issue(id).body);
         self.body_waits = matches!(opened, Some(Description::NotSaved)).then_some(offset);
+        self.body_part.set(None);
         self.body_scroll.set_offset(offset);
     }
     fn navigate(&mut self, action: DeskAction) -> Result<ListOffset, &'static str> {
@@ -558,6 +588,18 @@ impl Desk {
         c: u32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.btn_over(key, label, a, c, look(cx).hover, cx)
+    }
+    /// A button that turns `over` while the pointer is on it.
+    fn btn_over(
+        &self,
+        key: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        a: DeskAction,
+        c: u32,
+        over: u32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let label = label.into();
         div()
             .id(key)
@@ -567,38 +609,46 @@ impl Desk {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(5.))
-            .px(px(8.))
-            .h(px(26.))
-            .text_size(px(12.))
+            .rounded(u(5.))
+            .px(u(8.))
+            .min_h(u(26.))
+            .text_size(u(12.))
             .text_color(rgb(c))
-            .hover(|d| d.bg(rgb(EDGE)))
-            .child(label)
+            .max_w_full()
+            .hover(move |d| d.bg(rgb(over)))
+            .child(div().min_w_0().child(label))
             .on_click(cx.listener(move |s, _, w, cx| {
                 cx.stop_propagation();
                 s.do_it(a, w, cx)
             }))
     }
     fn details(&self, n: Id, wide: bool, cx: &mut Context<Self>) -> Div {
+        let l = look(cx);
         let i = self.page.issue(n);
         let mut meta = bar().when(!wide, |d| d.flex_wrap());
         if self.graph {
-            meta = meta.child(text(i.key.clone(), INK, 12.))
+            meta = meta.child(
+                text(format!("{}   {}", i.key, i.title), l.ink, 12.)
+                    .id("details-title")
+                    .role(Role::Label)
+                    .aria_label(i.title.clone())
+                    .min_w_0(),
+            )
         }
-        meta = meta.child(text(i.who.clone(), TEAL, 12.).font_weight(FontWeight::SEMIBOLD));
+        meta = meta.child(text(i.who.clone(), l.accent, 12.).font_weight(FontWeight::SEMIBOLD));
         if let Some(priority) = &i.priority {
-            meta = meta.child(text(format!("Priority: {priority}"), SOFT, 12.));
+            meta = meta.child(text(format!("Priority: {priority}"), l.soft, 12.));
         }
         if self.trial.is_live() && self.page.destination(n) != Ok(n) {
-            meta = meta.child(self.btn("jump", "Follow", DeskAction::Jump(n), PURPLE, cx));
+            meta = meta.child(self.btn("jump", "Follow", DeskAction::Jump(n), l.link, cx));
         } else if self.trial.is_live() && !self.page.query.is_empty() {
-            meta = meta.child(self.btn("reveal", "Reveal in tree", DeskAction::Jump(n), TEAL, cx));
+            meta = meta.child(self.btn("reveal", "Reveal in tree", DeskAction::Jump(n), l.accent, cx));
         } else if self.page.destination(n) != Ok(n) {
             let label = match self.page.navigate(n) {
                 Ok(page) => format!("Open in {}  ↗", page.issue(page.root).title),
                 Err(message) => message.to_string(),
             };
-            meta = meta.child(self.btn("jump", label, DeskAction::Jump(n), PURPLE, cx));
+            meta = meta.child(self.btn("jump", label, DeskAction::Jump(n), l.link, cx));
         } else {
             for (dst, relation) in self.page.links_for(n) {
                 let target = self.page.issue(dst);
@@ -610,7 +660,7 @@ impl Desk {
                         format!("{relation}  {}   {}  ↗", target.key, target.title)
                     },
                     DeskAction::Jump(dst),
-                    PURPLE,
+                    l.link,
                     cx,
                 ));
             }
@@ -641,50 +691,68 @@ impl Desk {
             .aria_label(description.clone())
             .aria_description(format!("Owner: {}", i.who))
             .min_w_0()
-            .max_h(px(95.))
+            .max_h(u(95.))
             .overflow_y_scroll()
             .track_scroll(&self.body_scroll)
             .child(
-                text(description, 0xd2e1e5, 13.)
-                    .line_height(px(19.))
+                text(description, l.ink, 13.)
+                    .line_height(u(19.))
                     .w_full(),
             );
-        let close = self.btn("close", "Close  ×", DeskAction::Close, SOFT, cx);
+        let (part, scroll) = (self.body_part.clone(), self.body_scroll.clone());
+        // Comes after the description, whose height is known by then.
+        let place = canvas(
+            move |_, w, cx| {
+                if let Some(part) = part.take() {
+                    let end = scroll.max_offset().y;
+                    scroll.set_offset(point(scroll.offset().x, end * part));
+                    w.defer(cx, |w, _| w.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        let close = self.btn("close", "Close  ×", DeskAction::Close, l.soft, cx);
         if wide {
             return meta
-                .bg(rgb(0x1b3036))
+                .bg(rgb(l.panel))
                 .border_l_2()
-                .border_color(rgb(TEAL))
-                .px(px(16.))
-                .py(px(5.))
+                .border_color(rgb(l.accent))
+                .px(u(16.))
+                .py(u(5.))
                 .child(body.flex_1())
+                .child(place)
                 .child(close);
         }
         div()
             .flex()
             .flex_col()
-            .bg(rgb(0x1b3036))
+            .bg(rgb(l.panel))
             .border_l_2()
-            .border_color(rgb(TEAL))
-            .pl(px(28.))
-            .pr(px(12.))
-            .pt(px(3.))
-            .pb(px(10.))
+            .border_color(rgb(l.accent))
+            .pl(u(28.))
+            .pr(u(12.))
+            .pt(u(3.))
+            .pb(u(10.))
             .child(meta.child(div().flex_1()).child(close))
-            .child(body.mt(px(3.)))
+            .child(body.mt(u(3.)))
+            .child(place)
     }
     fn row(&self, ix: usize, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+        let l = look(cx);
         let r = self.rows[ix];
         let n = r.id;
         let i = self.page.issue(n);
         let active = self.page.selected == n;
+        let open = self.page.opened == Some(n);
         let link = r.relation.is_some();
         let title = if i.children_unknown && !link {
             format!("Children unavailable · {}", i.title)
         } else {
             i.title.clone()
         };
-        let col = if link { PURPLE } else { INK };
+        let col = if link { l.link } else { l.ink };
         let line = div();
         #[cfg(test)]
         let line = {
@@ -709,20 +777,20 @@ impl Desk {
             .when(r.branch, |d| {
                 d.aria_expanded(self.page.is_narrowed() || !self.page.folded.contains(&n))
             })
-            .h(px(35.))
+            .min_h(px(l.row()))
             .flex()
             .items_center()
-            .pl(px(9. + r.depth.min(10) as f32 * 19.))
-            .pr(px(10.))
+            .pl(u(9. + r.depth.min(10) as f32 * 19.))
+            .pr(u(10.))
             .border_l_2()
-            .border_color(rgb(if active { TEAL } else { BG }))
-            .bg(rgb(if active { 0x264448 } else { BG }))
-            .hover(|s| s.bg(rgb(0x243740)))
+            .border_color(rgb(if active { l.accent } else { l.bg }))
+            .bg(rgb(if active { l.selected } else { l.bg }))
+            .hover(|s| s.bg(rgb(l.hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |s, _, w, cx| s.do_it(DeskAction::Toggle(n), w, cx)));
         if r.branch && !self.page.is_narrowed() {
             line = line.child(
-                self.btn(
+                self.btn_over(
                     ("fold", n),
                     if self.page.folded.contains(&n) {
                         "▶"
@@ -730,36 +798,37 @@ impl Desk {
                         "▼"
                     },
                     DeskAction::Fold(n),
-                    SOFT,
+                    l.soft,
+                    l.bg,
                     cx,
                 )
                 .aria_label(format!("Toggle children of {}", i.key))
-                .w(px(26.)),
+                .w(u(26.)),
             )
         } else {
             line = line.child(
                 text(
                     if link { "↗" } else { "└" },
-                    if link { PURPLE } else { SOFT },
+                    if link { l.link } else { l.soft },
                     13.,
                 )
-                .w(px(26.))
-                .pl(px(7.)),
+                .w(u(26.))
+                .pl(u(7.)),
             )
         }
         line = line.child(
-            text(i.key.clone(), if link { PURPLE } else { SOFT }, 12.)
-                .w(px(if self.trial.connected() { 148. } else { 50. }))
+            text(i.key.clone(), if link { l.link } else { l.soft }, 12.)
+                .w(u(if self.trial.connected() { 148. } else { 50. }))
                 .flex_none()
-                .mr(px(8.))
-                .truncate(),
+                .mr(u(8.))
+                .when(!open, |d| d.truncate()),
         );
         if let Some(rel) = r.relation {
-            line = line.child(text(rel, PURPLE, 12.).mr(px(10.)))
+            line = line.child(text(rel, l.link, 12.).mr(u(10.)))
         }
         line = line
             .child(
-                text(title, col, 14.)
+                text(title, col, l.title())
                     .font_weight(if r.depth == 0 || active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -767,10 +836,11 @@ impl Desk {
                     })
                     .flex_1()
                     .min_w_0()
-                    .truncate(),
+                    // An open row has room for all of a long title.
+                    .when(!open, |d| d.truncate()),
             )
             .child(
-                self.btn(
+                self.btn_over(
                     ("status", n),
                     format!(
                         "{}  {}",
@@ -783,35 +853,40 @@ impl Desk {
                         i.status
                     ),
                     DeskAction::Filter(n),
-                    color(&i.status),
+                    l.status(&i.status),
+                    l.bg,
                     cx,
                 )
                 .aria_label(format!("Filter by {}", i.status))
-                .w(px(92.))
-                .justify_start(),
+                .w(u(92.))
+                .flex_none()
+                .justify_start()
+                .when(!open, |d| d.truncate()),
             );
         let mut block = div().flex().flex_col().w_full().child(line);
-        if self.page.opened == Some(n) {
+        if open {
             block = block.child(self.details(n, wide, cx))
         }
         block.into_any_element()
     }
     fn graph(&mut self, w: &Window, cx: &mut Context<Self>) -> Div {
+        let l = look(cx);
         let cols = self.rows.iter().map(|r| r.depth).max().unwrap_or(0) + 1;
+        let by = l.scale();
         let width = (f32::from(w.viewport_size().width) - 26.)
-            .max(cols as f32 * if self.trial.connected() { 230. } else { 190. });
+            .max(cols as f32 * by * if self.trial.connected() { 230. } else { 190. });
         let step = width / cols as f32;
         let (ys, leaf) = graph_rows(&self.rows);
         let mut map = div()
             .relative()
             .w(px(width))
-            .h(px(leaf + 20.))
+            .h(u(leaf + 20.))
             .flex_shrink_0();
         for r in &self.rows {
             let n = r.id;
             let i = self.page.issue(n);
-            let y = ys[&n];
-            let x = 12. + r.depth as f32 * step;
+            let y = ys[&n] * by;
+            let x = 12. * by + r.depth as f32 * step;
             let selected = n == self.page.selected;
             let linked = r.relation.is_some();
             if selected && self.reveal_node {
@@ -824,29 +899,26 @@ impl Desk {
                         .min(px(0.))
                 };
                 let room = w.viewport_size();
+                let below = if self.page.opened.is_some() { 190. } else { 128. };
+                let mut height = room.height - px(by * below);
+                // Before the graph is first drawn it has no height of its own.
+                let drawn = self.pan.bounds().size.height;
+                if drawn > px(0.) {
+                    height = height.min(drawn);
+                }
                 self.pan.set_offset(point(
-                    fit(previous.x, x - 6., x + step - 18., room.width),
-                    fit(
-                        previous.y,
-                        y - 6.,
-                        y + 65.,
-                        room.height
-                            - px(if self.page.opened.is_some() {
-                                190.
-                            } else {
-                                128.
-                            }),
-                    ),
+                    fit(previous.x, x - 6. * by, x + step - 18. * by, room.width),
+                    fit(previous.y, y - 6. * by, y + 65. * by, height),
                 ));
             }
             if r.parent != 0 {
-                let py = ys[&r.parent] + 29.;
-                let cy = y + 29.;
-                let c = if linked { PURPLE } else { 0x587480 };
+                let py = (ys[&r.parent] + 29.) * by;
+                let cy = y + 29. * by;
+                let c = if linked { l.link } else { l.outline };
                 for (l, t, a, b) in [
-                    (x - 24., py, 12., 1.),
-                    (x - 12., py.min(cy), 1., (py - cy).abs() + 1.),
-                    (x - 12., cy, 12., 1.),
+                    (x - 24. * by, py, 12. * by, 1.),
+                    (x - 12. * by, py.min(cy), 1., (py - cy).abs() + 1.),
+                    (x - 12. * by, cy, 12. * by, 1.),
                 ] {
                     map = map.child(
                         div()
@@ -880,28 +952,36 @@ impl Desk {
                     .absolute()
                     .top(px(y))
                     .left(px(x))
-                    .w(px(step - 24.))
-                    .h(px(59.))
-                    .rounded(px(7.))
+                    .w(px(step - 24. * by))
+                    .h(u(59.))
+                    .rounded(u(7.))
                     .border_1()
                     .border_color(rgb(if selected {
-                        TEAL
+                        l.accent
                     } else if linked {
-                        PURPLE
+                        l.link
                     } else {
-                        0x7798a4
+                        l.outline
                     }))
-                    .bg(rgb(if selected { 0x244346 } else { PANEL }))
-                    .hover(|s| s.bg(rgb(EDGE)))
-                    .px(px(9.))
-                    .py(px(4.))
+                    .bg(rgb(if selected { l.selected } else { l.panel }))
+                    .hover(|s| s.bg(rgb(l.hover)))
+                    .px(u(9.))
+                    .py(u(4.))
                     .cursor_pointer()
-                    .child(text(
-                        key,
-                        if linked { PURPLE } else { color(&i.status) },
-                        11.,
-                    ))
-                    .child(text(i.title, INK, 12.).line_height(px(16.)))
+                    .child(
+                        text(
+                            key,
+                            if linked { l.link } else { l.status(&i.status) },
+                            11.,
+                        )
+                        .truncate(),
+                    )
+                    .child(
+                        text(i.title, l.ink, 12.)
+                            .line_height(u(16.))
+                            .line_clamp(2)
+                            .text_ellipsis(),
+                    )
                     .on_click(
                         cx.listener(move |s, _, w, cx| s.do_it(DeskAction::Toggle(n), w, cx)),
                     ),
@@ -932,16 +1012,17 @@ impl Render for Desk {
         if self.tasks.is_some() {
             return self.task_panel(cx).into_any_element();
         }
+        let l = look(cx);
         let wide = w.viewport_size().width >= px(980.) && !self.graph && !self.trial.connected();
-        let active = |b| if b { TEAL } else { SOFT };
+        let active = |b| if b { l.accent } else { l.soft };
         let compact = w.viewport_size().width < px(800.);
         let mut head = bar()
-            .h(px(51.))
+            .min_h(u(51.))
             .flex_none()
-            .px(px(14.))
-            .bg(rgb(PANEL))
+            .px(u(14.))
+            .bg(rgb(l.panel))
             .child(
-                text(if compact { "⑂" } else { "⑂  Canopy" }, INK, 16.)
+                text(if compact { "⑂" } else { "⑂  Canopy" }, l.ink, 16.)
                     .font_weight(FontWeight::BOLD),
             )
             .child(
@@ -992,25 +1073,27 @@ impl Render for Desk {
                 )
                 .role(Role::Tab)
                 .aria_selected(on)
-                .bg(rgb(if on { EDGE } else { PANEL })),
+                .bg(rgb(if on { l.hover } else { l.panel })),
             );
         }
         head = head.child(tabs);
         if self.tabs.len() > 1 {
             head = head.child(
-                self.btn("close-tab", "×", CloseTab, SOFT, cx)
+                self.btn("close-tab", "×", CloseTab, l.soft, cx)
                     .aria_label(format!("Close {}", self.page.issue(self.page.root).title)),
             );
         }
         head = head
             .child(div().flex_1())
             .child(
-                self.btn("help", if compact { "?" } else { "Help" }, Help, SOFT, cx)
+                self.btn("help", if compact { "?" } else { "Help" }, Help, l.soft, cx)
                     .aria_label("Help"),
             )
+            .child(settings::button(compact))
             .child(
-                div().w(px(if compact { 176. } else { 220. })).child(
+                div().flex_none().w(u(if compact { 164. } else { 220. })).child(
                     Input::new(&self.input)
+                        .bg(rgb(l.bg))
                         .role(Role::SearchInput)
                         .aria_label("Find issues or people")
                         .small()
@@ -1027,11 +1110,14 @@ impl Render for Desk {
             })
         };
         let tools = tools
-            .h(px(44.))
+            .min_h(u(44.))
+            .py(u(4.))
+            .flex_wrap()
+            .gap_y(u(2.))
             .flex_none()
-            .px(px(14.))
+            .px(u(14.))
             .border_b_1()
-            .border_color(rgb(EDGE))
+            .border_color(rgb(l.edge))
             .child(
                 self.btn("outline", "Outline", Graph(false), active(!self.graph), cx)
                     .aria_toggled(if self.graph {
@@ -1039,7 +1125,7 @@ impl Render for Desk {
                     } else {
                         Toggled::True
                     })
-                    .bg(rgb(if self.graph { BG } else { EDGE })),
+                    .bg(rgb(if self.graph { l.bg } else { l.hover })),
             )
             .child(
                 self.btn("graph", "Graph", Graph(true), active(self.graph), cx)
@@ -1048,9 +1134,9 @@ impl Render for Desk {
                     } else {
                         Toggled::False
                     })
-                    .bg(rgb(if self.graph { EDGE } else { BG })),
+                    .bg(rgb(if self.graph { l.hover } else { l.bg })),
             )
-            .child(self.btn("next-tasks", "Next tasks", Tasks, TEAL, cx))
+            .child(self.btn("next-tasks", "Next tasks", Tasks, l.accent, cx))
             .children(self.narrowing_tools(cx))
             .child(div().flex_1())
             // The sample's switch for linked issues needs the room in a small window.
@@ -1065,7 +1151,7 @@ impl Render for Desk {
                             self.rows.iter().filter(|r| r.relation.is_some()).count()
                         )
                     },
-                    SOFT,
+                    l.soft,
                     12.,
                 ))
             })
@@ -1079,7 +1165,7 @@ impl Render for Desk {
                             "+  Linked issues"
                         },
                         Links,
-                        if self.page.links { PURPLE } else { SOFT },
+                        if self.page.links { l.link } else { l.soft },
                         cx,
                     )
                     .aria_label("Linked issues")
@@ -1094,10 +1180,10 @@ impl Render for Desk {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
-            .text_color(rgb(INK))
-            .text_size(px(13.))
-            .line_height(px(19.))
+            .bg(rgb(l.bg))
+            .text_color(rgb(l.ink))
+            .text_size(u(13.))
+            .line_height(u(19.))
             .id("workspace")
             .role(Role::Group)
             .aria_label("Canopy workspace")
@@ -1226,10 +1312,25 @@ impl Render for Desk {
         if self.rows.is_empty() {
             panel = panel.child(self.empty_tree(cx))
         } else if self.graph {
-            panel = panel.child(self.graph(w, cx));
-            if let Some(n) = self.page.opened {
-                panel = panel.child(self.details(n, wide, cx))
-            }
+            let graph = self.graph(w, cx);
+            // Tall details scroll, and leave the graph half of the room.
+            let details = self.page.opened.map(|n| {
+                div()
+                    .id("graph-details")
+                    .flex_none()
+                    .max_h(relative(0.5))
+                    .overflow_y_scroll()
+                    .child(self.details(n, wide, cx))
+            });
+            panel = panel.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(graph)
+                    .children(details),
+            );
         } else {
             let v = cx.entity();
             panel = panel.child(

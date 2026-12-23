@@ -710,13 +710,14 @@ impl Accounts {
     }
 
     pub(super) fn saved_controls(&self, a: &Account, cx: &mut Context<Self>) -> Div {
-        let mut out = div().flex().flex_col().gap(px(6.));
+        let l = look(cx);
+        let mut out = div().flex().flex_col().gap(u(l.gap() - 2.));
         if let Some(ws) = self.store.get(a) {
             if !ws.tabs.is_empty() {
                 out = out.child(
                     row()
                         .child(button("resume", "Resume workspace", Action::Resume, cx))
-                        .child(label(format!("{} tabs", ws.tabs.len()))),
+                        .child(label(l, format!("{} tabs", ws.tabs.len()))),
                 );
             }
             for (i, (name, view)) in ws.views.iter().enumerate() {
@@ -728,7 +729,7 @@ impl Accounts {
                     row()
                         .child(button(("view", i), name.clone(), Action::View(i), cx))
                         .child(
-                            label(about.clone())
+                            label(l, about.clone())
                                 .id(("about-view", i))
                                 .role(Role::Label)
                                 .aria_label(about),
@@ -839,6 +840,7 @@ impl Accounts {
         });
     }
     pub(super) fn task_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = look(cx);
         let mut list = div()
             .id("task-list")
             .flex_1()
@@ -847,11 +849,11 @@ impl Accounts {
             .track_scroll(&self.task_scroll)
             .flex()
             .flex_col()
-            .gap(px(8.));
+            .gap(u(l.gap()));
         if self.tasks.is_empty() {
             let message = "No unfinished issues";
             list = list.child(
-                label(message)
+                label(l, message)
                     .id("no-tasks")
                     .role(Role::Status)
                     .aria_label(message),
@@ -882,7 +884,7 @@ impl Accounts {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap(px(8.))
+            .gap(u(8.))
             .child(
                 row()
                     .flex_none()

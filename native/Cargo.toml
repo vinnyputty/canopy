@@ -6,7 +6,7 @@ publish = false
 
 [features]
 review = ["kit"]
-pilot = ["kit", "dep:async-channel", "dep:form_urlencoded", "dep:gpui_apple", "dep:futures-lite", "dep:libc", "dep:objc2", "dep:oo7", "dep:raw-window-handle", "dep:sha2", "dep:x11rb"]
+pilot = ["kit", "dep:ashpd", "dep:async-channel", "dep:form_urlencoded", "dep:gpui_apple", "dep:futures-lite", "dep:libc", "dep:objc2", "dep:oo7", "dep:raw-window-handle", "dep:sha2", "dep:x11rb"]
 kit = ["dep:accesskit_macos", "dep:gpui-kit"]
 capture = ["kit", "gpui-kit/test-support"]
 
@@ -31,6 +31,13 @@ raw-window-handle = { version = "0.6", optional = true }
 x11rb = { version = "0.13", features = ["randr"], optional = true }
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"], optional = true }
 futures-lite = { version = "2", optional = true }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"], optional = true }
+
+[dev-dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+futures-lite = "2"
+image = { version = "0.25", default-features = false }
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }
 
 [profile.release]
 strip = true

@@ -14,9 +14,10 @@ use crate::{
     live::Check,
     model::Page,
     profile::{Profile, tests::Home},
+    settings::{self, Kept},
 };
 use gpui_kit::{
-    AppContext, Context, Entity, TestAppContext, VisualTestContext, Window, base::Root, px, size,
+    AppContext, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window, WindowAppearance, base::Root, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -214,6 +215,10 @@ impl App {
         seed(&profile);
         cx.update(gpui_kit::init);
         cx.update(super::offer_quit);
+        cx.update(|cx| {
+            settings::offer(cx);
+            settings::start(Kept::load(&profile), WindowAppearance::Light, cx);
+        });
         let (events, received) = async_channel::unbounded();
         let arguments = arguments.iter().map(|text| text.to_string()).collect();
         let mut view = None;
@@ -224,6 +229,7 @@ impl App {
                 s.listen(arguments, received, w, cx);
                 s
             });
+            settings::follow(w);
             view = Some(accounts.clone());
             Root::new(accounts, w, cx)
         });
@@ -302,6 +308,29 @@ impl App {
             w.debug_a11y_tree_json().unwrap()
         })
     }
+    /// Presses and releases each key, and lets the window answer before the next one.
+    pub fn press(&mut self, keys: &str) -> Screen {
+        for key in keys.split(' ') {
+            self.v.simulate_keystrokes(key);
+            let keystroke = Keystroke {
+                key: key.into(),
+                ..Default::default()
+            };
+            self.v.simulate_event(KeyUpEvent { keystroke });
+            self.screen();
+        }
+        self.screen()
+    }
+    pub fn screen(&mut self) -> Screen {
+        // A menu takes the focus once it is drawn, and its first control after that.
+        self.shown();
+        self.shown();
+        Screen(serde_json::from_str(&self.shown()).unwrap())
+    }
+    pub fn small(&mut self) {
+        self.v.simulate_resize(size(px(640.), px(380.)));
+        self.v.run_until_parked();
+    }
     /// Another launch of this profile, which has not been answered yet.
     pub fn launch(&mut self, arguments: &[&str]) -> UnixStream {
         let (request, launch) = Request::pair(arguments);
@@ -335,6 +364,36 @@ impl App {
 }
 
 /// What a launch was told, or nothing if it is still waiting.
+/// What assistive technology is told.
+pub struct Screen(pub serde_json::Value);
+
+impl Screen {
+    pub fn nodes(&self) -> impl Iterator<Item = &serde_json::Value> {
+        self.0["nodes"].as_object().unwrap().values().map(|node| &node["aria"])
+    }
+    pub fn named(&self, role: &str, label: &str) -> Option<&serde_json::Value> {
+        self.nodes().find(|node| node["role"] == role && node["label"] == label)
+    }
+    pub fn get(&self, role: &str, label: &str) -> &serde_json::Value {
+        self.named(role, label)
+            .unwrap_or_else(|| panic!("no {role} named {label:?} in {:?}", self.labels()))
+    }
+    pub fn labels(&self) -> Vec<&str> {
+        self.nodes().filter_map(|node| node["label"].as_str()).collect()
+    }
+    pub fn with_role(&self, role: &str) -> Vec<&str> {
+        let nodes = self.nodes().filter(|node| node["role"] == role);
+        nodes.filter_map(|node| node["label"].as_str()).collect()
+    }
+    pub fn focused(&self) -> &str {
+        let id = self.0["active_descendant_focus"]
+            .as_str()
+            .or(self.0["gpui_focus"].as_str())
+            .expect("nothing is focused");
+        self.0["nodes"][id]["aria"]["label"].as_str().unwrap()
+    }
+}
+
 pub fn said(mut launch: UnixStream) -> String {
     launch.set_nonblocking(true).unwrap();
     let mut answer = [0; 64];
