@@ -203,8 +203,8 @@ Like [Electron’s Jira reader](../docs/jira.md), the trial follows parent relat
 
 1. Connect to **GitHub trial** or **Jira trial**. Both start read-only. Select a regular issue in Outline or Graph. If you’re on a linked row, follow it to its owning tree first.
 2. Choose **Enable trial edits** or press E. **Cancel** leaves the trial read-only. **Enable** allows edits until you disconnect.
-3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value.
-4. Escape or **Cancel** closes an unchanged field. If you changed the text, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
+3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change and removes spaces at the start and end. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value.
+4. Escape or **Cancel** closes the field if saving would change nothing, such as when you only added spaces at the start or end. Otherwise, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
 5. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
 
 The local sample, linked rows and incomplete or stale trees have no edit control. Refresh a stale trial or reconnect after access expires. The [editing and authoring decisions](editing.md) cover simulated errors, safe retries and work that stays on the provider website.

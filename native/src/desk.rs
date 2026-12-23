@@ -123,7 +123,10 @@ impl Desk {
         let input = cx.new(|cx| InputState::new(w, cx).placeholder("Find issues or people"));
         let sub = cx.subscribe_in(&input, w, |s: &mut Self, state, event, w, cx| match event {
             InputEvent::Change => {
-                let query = state.read(cx).value().to_string();
+                let mut query = state.read(cx).value().to_string();
+                if query.trim().is_empty() {
+                    query.clear();
+                }
                 if query == s.page.query {
                     return;
                 }
@@ -1192,3 +1195,37 @@ impl Render for Desk {
 
 #[cfg(feature = "capture")]
 pub mod replay;
+
+#[cfg(test)]
+mod tests {
+    use super::Desk;
+    use gpui_kit::{AppContext, TestAppContext, VisualTestContext, base, px, size};
+
+    #[gpui_kit::test]
+    fn blank_query_is_not_a_search(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut desk = None;
+        let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+            let view = cx.new(|cx| Desk::new(w, cx));
+            desk = Some(view.clone());
+            base::Root::new(view, w, cx)
+        });
+        let desk = desk.unwrap();
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        let state = |v: &mut VisualTestContext| {
+            v.run_until_parked();
+            v.update(|_, cx| {
+                let page = &desk.read(cx).page;
+                (page.query.clone(), page.selected, page.opened)
+            })
+        };
+        let before = state(&mut v);
+        assert_eq!(before, (String::new(), 419, Some(419)));
+        v.simulate_keystrokes("/ space space");
+        assert_eq!(state(&mut v), before);
+        v.simulate_keystrokes("c h e c k");
+        assert_eq!(state(&mut v).0, "  check");
+        v.simulate_keystrokes("secondary-a space");
+        assert!(state(&mut v).0.is_empty());
+    }
+}

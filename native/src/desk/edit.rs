@@ -121,6 +121,18 @@ impl Store {
     }
 }
 
+fn submission<'a>(draft: &'a str, original: &str) -> &'a str {
+    if draft == original {
+        draft
+    } else {
+        draft.trim()
+    }
+}
+
+fn is_changed(draft: &str, original: &str) -> bool {
+    submission(draft, original) != original
+}
+
 pub(super) enum Editor {
     Permission,
     Field {
@@ -203,7 +215,7 @@ impl Desk {
         else {
             return true;
         };
-        if input.read(cx).value().as_ref() == original {
+        if !is_changed(&input.read(cx).value(), original) {
             return true;
         }
         *discard = true;
@@ -285,7 +297,7 @@ impl Desk {
                             if !matches!(action, Cancel) {
                                 return;
                             }
-                            if input.read(cx).value().as_ref() != original {
+                            if is_changed(&input.read(cx).value(), original) {
                                 *discard = true;
                                 self.focus.focus(w, cx);
                                 cx.notify();
@@ -313,7 +325,7 @@ impl Desk {
                 if matches!(problem, Some(Problem::Unknown)) != matches!(action, Check) {
                     return;
                 }
-                let value = input.read(cx).value().trim().to_string();
+                let value = submission(&input.read(cx).value(), original).to_owned();
                 #[cfg(feature = "pilot")]
                 if eligible && issue.identity == *identity {
                     if let Some(account) = self.trial.edits.account.clone() {
@@ -326,6 +338,7 @@ impl Desk {
                         let original = original.clone();
                         let check_only = matches!(action, Check);
                         self.trial.edits.busy = true;
+                        self.focus.focus(w, cx);
                         let read = cx.background_spawn(async move {
                             let result = account.edit_title(&issue, &original, &value, check_only);
                             (identity, value, result)
@@ -458,11 +471,27 @@ impl Desk {
                 if self.trial.edits.busy {
                     panel = panel.child(text("Saving or checking…", SOFT, 13.));
                 }
-                panel = panel.child(text(format!("New {field}"), SOFT, 13.)).child(
-                    Input::new(input)
-                        .aria_label(field)
-                        .disabled(waiting || self.trial.edits.busy),
-                );
+                panel = panel.child(text(format!("New {field}"), SOFT, 13.));
+                // Disabling an Input clears its undo history.
+                panel = if waiting || self.trial.edits.busy {
+                    let draft = input.read(cx).value();
+                    panel.child(
+                        div()
+                            .id("locked-draft")
+                            .role(Role::Paragraph)
+                            .aria_label(format!("{field}: {draft}"))
+                            .min_h(px(32.))
+                            .px(px(12.))
+                            .py(px(5.))
+                            .border_1()
+                            .border_color(rgb(EDGE))
+                            .rounded(px(6.))
+                            .text_color(rgb(SOFT))
+                            .child(draft),
+                    )
+                } else {
+                    panel.child(Input::new(input).aria_label(field))
+                };
                 if let Some(problem) = problem {
                     let message = match problem {
                         Problem::Invalid => {
@@ -557,7 +586,10 @@ impl Desk {
 mod tests {
     use super::{Action, Desk, DeskAction, Editor, Fault, Problem, Store};
     use crate::model::Page;
-    use gpui_kit::{AppContext, ClipboardItem, TestAppContext, VisualTestContext, base, px, size};
+    use gpui_kit::{
+        AppContext, ClipboardItem, Entity, TestAppContext, VisualTestContext, base,
+        component::input::InputState, px, size,
+    };
 
     #[cfg(feature = "pilot")]
     #[gpui_kit::test]
@@ -824,8 +856,7 @@ mod tests {
         });
     }
 
-    #[gpui_kit::test]
-    fn pasted_title_saves_without_surrounding_space(cx: &mut TestAppContext) {
+    fn open_trial(cx: &mut TestAppContext) -> (Entity<Desk>, VisualTestContext) {
         cx.update(gpui_kit::init);
         let mut desk = None;
         let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
@@ -833,24 +864,134 @@ mod tests {
             desk = Some(view.clone());
             base::Root::new(view, w, cx)
         });
-        let desk = desk.unwrap();
         let mut v = VisualTestContext::from_window(window.into(), cx);
         v.simulate_keystrokes("cmd-shift-g enter");
         v.run_until_parked();
         v.simulate_keystrokes("e enter e");
         v.run_until_parked();
+        (desk.unwrap(), v)
+    }
+
+    fn field(s: &Desk) -> Entity<InputState> {
+        let Some(Editor::Field { input, .. }) = &s.editor else {
+            panic!("field missing")
+        };
+        input.clone()
+    }
+
+    #[gpui_kit::test]
+    fn pasted_title_saves_without_surrounding_space(cx: &mut TestAppContext) {
+        let (desk, mut v) = open_trial(cx);
         v.write_to_clipboard(ClipboardItem::new_string("Resume\nuploads\n".into()));
         v.simulate_keystrokes("secondary-a secondary-v");
         v.update(|w, cx| {
             desk.update(cx, |s, cx| {
-                let Some(Editor::Field { input, .. }) = &s.editor else {
-                    panic!("field missing")
-                };
-                assert_eq!(input.read(cx).value().as_ref(), "Resume uploads ");
+                assert_eq!(field(s).read(cx).value().as_ref(), "Resume uploads ");
                 s.edit_action(Action::Save, w, cx);
                 assert!(s.editor.is_none());
                 assert_eq!(s.page.issue(419).title, "Resume uploads");
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn untouched_padded_title_sends_no_write(cx: &mut TestAppContext) {
+        let (desk, mut v) = open_trial(cx);
+        v.update(|w, cx| {
+            desk.update(cx, |s, cx| {
+                s.edit_action(Action::Cancel, w, cx);
+                let identity = s.page.issue(419).identity;
+                s.trial.edits.titles.insert(identity, "Fix upload ".into());
+                s.page.apply_titles(&s.trial.edits.titles);
+                s.edit_action(Action::Open, w, cx);
+                assert_eq!(field(s).read(cx).value().as_ref(), "Fix upload ");
+                assert!(s.request_close(w, cx));
+                s.edit_action(Action::Save, w, cx);
+                assert!(s.editor.is_none());
+                assert_eq!(s.trial.edits.writes, 0);
+                assert_eq!(s.page.issue(419).title, "Fix upload ");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn discard_prompt_matches_what_save_would_change(cx: &mut TestAppContext) {
+        let (desk, mut v) = open_trial(cx);
+        v.update(|w, cx| {
+            desk.update(cx, |s, cx| {
+                let original = s.page.issue(419).title;
+                for (draft, changed) in [
+                    (format!(" {original} "), false),
+                    (format!("{original}s"), true),
+                    ("  ".into(), true),
+                ] {
+                    if s.editor.is_none() {
+                        s.edit_action(Action::Open, w, cx);
+                    }
+                    field(s).update(cx, |i, cx| i.set_value(draft, w, cx));
+                    assert_eq!(s.request_close(w, cx), !changed);
+                    if changed {
+                        s.edit_action(Action::Keep, w, cx);
+                    }
+                    s.edit_action(Action::Cancel, w, cx);
+                    assert_eq!(s.editor.is_some(), changed);
+                    if changed {
+                        s.edit_action(Action::Discard, w, cx);
+                    }
+                    assert!(s.editor.is_none());
+                }
+                assert_eq!(s.trial.edits.writes, 0);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn undo_survives_a_locked_draft(cx: &mut TestAppContext) {
+        let (desk, mut v) = open_trial(cx);
+        v.simulate_accessibility_activation();
+        let draw = |v: &mut VisualTestContext| {
+            v.run_until_parked();
+            v.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+                w.debug_a11y_tree_json().unwrap()
+            })
+        };
+        v.write_to_clipboard(ClipboardItem::new_string("Revised".into()));
+        v.simulate_keystrokes("secondary-a secondary-v");
+        let original = v.update(|_, cx| desk.read(cx).page.issue(419).title);
+        v.update(|w, cx| {
+            desk.update(cx, |s, cx| {
+                s.trial.edits.fault = Fault::Unreadable;
+                s.edit_action(Action::Save, w, cx);
+                assert!(matches!(
+                    s.editor,
+                    Some(Editor::Field {
+                        problem: Some(Problem::Unknown),
+                        ..
+                    })
+                ));
+            })
+        });
+        let locked = draw(&mut v);
+        assert!(locked.contains("Title: Revised") && !locked.contains("TextInput"));
+        v.simulate_keystrokes("x");
+        v.update(|w, cx| {
+            desk.update(cx, |s, cx| {
+                let Some(Editor::Field { problem, input, .. }) = &mut s.editor else {
+                    panic!("field missing")
+                };
+                *problem = Some(Problem::Retry);
+                input.update(cx, |i, cx| i.focus(w, cx));
+                cx.notify();
+            })
+        });
+        assert!(draw(&mut v).contains("TextInput"));
+        let value = |v: &mut VisualTestContext| {
+            v.update(|_, cx| field(desk.read(cx)).read(cx).value().to_string())
+        };
+        assert_eq!(value(&mut v), "Revised");
+        v.simulate_keystrokes("secondary-z");
+        assert_eq!(value(&mut v), original);
     }
 }
