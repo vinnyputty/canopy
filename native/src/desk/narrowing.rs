@@ -24,7 +24,7 @@ const SORTS: [SortBy; 6] = [
     SortBy::Status,
 ];
 
-const PRIORITY_PROBLEM: &str = "This tree doesn't say which priority is more urgent, so issues stay in the provider's order. Refresh to try again.";
+const PRIORITY_PROBLEM: &str = "Jira hasn't said which priority is more urgent, so issues stay in Jira's order. Canopy asks again every few minutes.";
 
 fn sort_name(by: SortBy, provider: Provider) -> &'static str {
     match (by, provider) {
@@ -159,6 +159,21 @@ impl Desk {
             .content(move |_, w, cx| view.update(cx, |s, cx| content(s, w, cx)))
     }
 
+    fn sort_label(&self) -> String {
+        let by = self.page.arrangement.sort.by;
+        if by == SortBy::Provider {
+            return "Sort".into();
+        }
+        let name = sort_name(by, self.page.provider());
+        let off = if self.lacks_order() { " (off)" } else { "" };
+        format!("Sort: {name}{off}")
+    }
+
+    /// Whether the chosen sort can't be done.
+    fn lacks_order(&self) -> bool {
+        self.page.arrangement.sort.by == SortBy::Priority && !self.page.knows_priority_order()
+    }
+
     /// Filters, Hide done and Sort for the row of tools.
     pub(super) fn narrowing_tools(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let provider = self.page.provider();
@@ -184,12 +199,10 @@ impl Desk {
         let direction = direction_names(sort.by)[usize::from(sort.descending)];
         let sorted = sort.by != SortBy::Provider;
         let order = Button::new("sort")
-            .label(if sorted {
-                format!("Sort: {sort_label}")
-            } else {
-                "Sort".to_owned()
-            })
-            .accessibility_label(if sorted {
+            .label(self.sort_label())
+            .accessibility_label(if self.lacks_order() {
+                format!("Sort: {sort_label}, not in use. {PRIORITY_PROBLEM}")
+            } else if sorted {
                 format!("Sort: {sort_label}, {direction}")
             } else {
                 format!("Sort: {sort_label}")
@@ -339,7 +352,7 @@ impl Desk {
             .on_change(cx.listener(|s, ix: &usize, w, cx| {
                 s.do_it(DeskAction::SortDescending(*ix == 1), w, cx)
             }));
-        let unknown = (sort.by == SortBy::Priority && !self.page.knows_priority_order()).then(|| {
+        let unknown = self.lacks_order().then(|| {
             text(PRIORITY_PROBLEM, SOFT, 12.)
                 .id("priority-order")
                 .role(Role::Status)
@@ -384,16 +397,15 @@ impl Desk {
             return None;
         }
         let total = self.page.size();
+        let found = self.page.found().unwrap_or(total);
         let count = if self.page.is_narrowed() {
-            let matches = self.rows.iter().filter(|row| row.matched).count();
             format!(
                 "{} in {}",
-                plural(matches, "match", "matches"),
+                plural(found, "match", "matches"),
                 plural(total, "issue", "issues")
             )
         } else {
-            let shown = self.rows.iter().filter(|row| row.relation.is_none()).count();
-            format!("{shown} of {} shown", plural(total, "issue", "issues"))
+            format!("{found} of {} shown", plural(total, "issue", "issues"))
         };
         let chip = |id: ElementId, name: String| {
             Button::new(id)
@@ -422,38 +434,50 @@ impl Desk {
                 },
             )));
         }
+        let unchecked = self.page.me_unchecked().map(|note| {
+            text(note.clone(), SOFT, 12.)
+                .id("me-unchecked")
+                .role(Role::Label)
+                .aria_label(note)
+        });
+        let line = div()
+            .flex()
+            .items_start()
+            .gap(px(9.))
+            .child(
+                text(count.clone(), INK, 12.)
+                    .id("match-count")
+                    .role(Role::Label)
+                    .aria_label(count)
+                    .flex_none(),
+            )
+            .child(
+                div()
+                    .id("active-filters")
+                    .role(Role::Group)
+                    .aria_label("Active filters")
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(82.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(5.))
+                    .children(chips),
+            )
+            .child(self.reset_button("reset-filters", cx).flex_none());
         Some(
             div()
                 .flex()
+                .flex_col()
                 .flex_none()
-                .items_start()
-                .gap(px(9.))
+                .gap(px(4.))
                 .px(px(14.))
                 .py(px(5.))
                 .border_b_1()
                 .border_color(rgb(EDGE))
-                .child(
-                    text(count.clone(), INK, 12.)
-                        .id("match-count")
-                        .role(Role::Label)
-                        .aria_label(count)
-                        .flex_none(),
-                )
-                .child(
-                    div()
-                        .id("active-filters")
-                        .role(Role::Group)
-                        .aria_label("Active filters")
-                        .flex_1()
-                        .min_w_0()
-                        .max_h(px(82.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(5.))
-                        .children(chips),
-                )
-                .child(self.reset_button("reset-filters", cx).flex_none())
+                .child(line)
+                .children(unchecked)
                 .into_any_element(),
         )
     }
@@ -487,12 +511,6 @@ impl Desk {
             if all.rows().iter().any(|row| row.matched) {
                 reason = "Only done issues match, and done issues are hidden.".into();
             }
-        }
-        if filters.has(Facet::Assignee, &Choice::Me)
-            && let Some(unavailable) = self.page.me_unavailable()
-        {
-            reason.push_str(" “Assigned to me” doesn't work here. ");
-            reason.push_str(unavailable);
         }
         reason
     }

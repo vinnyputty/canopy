@@ -159,6 +159,10 @@ pub struct Offer {
 pub(super) struct Shown {
     rows: HashSet<Id>,
     matches: HashSet<Id>,
+    /// Issues that match, or have a linked row that does.
+    found: usize,
+    /// Issues with a row, if nothing were folded.
+    left: usize,
 }
 
 impl Shown {
@@ -191,20 +195,38 @@ impl Page {
         if self.me().is_none() {
             return Some("This tree was opened without a signed-in account.");
         }
-        let assignees = |id: &Id| self.data.issues[id].facts.assignees.as_deref();
         let members = self.members();
-        let unknown = members.iter().any(|(id, _)| assignees(id).is_none());
-        let known = members.iter().any(|(id, _)| assignees(id).is_some_and(|all| !all.is_empty()));
-        (unknown && !known)
+        let issues = || members.iter().map(|(id, _)| &self.data.issues[id]);
+        let known = |issue: &Issue| !is_unassigned(issue) && !is_unidentified(issue);
+        (issues().any(is_unidentified) && !issues().any(known))
             .then_some("This copy of the tree doesn't identify the assignees. Refresh it.")
+    }
+
+    /// What "Assigned to me" can't answer, if that filter is on.
+    pub fn me_unchecked(&self) -> Option<String> {
+        if !self.arrangement.filters.has(Facet::Assignee, &Choice::Me) {
+            return None;
+        }
+        if self.me().is_none() {
+            let why = self.me_unavailable()?;
+            return Some(format!("“Assigned to me” can't be checked. {why}"));
+        }
+        let members = self.members();
+        let unknown = members.iter().filter(|(id, _)| is_unidentified(&self.data.issues[id]));
+        let (issues, assignees) = match unknown.count() {
+            0 => return None,
+            1 => ("1 issue".to_owned(), "its assignee"),
+            count => (format!("{count} issues"), "their assignees"),
+        };
+        Some(format!(
+            "“Assigned to me” can't be checked for {issues}. This copy of the tree doesn't identify {assignees}. Refresh it."
+        ))
     }
 
     /// Whether the provider said which priority is more urgent.
     pub fn knows_priority_order(&self) -> bool {
-        self.data
-            .issues
-            .values()
-            .any(|issue| issue.facts.priority_rank.is_some())
+        let mut issues = self.data.issues.values();
+        issues.all(|issue| issue.priority.is_none() || issue.facts.priority_rank.is_some())
     }
 
     pub fn provider(&self) -> Provider {
@@ -218,6 +240,13 @@ impl Page {
     /// How many issues the tree has, hidden ones included.
     pub fn size(&self) -> usize {
         self.members().len()
+    }
+
+    /// How many issues match the search and filters, by themselves or through a linked issue. If only
+    /// Hide done is on, how many it leaves. Folds don't matter. `None` if nothing is hidden.
+    pub fn found(&self) -> Option<usize> {
+        let shown = self.shown(&self.query.trim().to_lowercase())?;
+        Some(if self.is_narrowed() { shown.found } else { shown.left })
     }
 
     /// The issues under the root with their parents, parents first.
@@ -255,6 +284,8 @@ impl Page {
         let mut shown = Shown {
             rows: HashSet::with_capacity(members.len()),
             matches: HashSet::with_capacity(members.len()),
+            found: 0,
+            left: 0,
         };
         // Children come after their parents, so a kept row is known before its parent is checked.
         for &(id, parent) in members.iter().rev() {
@@ -280,9 +311,11 @@ impl Page {
                     shown.rows.insert(*row);
                 }
             }
+            shown.found += usize::from(matches || linked);
             if matches || linked || self.revealed == Some(id) || shown.rows.contains(&id) {
                 shown.rows.insert(id);
                 shown.rows.insert(parent);
+                shown.left += 1;
             }
         }
         Some(shown)
@@ -481,6 +514,11 @@ fn is_unassigned(issue: &Issue) -> bool {
         Some(people) => people.is_empty(),
         None => issue.who.is_empty() || issue.who == "Unassigned",
     }
+}
+
+/// Whether an issue has an assignee without the ID that tells people apart.
+fn is_unidentified(issue: &Issue) -> bool {
+    issue.facts.assignees.is_none() && !is_unassigned(issue)
 }
 
 fn has(issue: &Issue, facet: Facet, choice: &Choice, me: Option<&str>) -> bool {

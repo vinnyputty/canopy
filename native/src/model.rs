@@ -283,7 +283,24 @@ impl Data {
                 let same = |now: &&Issue| now.identity.is_same_issue(identity);
                 self.issues.get(id).filter(same).map(|_| *id)
             }
-            Place::Named { key, native_id } => {
+            Place::Named {
+                key,
+                native_id,
+                link: Some((source, label)),
+            } => {
+                let source = self.issues.values().find(|issue| issue.key == *source)?;
+                let same = |target: &Identity| match native_id {
+                    Some(id) => target.native_id == *id,
+                    None => self.key_of(target) == Some(key),
+                };
+                let mut edges = self.links.get(&source.id)?.iter();
+                edges
+                    .find(|(row, now)| {
+                        now == label && self.targets[row].as_ref().is_ok_and(same)
+                    })
+                    .map(|(row, _)| *row)
+            }
+            Place::Named { key, native_id, .. } => {
                 let same = |issue: &&Issue| match native_id {
                     Some(id) => issue.identity.native_id == *id,
                     None => issue.key == *key,
@@ -301,6 +318,25 @@ impl Data {
                     .map(|(row, _)| *row)
             }
         }
+    }
+    fn key_of(&self, target: &Identity) -> Option<&String> {
+        let issue = self.identities.get(target).map(|id| &self.issues[id]);
+        Some(&issue.or_else(|| self.previews.get(target))?.key)
+    }
+    /// The issues above a row. For the row of a link, that includes the one it belongs to.
+    fn parents(&self, row: Id) -> Option<BTreeSet<Id>> {
+        let mut parents = BTreeSet::new();
+        let mut above = match self.place(row)? {
+            Place::Link { source, .. } => source,
+            _ => self.issues.get(&row)?.parent,
+        };
+        while let Some(issue) = self.issues.get(&above) {
+            if !parents.insert(above) {
+                break;
+            }
+            above = issue.parent;
+        }
+        Some(parents)
     }
     fn root(&self, n: Id) -> Id {
         let mut current = n;
@@ -364,6 +400,8 @@ pub enum Place {
     Named {
         key: String,
         native_id: Option<String>,
+        /// For the row of a link, the key of the issue it belongs to and the link's label.
+        link: Option<(String, String)>,
     },
     /// Row IDs of links are local to one traversal, so the link itself is matched.
     Link {
@@ -371,6 +409,11 @@ pub enum Place {
         label: &'static str,
         target: Result<Identity, &'static str>,
     },
+}
+impl Place {
+    pub fn is_link(&self) -> bool {
+        matches!(self, Self::Link { .. } | Self::Named { link: Some(_), .. })
+    }
 }
 #[derive(Clone)]
 struct Lost {
@@ -851,9 +894,9 @@ impl Page {
         for parent in path {
             self.view.folded.remove(&parent);
         }
+        self.view.revealed = Some(id);
         self.choose(id);
         self.opened = Some(id);
-        self.view.revealed = Some(id);
         true
     }
     /// Like `show`, but leaves the open details as they are.
@@ -947,11 +990,17 @@ impl Page {
     }
     /// Selects the issue the person asked for.
     pub fn choose(&mut self, n: Id) {
-        if n != self.selected {
-            self.view.revealed = None;
-        }
         self.view.selected = n;
         self.lost = None;
+        if self.revealed.is_none_or(|row| row == n) {
+            return;
+        }
+        // The parents of a revealed row may be shown only because of it.
+        let revealed = self.view.revealed.take();
+        if !self.rows().iter().any(|row| row.id == n) {
+            self.view.revealed = revealed;
+        }
+        self.reconcile();
     }
     pub fn toggle(&mut self, n: Id) {
         self.choose(n);
@@ -976,24 +1025,30 @@ impl Page {
         self.change(|view| view.links = links);
     }
     pub fn clear_search(&mut self) {
-        self.change(|view| {
-            view.query.clear();
-            view.revealed = None;
-        });
+        self.change(|view| view.query.clear());
     }
-    /// Clears everything that hides rows, except the folds.
+    /// Clears everything that hides rows, except the folds that don't hide the selected one.
     pub fn reset(&mut self) {
+        let linked = self.wanted().is_some_and(|lost| lost.place.is_link());
         self.change(|view| {
             view.query.clear();
             view.arrangement.filters = Filters::default();
             view.arrangement.hide_done = false;
-            view.revealed = None;
+            view.links |= linked;
         });
     }
     fn change(&mut self, change: impl FnOnce(&mut View)) {
         let before = self.clone();
+        let wanted = self.wanted();
         change(&mut self.view);
-        self.settle(before.wanted(), Some(&before));
+        // Folds count again once nothing narrows the tree.
+        if before.is_narrowed() && !self.is_narrowed() {
+            let row = wanted.as_ref().and_then(|lost| self.data.find(&lost.place));
+            for parent in row.and_then(|row| self.data.parents(row)).unwrap_or_default() {
+                self.view.folded.remove(&parent);
+            }
+        }
+        self.settle(wanted, Some(&before));
     }
     /// Shows rows the way they were left earlier, perhaps with older data. `selected` and its key
     /// are what the person had selected.

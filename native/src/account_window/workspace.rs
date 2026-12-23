@@ -245,9 +245,16 @@ impl Store {
                 pilot.display()
             ))
         };
-        match read(&pilot).map_err(|_| unreadable())? {
-            Some(bytes) if decode(&bytes).is_err() => Err(unreadable()),
-            bytes => Ok(bytes),
+        let Some(bytes) = read(&pilot).map_err(|_| unreadable())? else {
+            return Ok(None);
+        };
+        match decode(&bytes) {
+            Ok(_) => Ok(Some(bytes)),
+            Err(Unreadable::Damaged) => Err(unreadable()),
+            Err(Unreadable::Newer) => Err(intern_name(&format!(
+                "Your saved workspaces were not brought over because a newer version of Canopy wrote {}. The file was left unchanged. New tabs and views will not be saved in this version. Update Canopy to use your saved workspaces.",
+                pilot.display()
+            ))),
         }
     }
     /// Returns whether it copied anything.
@@ -311,8 +318,8 @@ impl Store {
 
 pub(super) struct Task {
     account: usize,
-    root: String,
-    key: String,
+    pub(super) root: String,
+    pub(super) key: String,
     label: String,
 }
 
@@ -482,9 +489,11 @@ pub(super) fn load(
             let left = tab.map(|ix| rest.remove(ix).1);
             rest.retain(|(_, tab)| !is_it(tab));
             // The place the person left this root in, open or closed.
-            let position = position
-                .or(left)
-                .or_else(|| workspace.closed.into_iter().find(is_it));
+            let left = left.or_else(|| workspace.closed.into_iter().find(is_it));
+            let position = match position {
+                Some(position) => Some(position.after(left)),
+                None => left,
+            };
             (Tab { opened, position }, None)
         }
         None => {
@@ -562,11 +571,6 @@ impl Workspace {
     pub(super) fn add_tab(&mut self, root: &str) {
         self.tabs
             .push(Position::filtered(root.into(), String::new()));
-    }
-    pub(super) fn tab(&self, root: &str) -> Option<&Position> {
-        self.tabs
-            .iter()
-            .find(|tab| tab.root.eq_ignore_ascii_case(root))
     }
 }
 
@@ -675,6 +679,9 @@ impl Accounts {
                     desk.restore(tabs, loaded.active, w, cx);
                 }
             }
+            let mut closed = std::mem::take(&mut desk.closed);
+            closed.retain(|tab| !desk.has_root(&tab.root));
+            desk.closed = closed;
             let root = desk.active_root().to_owned();
             visit(&mut desk.recent, root);
             desk

@@ -48,7 +48,7 @@ It differs from Electron in these ways:
 - **The pilot may read the root first.** If the root isn't open, the pilot uses the [tree saved on this computer](../native/README.md#issue-trees-saved-on-this-computer) when that tree has the issue, then updates it. Otherwise it reads the root. If the root is open but the issue isn't in it, the pilot reads the root again. It only opens roots that you have in a tab or a saved view, or among your pinned or recent roots, for that account, and it refuses an issue that the provider doesn't have in that tree.
 - **An unfinished edit comes first.** The command waits while you're editing a title or summary, naming a view or filling in a form, even if you started while it was loading. The 60 seconds still count from when you ran it.
 
-As in Electron, an issue shows even if the tab's search, filters or **Hide done** would hide it, and none of them change. It stays until you select another issue or change one of them.
+As in Electron, an issue shows even if the tab's search, filters or **Hide done** would hide it, and none of them change. It stays until you change one of them or select an issue that shows without it. It's still there after a restart. If the tab was closed, it opens with the search, filters and folds it had.
 
 The pilot uses the same connection IDs as Electron, so a command works in both if you've connected the same account. A Jira connection that you signed in to through the browser has a different ID, which the pilot doesn't know. If you only use the pilot, work out the ID in a terminal. On Linux, use `sha256sum` instead of `shasum -a 256`.
 

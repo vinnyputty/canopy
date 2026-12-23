@@ -282,6 +282,13 @@ impl App {
     pub(super) fn act(&mut self, action: super::Action) {
         self.update(|s, w, cx| s.act(action, w, cx));
     }
+    /// Leaves the tree for the list of accounts and comes back.
+    pub fn back_and_resume(&mut self) {
+        for action in [super::Action::Cancel, super::Action::Resume] {
+            self.act(action);
+            self.shown();
+        }
+    }
     /// Lets everything that can finish do so, and returns what the window says.
     pub fn shown(&mut self) -> String {
         self.v.run_until_parked();

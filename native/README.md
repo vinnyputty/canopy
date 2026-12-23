@@ -53,7 +53,7 @@ The [reference images](screenshots/) show the December 13 study. The current bui
 
 Choose **Next tasks** or press N from Outline or Graph. The list includes unfinished parents and descendants in tree order, even inside folded branches or outside the current search. Linked issues supply blocker evidence. To see a linked issue as a task, open its own root.
 
-Use Up and Down to select a task. Enter or a click opens its details in Outline, clears the current root’s search and expands the path to that issue. The issue shows even if a filter or **Hide done** would hide it. Escape returns to your previous view with its search, folds, selection and scroll position intact. **Reset filters** or R clears just the current root’s search, filters and **Hide done**, and keeps its folds and sort.
+Use Up and Down to select a task. Enter or a click opens its details in Outline, clears the current root’s search and expands the path to that issue. The issue shows even if a filter or **Hide done** would hide it. Escape returns to your previous view with its search, folds, selection and scroll position intact. **Reset filters** or R clears just the current root’s search, filters and **Hide done**. It keeps the sort and the folds, except folds that hide the selected issue.
 
 “No unfinished issues” means the loaded root has no remaining tasks. An incomplete read shows a warning and omits issues with unknown completion. “Blockers unknown” means the available data can’t establish whether a blocker is active. A failed refresh keeps the previous list and shows a warning. If a refresh removes the selected task, use the arrow keys to choose another.
 
@@ -102,7 +102,7 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 
 - Select a saved account and choose **Resume workspace**. The pilot shows the [trees saved on this computer](#issue-trees-saved-on-this-computer) at once, restores the active tab, search, [filters and sort](#narrow-and-sort-a-tree), folds, selection, details and scroll position, then updates each tree. A root with no saved tree appears when its first read finishes. If a root can't be read, a message names it and the pilot keeps trying while you use the others.
 - Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root with its search, filters, **Hide done** and sort. Choose the name under Accounts to apply them again. **Remove view** deletes the shortcut.
-- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. If a root can't be read, the list uses its saved tree and says so. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
+- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree, which keeps its search, filters and folds. A warning means some results may be missing. If a root can't be read, the list uses its saved tree and says so. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
 
 When you return to Accounts or quit normally, the pilot saves issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins and views are saved as soon as you make them. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
 
@@ -113,13 +113,15 @@ This version opens workspace files from earlier versions. An earlier version can
 Each tab has its own search, filters, **Hide done** and sort. They stay when the tree updates, when you close and reopen the tab, and when you restart the pilot.
 
 - **Filters** lists the assignees, statuses, priorities and labels in the tree. Type in **Find a filter** to shorten the list. Two choices of the same kind show issues that match either one. Choices of different kinds, and the search, must all match. Choose `Blocked`, `To Do` and `Me` to see your issues that are either blocked or to do.
-- **Me** means the account you're signed in with, not anyone with the same name. If a saved tree is too old to tell, the pilot says so and asks you to refresh.
+- **Me** means the account you're signed in with, not anyone with the same name. If the tree doesn't identify some assignees, a note above it says how many issues can't be checked and asks you to refresh.
 - **Hide done** hides finished issues. A finished parent stays if it has unfinished issues under it. GitHub trees call it **Hide closed**.
-- **Sort** orders the issues under each parent by issue key, title, priority, assignee or status. Issues that tie keep the provider's order, and issues without a value go last. Your sort changes nothing on GitHub or Jira. GitHub trees have no priority filter or sort.
+- **Sort** orders the issues under each parent by issue key, title, priority, assignee or status. Issues that tie keep the provider's order, and issues without a value go last. Your sort changes nothing on GitHub or Jira. GitHub trees have no priority filter or sort. The pilot asks Jira for its order of priorities about once an hour. If Jira doesn't give one, the button reads **Sort: Priority (off)** and issues stay in Jira's order until it does.
 
-Matches appear with their parents, so you can see where they belong. The line above the tree says how many issues match and lists each filter. Choose a filter there to remove it, or **Reset filters** to clear the search, the filters and **Hide done** together.
+Matches appear with their parents, so you can see where they belong. The line above the tree says how many issues match and lists each filter. An issue counts once, whether it matches itself or one of its linked issues matches your search. With only **Hide done** on, the line says how many issues are left. Folded issues count too. Choose a filter there to remove it, or **Reset filters** to clear the search, the filters and **Hide done** together.
 
 If nothing matches, the pilot says whether the search, the filters or **Hide done** is the reason and offers **Reset filters and show the tree**. A filter stays in the list as `(not in this tree)` when no issue has that value any more, so you can still remove it.
+
+If a filter or **Hide done** hides the issue you selected, the pilot says so and turns editing off until you select another one. Take the filter away and the issue is selected again.
 
 ### Return to a root
 
@@ -127,7 +129,7 @@ Choose **Roots** above a tree, or press B.
 
 - **Pin** keeps a root in the list for that account until you choose **Unpin**.
 - **Recent** lists up to 20 roots you had on screen, newest first.
-- **Reopen** brings back the tab you closed last, with its place, filters and sort. Press ⇧⌘T, or Ctrl+Shift+T on Linux. Press it again for the one before. The pilot remembers up to 20 closed tabs for each account.
+- **Reopen** brings back the tab you closed last, with its place, filters and sort. Press ⇧⌘T, or Ctrl+Shift+T on Linux. Press it again for the one before. If GitHub or Jira says the root is gone or refuses to show it, the next press tries the one before. If you're offline, signed out or asked to wait, the same tab stays next. The pilot remembers up to 20 closed tabs for each account.
 
 Pinned and recent roots also appear under the account in Accounts. If a root can't be opened, the pilot says why and keeps it in the list.
 

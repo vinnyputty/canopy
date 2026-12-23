@@ -243,7 +243,7 @@ const jiraAccount = {
   token: 'secret',
   scoped: false,
 };
-test('Jira issues carry who, which status and how urgent, and the order is asked for once', async () => {
+test('Jira issues carry who, which status and how urgent, and the order is asked for now and then', async () => {
   const issues = [
     ['A-1', '10', 'Low', null],
     ['A-2', '20', 'High', { accountId: '557:mira', displayName: 'Mira' }],
@@ -264,7 +264,8 @@ test('Jira issues carry who, which status and how urgent, and the order is asked
     },
   }));
   let asked = [];
-  let refuse = true;
+  let answer = () => response({}, 400);
+  let time = 1_800_000_000_000;
   const memory = new Memory();
   const read = async () => {
     asked = [];
@@ -278,9 +279,7 @@ test('Jira issues carry who, which status and how urgent, and the order is asked
         const jql = searchParams.get('jql');
         if (jql.includes('priority')) {
           asked.push(jql);
-          return refuse
-            ? response({}, 400)
-            : response({ issues: [issues[1], issues[0]], isLast: true });
+          return answer();
         }
         return response({
           issues: jql.includes('"A-1"') ? issues.slice(1) : [],
@@ -288,17 +287,39 @@ test('Jira issues carry who, which status and how urgent, and the order is asked
         });
       },
       memory,
+      () => time,
     );
     assert.equal(result.ok, true);
     return result.data;
   };
-  assert.deepEqual(
-    (await read()).map((i) => i.priorityRank),
-    [null, null, null, null],
-  );
-  refuse = false;
+  const ranks = async () => (await read()).map((i) => i.priorityRank);
+  const inOrder =
+    (...found) =>
+    () =>
+      response({ issues: found, isLast: true });
+  const minutes = (count) => (time += count * 60_000);
+  const none = [null, null, null, null];
+  const query = ['key in ("A-1", "A-2") ORDER BY priority DESC'];
+
+  // Jira is asked again after a while, not with every refresh.
+  assert.deepEqual(await ranks(), none);
+  assert.deepEqual(asked, query);
+  answer = inOrder(issues[1], issues[0]);
+  assert.deepEqual(await ranks(), none);
+  assert.deepEqual(asked, []);
+  // An order that leaves out a priority of the tree is no order.
+  minutes(5);
+  answer = inOrder(issues[1], {
+    ...issues[0],
+    fields: { ...issues[0].fields, priority: null },
+  });
+  assert.deepEqual(await ranks(), none);
+  assert.deepEqual(asked, query);
+
+  minutes(5);
+  answer = inOrder(issues[1], issues[0]);
   const rows = await read();
-  assert.deepEqual(asked, ['key in ("A-1", "A-2") ORDER BY priority DESC']);
+  assert.deepEqual(asked, query);
   assert.deepEqual(
     rows.map((i) => [i.priorityId, i.priorityRank, i.whoId, i.labels]),
     [
@@ -309,8 +330,27 @@ test('Jira issues carry who, which status and how urgent, and the order is asked
     ],
   );
   assert.ok(rows.every((i) => i.statusId === '3'));
-  await read();
+
+  // An administrator turns the order around. It shows within the hour.
+  answer = inOrder(issues[0], issues[1]);
+  minutes(59);
+  assert.deepEqual(await ranks(), [1, 0, 1, null]);
   assert.deepEqual(asked, []);
+  minutes(1);
+  assert.deepEqual(await ranks(), [0, 1, 0, null]);
+  assert.deepEqual(asked, query);
+
+  // When Jira can't say, the last known order stays.
+  answer = () => response({}, 400);
+  minutes(60);
+  assert.deepEqual(await ranks(), [0, 1, 0, null]);
+  assert.deepEqual(asked, query);
+  assert.deepEqual(await ranks(), [0, 1, 0, null]);
+  assert.deepEqual(asked, []);
+  // A clock that was set back doesn't keep an old order for longer.
+  answer = inOrder(issues[1], issues[0]);
+  minutes(-600);
+  assert.deepEqual(await ranks(), [1, 0, 1, null]);
 });
 test('Jira verification rejects unavailable projects and malformed searches', async () => {
   for (const [projects, issues, error] of [

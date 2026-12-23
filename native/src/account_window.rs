@@ -447,7 +447,7 @@ impl Accounts {
                     && let Err(e) = s.store.put(&a, None)
                 {
                     s.problem = also(
-                        Some("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."),
+                        Some("The account was disconnected, but its saved tabs, views, and pinned, recent and closed roots were not removed. To remove them, connect it again and disconnect."),
                         e,
                     );
                 }

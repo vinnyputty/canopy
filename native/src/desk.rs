@@ -79,6 +79,10 @@ struct Snapshot {
     graph: bool,
 }
 
+/// Where `columns` keeps the row of tools. No issue has this ID.
+#[cfg(test)]
+const TOOLS: Id = 0;
+
 pub struct Desk {
     #[cfg(test)]
     columns: std::rc::Rc<std::cell::RefCell<HashMap<Id, Vec<Bounds<Pixels>>>>>,
@@ -1014,7 +1018,15 @@ impl Render for Desk {
                 ),
             );
         let strip = self.narrowing_strip(cx);
-        let tools = bar()
+        let tools = bar();
+        #[cfg(test)]
+        let tools = {
+            let columns = self.columns.clone();
+            tools.on_children_prepainted(move |bounds, _, _| {
+                columns.borrow_mut().insert(TOOLS, bounds);
+            })
+        };
+        let tools = tools
             .h(px(44.))
             .flex_none()
             .px(px(14.))

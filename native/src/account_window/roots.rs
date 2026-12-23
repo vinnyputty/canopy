@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::{
+    account_roots::NOT_SELECTED,
+    accounts::DENIED,
     desk::position::{Ask, Position},
     limits::wait_message,
     live::intern_name,
@@ -185,18 +187,17 @@ impl Accounts {
                             if t.has_root(&root) {
                                 return t.switch_to(&root, w, cx);
                             }
-                            let closed = t.closed.iter().find(|tab| is(&root)(&tab.root));
-                            let position = closed
-                                .or_else(|| s.missing.iter().find(|tab| is(&root)(&tab.root)))
-                                .cloned()
-                                .unwrap_or_else(|| Position::filtered(root, String::new()));
-                            t.reopen(opened.page, position, w, cx)
+                            t.reopen(&root, opened.page, w, cx)
                         });
                     }
                     Err(e) => {
                         let why = s.why(&account, e, cx);
                         s.problem =
                             Some(intern_name(&format!("{root} couldn't be opened. {why}")));
+                        let refused = [DENIED, NOT_SELECTED].contains(&e);
+                        if !refused || account.limit.until(s.now(cx)).is_some() {
+                            return;
+                        }
                         // The next try gets the tab closed before this one.
                         tree.update(cx, |t, _| {
                             if let Some(ix) = t.closed.iter().position(|tab| is(&root)(&tab.root)) {

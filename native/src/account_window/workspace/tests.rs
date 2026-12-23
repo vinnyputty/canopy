@@ -597,6 +597,24 @@ fn damaged_pilot_file_blocks_saving_until_it_is_moved() {
 }
 
 #[test]
+fn a_newer_pilot_file_is_not_called_damaged() {
+    let home = Home::new();
+    let profile = home.default();
+    let bytes = br#"{"version": 3, "accounts": {"x": {"tabs": "stored differently"}}}"#;
+    let pilot = pilot_file(&profile, bytes);
+    let mut store = Store::new(&profile);
+    let expected = format!(
+        "Your saved workspaces were not brought over because a newer version of Canopy wrote {}. The file was left unchanged. New tabs and views will not be saved in this version. Update Canopy to use your saved workspaces.",
+        pilot.display()
+    );
+    for result in [store.refresh(), save(&mut store)] {
+        assert_eq!(result, Err(expected.as_str()));
+    }
+    assert!(!profile.workspaces().exists());
+    assert_eq!(std::fs::read(&pilot).unwrap(), bytes);
+}
+
+#[test]
 #[ignore = "Runs inside the interruption test"]
 fn carry_over_in_a_separate_process() {
     let mut store = Store::new(&crate::profile::tests::passed_home());
@@ -882,7 +900,7 @@ fn disconnect_never_leaves_saved_tabs_behind_silently(cx: &mut TestAppContext) {
         })
     });
     let shown = disconnect!();
-    assert!(shown.contains("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."));
+    assert!(shown.contains("The account was disconnected, but its saved tabs, views, and pinned, recent and closed roots were not removed. To remove them, connect it again and disconnect."));
     assert!(shown.contains("is damaged"));
 
     std::fs::copy(&pilot, &path).unwrap();

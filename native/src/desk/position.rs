@@ -74,6 +74,9 @@ pub(crate) struct Position {
     task: Option<String>,
     #[serde(default)]
     pub(crate) arrangement: Arrangement,
+    /// The row shown whatever hides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revealed: Option<Occurrence>,
 }
 
 fn occurrences(page: &Page) -> Vec<(Id, Occurrence)> {
@@ -111,6 +114,7 @@ impl Position {
             links: true,
             task: None,
             arrangement: Arrangement::default(),
+            revealed: None,
         }
     }
     pub(crate) fn arranged(self, arrangement: Arrangement) -> Self {
@@ -123,6 +127,19 @@ impl Position {
         Self {
             task: Some(key),
             ..Self::filtered(root, String::new())
+        }
+    }
+    /// The place the person `left` this root in. A task is shown there, in the outline.
+    pub(crate) fn after(self, left: Option<Self>) -> Self {
+        match left {
+            Some(left) if self.task.is_some() => Self {
+                task: self.task,
+                graph: false,
+                offset: 0.,
+                body: [0.; 2],
+                ..left
+            },
+            _ => self,
         }
     }
     /// Whether `page` contains the issue this position leads to.
@@ -144,21 +161,31 @@ impl Position {
             root: page.issue(page.root).key.clone(),
             query: page.query.clone(),
             selected: page.wanted_place().and_then(|(place, key)| {
-                // Its row is gone, but Resume must not take the one that stands in for it.
-                let gone = |id| Occurrence {
+                if page.lost().is_none() {
+                    return get(page.selected);
+                }
+                // Resume must not take the row that stands in for the one that is hidden or gone.
+                let (id, link) = match place {
+                    Place::Issue(_, issue) => (Some(issue.native_id), None),
+                    Place::Named {
+                        native_id, link, ..
+                    } => (native_id, link),
+                    Place::Link {
+                        source,
+                        label,
+                        target,
+                    } => (
+                        target.ok().map(|issue| issue.native_id),
+                        Some((page.issue(source).key, label.to_owned())),
+                    ),
+                };
+                let (parent, relation) = link.unzip();
+                Some(Occurrence {
                     key,
                     id,
-                    parent: String::new(),
-                    relation: None,
-                };
-                match (page.lost(), place) {
-                    (None, _) => get(page.selected),
-                    (_, Place::Issue(_, issue) | Place::Link { target: Ok(issue), .. }) => {
-                        Some(gone(Some(issue.native_id)))
-                    }
-                    (_, Place::Named { native_id, .. }) => Some(gone(native_id)),
-                    (_, Place::Link { target: Err(_), .. }) => Some(gone(None)),
-                }
+                    parent: parent.unwrap_or_default(),
+                    relation,
+                })
             }),
             opened: page.opened.and_then(get),
             folded: page.folded.iter().filter_map(|id| get(*id)).collect(),
@@ -173,6 +200,7 @@ impl Position {
             links: page.links,
             task: None,
             arrangement: page.arrangement.clone(),
+            revealed: page.revealed.and_then(get),
         }
     }
     pub(super) fn apply(self, mut page: Page) -> Snapshot {
@@ -188,6 +216,7 @@ impl Position {
             let place = Place::Named {
                 key: was.key.clone(),
                 native_id: was.id,
+                link: was.relation.map(|label| (was.parent, label)),
             };
             (place, was.key)
         });
@@ -197,7 +226,7 @@ impl Position {
             query: self.query,
             links: self.links,
             arrangement: self.arrangement,
-            revealed: None,
+            revealed: self.revealed.as_ref().and_then(resolve),
         };
         page.restore(view, self.opened.as_ref().and_then(resolve), gone);
         let task_requested = self.task.is_some();
@@ -274,16 +303,22 @@ impl Desk {
         self.closed.insert(0, tab);
         self.closed.truncate(MOST_CLOSED);
     }
-    /// Opens a closed tab the way it was.
+    /// The place a closed tab was left in.
+    fn left(&self, root: &str) -> Option<Position> {
+        let mut closed = self.closed.iter();
+        closed.find(|tab| tab.root.eq_ignore_ascii_case(root)).cloned()
+    }
+    /// Opens a root that has no tab, the way its tab was if it had one.
     pub(crate) fn reopen(
         &mut self,
+        root: &str,
         page: Page,
-        position: Position,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.closed
-            .retain(|closed| !closed.root.eq_ignore_ascii_case(&position.root));
+        let left = self.left(root);
+        self.closed.retain(|closed| !closed.root.eq_ignore_ascii_case(root));
+        let position = left.unwrap_or_else(|| Position::filtered(root.into(), String::new()));
         let view = position.apply(page);
         self.cancel_follow();
         self.tasks = None;
@@ -303,14 +338,16 @@ impl Desk {
     /// Shows the tab of an open root as it was left.
     pub(crate) fn switch_to(&mut self, root: &str, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.tree(root).map(|page| page.root) {
+            self.tasks = None;
+            self.help = false;
             self.do_it(DeskAction::Tab(id), w, cx);
         }
     }
     pub(crate) fn has_root(&self, root: &str) -> bool {
         self.tree(root).is_some()
     }
-    /// Shows `goal` in the tab of `root`, or in a new tab with the `loaded` tree. Changes nothing
-    /// and returns false when the tree does not contain it.
+    /// Shows `goal` in the tab of `root`, or in a new tab with the `loaded` tree at the place it was
+    /// left. Changes nothing and returns false when the tree does not contain it.
     pub(crate) fn show(
         &mut self,
         root: &str,
@@ -328,12 +365,15 @@ impl Desk {
             .find(|tab| tab.page.issue(tab.page.root).key.eq_ignore_ascii_case(root));
         let added = loaded
             .filter(|page| !self.tabs.contains(&page.root))
-            .map(|page| Snapshot {
-                page,
-                top: ListOffset::default(),
-                pan: Point::default(),
-                body: Point::default(),
-                graph: self.graph,
+            .map(|page| match self.left(root) {
+                Some(left) => left.apply(page),
+                None => Snapshot {
+                    page,
+                    top: ListOffset::default(),
+                    pan: Point::default(),
+                    body: Point::default(),
+                    graph: self.graph,
+                },
             });
         let Some(mut view) = open.or(added) else {
             return false;
@@ -351,6 +391,7 @@ impl Desk {
                 .unwrap_or(0),
             offset_in_item: px(0.),
         };
+        self.closed.retain(|closed| !closed.root.eq_ignore_ascii_case(root));
         self.cancel_follow();
         self.tasks = None;
         self.help = false;

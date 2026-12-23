@@ -1,5 +1,6 @@
 use crate::{
-    accounts::OFFLINE,
+    account_roots::NOT_SELECTED,
+    accounts::{DENIED, EXPIRED, LIMITED, OFFLINE},
     account_window::{
         Action,
         harness::{ANSWER, App, OPENED, account, issue, view},
@@ -193,12 +194,36 @@ fn a_tab_that_cannot_be_reopened_waits_behind_the_others(cx: &mut TestAppContext
     };
     assert_eq!(closed(&mut app), ["TEAM-30", "TEAM-10"]);
     std::fs::remove_dir_all(app.profile.trees()).ok();
+    // These end by themselves or when the person signs in, so the tab keeps its turn.
+    for reason in [OFFLINE, EXPIRED, LIMITED] {
+        ANSWER.set(Box::new(move |_, _, _| Err(reason)));
+        app.type_keys("secondary-shift-t");
+        assert_eq!(app.problem(), format!("TEAM-30 couldn't be opened. {reason}"));
+        assert_eq!(closed(&mut app), ["TEAM-30", "TEAM-10"]);
+    }
+    app.update(|s, _, cx| {
+        let limit = &s.book.entries[0].limit;
+        limit.refused(s.now(cx), Some(Duration::from_secs(120)));
+    });
+    ANSWER.set(Box::new(|_, _, _| Err(DENIED)));
+    app.type_keys("secondary-shift-t");
+    assert_eq!(closed(&mut app), ["TEAM-30", "TEAM-10"]);
+    app.v.executor().advance_clock(Duration::from_secs(121));
+    // The provider or the account's own repositories refuse these, so others go first.
+    for (reason, after) in [
+        (NOT_SELECTED, ["TEAM-10", "TEAM-30"]),
+        (DENIED, ["TEAM-30", "TEAM-10"]),
+    ] {
+        ANSWER.set(Box::new(move |_, _, _| Err(reason)));
+        app.type_keys("secondary-shift-t");
+        assert_eq!(closed(&mut app), after);
+    }
     ANSWER.set(Box::new(|_, root, _| match root {
-        "TEAM-30" => Err("Provider unavailable."),
+        "TEAM-30" => Err(DENIED),
         _ => Ok(()),
     }));
     let shown = app.type_keys("secondary-shift-t");
-    assert_eq!(app.problem(), "TEAM-30 couldn't be opened. Provider unavailable.");
+    assert_eq!(app.problem(), format!("TEAM-30 couldn't be opened. {DENIED}"));
     assert!(shown.contains("TEAM-30 couldn't be opened."));
     assert_eq!(closed(&mut app), ["TEAM-10", "TEAM-30"]);
     app.type_keys("secondary-shift-t");
@@ -380,10 +405,139 @@ fn a_handoff_reveals_its_issue_and_keeps_what_narrows_the_tab(cx: &mut TestAppCo
     app.command(&issue("alpha", "TEAM-10", "TEAM-12"));
     assert_eq!(app.place().unwrap(), ("TEAM-10".into(), "TEAM-12".into()));
     assert_eq!(app.arrangement(), before);
-    assert!(app.shown().contains("Meadow"));
-    // Moving on hides it again.
+    // Every row is there only because of it, and each can be selected.
+    let shown = |app: &mut App| {
+        let shown = app.shown();
+        ["TEAM-10 Harbor", "TEAM-11 Lantern", "TEAM-12 Meadow"].map(|row| shown.contains(row))
+    };
+    assert_eq!(shown(&mut app), [true; 3]);
+    for (keys, key) in [("left", "TEAM-11"), ("up", "TEAM-10"), ("end", "TEAM-12"), ("home", "TEAM-10")] {
+        app.type_keys(keys);
+        assert_eq!(app.place().unwrap().1, key);
+        assert_eq!(shown(&mut app), [true; 3], "{keys}");
+        assert!(!app.shown().contains("Choose another issue."));
+    }
+    app.type_keys("down enter");
+    assert_eq!(app.place().unwrap().1, "TEAM-11");
+    // Moving on to a row that is there anyway hides it again.
+    let mut arrangement = Arrangement::default();
+    arrangement.filters.toggle(Facet::Label, Choice::Name("backend".into()));
+    ANSWER.set(Box::new(|_, _, rows| {
+        rows[1]["labels"] = json!(["backend"]);
+        Ok(())
+    }));
+    app.arrange(arrangement);
+    app.type_keys("cmd-r");
+    app.command(&issue("alpha", "TEAM-10", "TEAM-12"));
+    assert_eq!(shown(&mut app), [true; 3]);
     app.type_keys("up");
-    assert!(!app.shown().contains("Meadow"));
+    assert_eq!(shown(&mut app), [true, true, false]);
+}
+
+/// What one tab keeps: its search, filters and folds.
+fn kept(app: &mut App, root: &str) -> (String, Arrangement, Vec<String>) {
+    app.desk(|desk, _, _| {
+        let page = desk.tree(root).unwrap();
+        let folded = page.folded.iter().map(|id| page.issue(*id).key).collect();
+        (page.query.clone(), page.arrangement.clone(), folded)
+    })
+}
+
+#[gpui_kit::test]
+fn asking_for_one_issue_keeps_what_its_tab_had(cx: &mut TestAppContext) {
+    let task = |app: &mut App| {
+        app.go(Action::Tasks);
+        let ix = app.update(|s, _, _| {
+            let mut tasks = s.tasks.iter();
+            tasks.position(|t| (t.root.as_str(), t.key.as_str()) == ("TEAM-10", "TEAM-11"))
+        });
+        app.go(Action::Task(ix.expect("no such task")));
+    };
+    let command = |app: &mut App| {
+        app.command(&issue("alpha", "TEAM-10", "TEAM-11"));
+    };
+    let mut arrangement = arranged();
+    arrangement.filters.toggle(Facet::Label, Choice::Name("nothing has it".into()));
+    // A task or a command, from Accounts or a tree, with the tab open or closed.
+    for (asked, from_accounts, closed) in [
+        ("task", true, false),
+        ("task", true, true),
+        ("command", true, false),
+        ("command", true, true),
+        ("command", false, false),
+        ("command", false, true),
+    ] {
+        let mut app = App::with_tree(cx);
+        app.type_keys("r home down left");
+        app.arrange(arrangement.clone());
+        app.type_keys("/ x y z escape");
+        let before = kept(&mut app, "TEAM-10");
+        assert_eq!((before.0.as_str(), before.2.len()), ("xyz", 1));
+        if asked == "task" {
+            app.type_keys("g");
+        }
+        if closed {
+            app.type_keys("cmd-w");
+        }
+        if from_accounts {
+            app.restarted();
+        }
+        if asked == "task" { task(&mut app) } else { command(&mut app) }
+        let case = format!("{asked} {from_accounts} {closed}");
+        assert_eq!(app.place(), Some(("TEAM-10".into(), "TEAM-11".into())), "{case}");
+        assert_eq!(kept(&mut app, "TEAM-10"), before, "{case}");
+        let shown = app.shown();
+        assert!(shown.contains("TEAM-11 Lantern") && shown.contains("Issue outline"), "{case}");
+        assert_eq!(app.desk(|desk, _, _| desk.closed.len()), 0, "{case}");
+        // It is saved like that too.
+        app.restarted();
+        app.go(Action::Resume);
+        app.desk(|desk, w, cx| desk.switch_to("TEAM-10", w, cx));
+        assert_eq!(kept(&mut app, "TEAM-10"), before, "{case}");
+    }
+}
+
+#[gpui_kit::test]
+fn an_issue_shown_despite_a_filter_stays_after_a_restart_or_reopening(cx: &mut TestAppContext) {
+    for (closed, keys, key) in [
+        (false, "", "TEAM-12"),
+        (true, "", "TEAM-12"),
+        // Its parent is there only because of it.
+        (false, "left", "TEAM-11"),
+    ] {
+        let mut app = App::with_tree(cx);
+        let mut arrangement = Arrangement::default();
+        arrangement.filters.toggle(Facet::Label, Choice::Name("nothing has it".into()));
+        app.arrange(arrangement);
+        app.command(&issue("alpha", "TEAM-10", "TEAM-12"));
+        if !keys.is_empty() {
+            app.type_keys(keys);
+        }
+        if closed {
+            app.type_keys("cmd-w secondary-shift-t");
+        } else {
+            app.restarted();
+            app.go(Action::Resume);
+            app.allow_edits();
+        }
+        assert_eq!(app.place(), Some(("TEAM-10".into(), key.into())));
+        let shown = app.shown();
+        assert!(shown.contains("TEAM-12 Meadow") && shown.contains("Enable edits"));
+        assert!(!shown.contains("Choose another issue."));
+    }
+}
+
+#[gpui_kit::test]
+fn an_open_root_chosen_over_next_tasks_or_help_is_shown(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.type_keys("cmd-2");
+    for (key, panel) in [("n", "Unfinished issues"), ("h", "Canopy Study help")] {
+        assert!(app.type_keys(key).contains(panel));
+        let from = app.place().unwrap().0;
+        let shown = app.go(Action::Recent(0));
+        assert_ne!(app.place().unwrap().0, from);
+        assert!(!shown.contains(panel) && shown.contains("Issue outline"), "{panel}");
+    }
 }
 
 #[gpui_kit::test]
@@ -450,13 +604,12 @@ fn a_closed_tab_does_not_bring_back_a_title_from_before_a_save(cx: &mut TestAppC
     std::fs::remove_dir_all(app.profile.trees()).unwrap();
     let reads = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = reads.clone();
-    ANSWER.set(Box::new(move |_, _, rows| {
-        count.set(count.get() + 1);
-        rows[0]["title"] = format!("Read {}", count.get()).into();
-        Ok(())
+    ANSWER.set(Box::new(move |_, root, _| {
+        count.set(count.get() + u32::from(root == "TEAM-10"));
+        if count.get() > 1 { Err(OFFLINE) } else { Ok(()) }
     }));
     // The save has to end while the tab is read. Which one ends first is up to chance.
-    for _ in 0..100 {
+    let overtaken = (0..100).any(|_| {
         reads.set(0);
         app.update(|s, w, cx| s.act(Action::Reopen, w, cx));
         app.desk(|desk, w, cx| {
@@ -464,12 +617,15 @@ fn a_closed_tab_does_not_bring_back_a_title_from_before_a_save(cx: &mut TestAppC
             desk.save_draft(w, cx);
         });
         app.v.run_until_parked();
-        if app.place().unwrap().0 == "TEAM-10" {
-            break;
-        }
-    }
-    assert_eq!((app.place().unwrap().0.as_str(), reads.get()), ("TEAM-10", 2));
-    assert!(app.shown().contains("Read 2"));
+        !app.problem().contains("because you are editing")
+    });
+    // The first answer is too old to show, and the second one didn't come.
+    assert!(overtaken);
+    assert_eq!(app.problem(), format!("TEAM-10 couldn't be opened. {OFFLINE}"));
+    assert_eq!((app.roots(), reads.get()), (vec!["TEAM-20".into()], 2));
+    ANSWER.set(Box::new(|_, _, _| Ok(())));
+    app.type_keys("secondary-shift-t");
+    assert_eq!(app.place().unwrap().0, "TEAM-10");
 }
 
 #[gpui_kit::test]

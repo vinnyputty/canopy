@@ -2,7 +2,7 @@
 
 use super::{workspace::load, *};
 use crate::{
-    desk::position::{Goal, Position},
+    desk::position::Goal,
     handoff::{self, LIFETIME, REFUSED, Refused, Target},
     instance::{Answer, Request},
 };
@@ -252,14 +252,10 @@ impl Accounts {
             return None;
         }
         let workspace = self.store.get(&account).cloned().unwrap_or_default();
-        let position = workspace
-            .tab(&root)
-            .cloned()
-            .unwrap_or_else(|| Position::filtered(root.clone(), String::new()));
         self.run(
             w,
             cx,
-            move || load(account, workspace, Some((root, Some(position))), fits, &source),
+            move || load(account, workspace, Some((root, None)), fits, &source),
             move |s, result, w, cx| {
                 if s.postponed(cx) {
                     return;

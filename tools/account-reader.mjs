@@ -329,6 +329,7 @@ export async function handle(
             descriptions: true,
             known: memory.comments,
             priorities: memory.priorities,
+            now,
           },
         );
         data = result[0];

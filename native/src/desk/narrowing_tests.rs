@@ -1,7 +1,10 @@
 use super::{Desk, Menu};
 use crate::{
     account_window::harness::{ANSWER, App},
-    model::{Arrangement, Choice, Facet, SortBy},
+    model::{
+        Arrangement, Choice, Completeness, Connection, Facet, Identity, Issue, Link, Page, Project,
+        Provider, SortBy,
+    },
 };
 use gpui_kit::{
     AppContext, Bounds, KeyUpEvent, Keystroke, Pixels, TestAppContext, VisualTestContext, base, point,
@@ -80,6 +83,9 @@ impl App {
             let rows = desk.rows.iter().map(|row| desk.page.issue(row.id).key);
             rows.map(|key| key[5..].parse().unwrap()).collect()
         })
+    }
+    fn keys_shown(&mut self) -> usize {
+        self.desk(|desk, _, _| desk.rows.iter().filter(|row| row.relation.is_none()).count())
     }
     fn matches(&mut self) -> usize {
         self.desk(|desk, _, _| desk.rows.iter().filter(|row| row.matched).count())
@@ -286,6 +292,14 @@ fn priorities_without_an_order_say_so(cx: &mut TestAppContext) {
         screen.with_role("Status")
     );
     assert_eq!(app.keys(), [10, 11, 12, 13, 14, 15, 16]);
+    let screen = app.press("escape");
+    let off = format!("Sort: Priority, not in use. {}", super::PRIORITY_PROBLEM);
+    screen.get("Button", &off);
+    assert_eq!(app.desk(|desk, _, _| desk.sort_label()), "Sort: Priority (off)");
+    answer(|_| ());
+    app.refresh_tree();
+    app.screen().get("Button", "Sort: Priority, Highest first");
+    assert_eq!(app.desk(|desk, _, _| desk.sort_label()), "Sort: Priority");
 }
 
 #[gpui_kit::test]
@@ -414,13 +428,102 @@ fn assigned_to_me_says_when_it_cannot_answer(cx: &mut TestAppContext) {
     app.press("escape");
     app.toggle(Facet::Assignee, Choice::Me);
     let screen = app.screen();
-    let why = screen.with_role("Status").join(" ");
-    assert!(why.contains("No issue matches the filters. “Assigned to me” doesn't work here."), "{why}");
+    assert!(screen.with_role("Status").contains(&"No issue matches the filters."));
     // One that is on can still be turned off.
     app.press("f down");
     assert_eq!(app.screen().focused(), me);
     app.press("space");
     assert_eq!(app.chosen(), Arrangement::default());
+}
+
+#[gpui_kit::test]
+fn assigned_to_me_says_which_issues_it_cannot_check(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    answer(|rows| {
+        rows[1].as_object_mut().unwrap().remove("whoId");
+    });
+    app.refresh_tree();
+    app.toggle(Facet::Assignee, Choice::Me);
+    let one = "“Assigned to me” can't be checked for 1 issue. This copy of the tree doesn't identify its assignee. Refresh it.";
+    app.screen().get("Label", one);
+    assert_eq!(app.keys(), [10, 11, 12]);
+    answer(|rows| {
+        for row in rows {
+            row.as_object_mut().unwrap().remove("whoId");
+        }
+    });
+    app.refresh_tree();
+    let all = "“Assigned to me” can't be checked for 5 issues. This copy of the tree doesn't identify their assignees. Refresh it.";
+    app.screen().get("Label", all);
+    // Unassigned issues fill the list, and what is missing is still said.
+    app.toggle(Facet::Assignee, Choice::Missing);
+    assert_eq!(app.keys(), [10, 14, 16]);
+    app.screen().get("Label", all);
+    // Without that filter nothing is missing.
+    app.toggle(Facet::Assignee, Choice::Me);
+    assert!(!app.shown().contains("can't be checked"));
+}
+
+#[gpui_kit::test]
+fn the_count_is_of_issues_whatever_is_folded_or_linked(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    answer(|rows| {
+        rows[1]["links"] = json!([{"id": "900", "key": "FAR-1", "title": "Berth far away",
+            "label": "blocks", "direction": "outward", "done": false}]);
+        rows[2]["links"] = rows[1]["links"].clone();
+    });
+    app.refresh_tree();
+    app.press("d");
+    app.screen().get("Label", "6 of 7 issues shown");
+    app.press("home down left");
+    assert_eq!(app.keys_shown(), 5);
+    app.screen().get("Label", "6 of 7 issues shown");
+    app.press("right d /");
+    app.v.simulate_input("berth");
+    // Berth plan and its linked issue, and Reserve because of its linked issue.
+    app.screen().get("Label", "2 matches in 7 issues");
+}
+
+#[gpui_kit::test]
+fn a_linked_row_that_got_hidden_comes_back_after_a_visit_to_accounts(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let link = |title: &'static str| {
+        answer(move |rows| {
+            rows[1]["links"] = json!([{"id": "900", "key": "FAR-1", "title": title,
+                "label": "blocks", "direction": "outward", "done": false}]);
+        });
+    };
+    link("Elsewhere");
+    app.refresh_tree();
+    app.press("/");
+    app.v.simulate_input("elsewhere");
+    app.press("escape end");
+    assert_eq!(app.place().unwrap().1, "FAR-1");
+    link("Renamed");
+    app.refresh_tree();
+    let hidden = "FAR-1 is now hidden. Choose another issue.";
+    assert!(app.shown().contains(hidden));
+    app.back_and_resume();
+    assert!(app.shown().contains(hidden));
+    let shown = app.press("r").0.to_string();
+    assert!(!shown.contains("Choose another issue."));
+    assert_eq!(app.place().unwrap().1, "FAR-1");
+
+    // The link is gone for now. When it returns, so does the selection.
+    answer(|_| ());
+    app.refresh_tree();
+    let gone = "FAR-1 is no longer in this tree. Choose another issue.";
+    assert!(app.shown().contains(gone));
+    app.back_and_resume();
+    assert!(app.shown().contains(gone));
+    answer(|rows| {
+        let link = |id: &str, key: &str| json!({"id": id, "key": key, "title": "Elsewhere",
+            "label": "blocks", "direction": "outward", "done": false});
+        rows[1]["links"] = json!([link("901", "FAR-2"), link("900", "FAR-1")]);
+    });
+    app.refresh_tree();
+    assert_eq!(app.place().unwrap().1, "FAR-1");
+    assert!(!app.shown().contains("Choose another issue."));
 }
 
 #[gpui_kit::test]
@@ -666,4 +769,94 @@ fn everything_fits_in_the_smallest_window(cx: &mut TestAppContext) {
     }
     let rows = app.desk(|desk: &mut Desk, _, _| desk.list.viewport_bounds());
     assert!(rows.size.height > px(100.), "{rows:?}");
+}
+
+/// Real fonts decide what fits, so this one draws with them.
+#[cfg(feature = "capture")]
+#[test]
+fn the_tools_fit_in_the_smallest_window() {
+    // macOS only makes the whole platform on the main thread.
+    #[cfg(target_os = "macos")]
+    let fonts = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+    #[cfg(not(target_os = "macos"))]
+    let fonts = gpui_kit::platform::current_platform(true).text_system();
+    let mut cx = gpui_kit::HeadlessAppContext::with_platform(
+        fonts,
+        std::sync::Arc::new(gpui_kit::assets::Assets),
+        || Ok(None),
+    );
+    cx.update(gpui_kit::init);
+    let mut tools = |provider, width: f32, arrangement: &Arrangement| {
+        let page = crowded(provider);
+        let mut desk = None;
+        let window = cx
+            .open_window(size(px(width), px(380.)), |w, cx| {
+                let view = cx.new(|cx| {
+                    let session = crate::pilot::Session::new(|| Err("offline"));
+                    let mut desk = Desk::pilot(w, cx, (session, provider, page));
+                    desk.arrange(|a| a.clone_from(arrangement), cx);
+                    desk
+                });
+                desk = Some(view.clone());
+                cx.new(|cx| base::Root::new(view, w, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+        cx.update(|cx| {
+            let desk = desk.unwrap().read(cx);
+            let bounds = desk.columns.borrow()[&super::TOOLS].clone();
+            (bounds, desk.sort_label())
+        })
+    };
+    for (provider, by, label) in [
+        (Provider::Jira, SortBy::Priority, "Sort: Priority (off)"),
+        (Provider::Jira, SortBy::Assignee, "Sort: Assignee"),
+        (Provider::Github, SortBy::Assignee, "Sort: Assignee"),
+    ] {
+        let mut arrangement = Arrangement::default();
+        arrangement.sort.by = by;
+        let plain = arrangement.clone();
+        arrangement.hide_done = true;
+        for n in 0..100 {
+            arrangement.filters.toggle(Facet::Label, named(&format!("label {n}")));
+        }
+        // The count is in this row while nothing is hidden.
+        for (arrangement, parts) in [(plain, 8), (arrangement, 7)] {
+            let (narrow, sort) = tools(provider, 640., &arrangement);
+            let (wide, _) = tools(provider, 1400., &arrangement);
+            assert_eq!((sort.as_str(), narrow.len(), wide.len()), (label, parts, parts));
+            // The seventh part is the space between the buttons and the count.
+            for ix in (0..parts).filter(|ix| *ix != 6) {
+                let (is, wants) = (narrow[ix].size, wide[ix].size);
+                assert!((is.width - wants.width).abs() < px(0.5), "{label} {ix}: {is:?} {wants:?}");
+                assert_eq!(is.height, wants.height, "{label} {ix}");
+            }
+            for pair in narrow.windows(2) {
+                assert!(pair[1].left() >= pair[0].right() - px(0.5), "{pair:?}");
+            }
+            let end = narrow.iter().map(|part| part.right()).max().unwrap();
+            println!("{label}, {parts} parts: {:?} to spare", narrow[6].size.width);
+            assert!(end <= px(626.5), "{label}: {end:?}");
+        }
+    }
+}
+
+/// 1,000 issues, 999 of them linked from the root.
+#[cfg(feature = "capture")]
+fn crowded(provider: Provider) -> Page {
+    let connection = Connection { provider, account: "site:me" };
+    let project = Project { connection, name: "TEAM" };
+    let issues: Vec<_> = (1..=1000)
+        .map(|id| Issue {
+            id,
+            parent: u64::from(id > 1) as _,
+            identity: Identity { project, native_id: id.to_string() },
+            priority: (provider == Provider::Jira).then(|| "High".into()),
+            ..super::ALL[0].clone()
+        })
+        .collect();
+    let link = |issue: &Issue| Link { from: 1, target: Ok(issue.identity.clone()), label: "Blocks" };
+    let links: Vec<_> = issues[1..].iter().map(link).collect();
+    Page::from_issues(&issues, &links, Completeness::Complete, 1).unwrap()
 }

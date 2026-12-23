@@ -190,6 +190,15 @@ fn assigned_to_me_needs_the_signed_in_id_and_never_a_name() {
     page.refresh_from(&load(&unnamed));
     assert!(ids(&page).is_empty());
     assert!(page.me_unavailable().unwrap().contains("Refresh"));
+    // Release and Client have no assignee, and that is known.
+    assert!(page.me_unchecked().unwrap().contains("for 5 issues."));
+    let mut unassigned = unnamed.clone();
+    for issue in &mut unassigned {
+        issue.who = "Unassigned".into();
+    }
+    let mut free = page.clone();
+    free.refresh_from(&load(&unassigned));
+    assert_eq!((free.me_unavailable(), free.me_unchecked()), (None, None));
     // The other choices still answer, by the name on the row.
     page.arrange(|a| a.filters = Filters::default());
     page.arrange(|a| a.filters.toggle(Facet::Assignee, name("Sam Lee")));
@@ -214,6 +223,8 @@ fn assigned_to_me_needs_the_signed_in_id_and_never_a_name() {
         page.arrange(|a| a.filters.toggle(Facet::Assignee, Choice::Me));
         assert!(ids(&page).is_empty());
         assert!(page.me_unavailable().unwrap().contains("signed-in"));
+        let told = "“Assigned to me” can't be checked. This tree was opened without a signed-in account.";
+        assert_eq!(page.me_unchecked().unwrap(), told);
     }
 }
 
@@ -287,6 +298,20 @@ fn linked_rows_follow_the_issue_they_belong_to() {
     page.arrange(|a| a.filters = Filters::default());
     page.arrange(|a| a.filters.toggle(Facet::Status, name("Blocked")));
     assert!(keys(&page).is_empty());
+    // Showing everything again brings back a linked row, even if linked rows were off.
+    page.reset();
+    let outside = page.links_for(2)[0].0;
+    page.choose(outside);
+    page.show_links(false);
+    assert_eq!(page.lost().unwrap(), "OPS-9 is now hidden. Choose another issue.");
+    page.reset();
+    assert_eq!((page.selected, page.lost(), page.links), (outside, None, true));
+    // The issue it belongs to is unfolded for it.
+    page.fold(2);
+    page.search("outside".into());
+    page.choose(outside);
+    page.reset();
+    assert_eq!((page.selected, page.lost()), (outside, None));
 }
 
 #[test]
@@ -403,6 +428,70 @@ fn a_revealed_issue_stays_until_the_reader_moves_on() {
     hidden(&mut page);
     page.search("uploads".into());
     assert_eq!(ids(&page), [1, 2, 4]);
+}
+
+#[test]
+fn the_parents_of_a_revealed_issue_can_be_chosen() {
+    let mut page = filtered(&[(Facet::Status, name("Blocked"))]);
+    assert!(page.show(6));
+    assert_eq!(ids(&page), [1, 2, 4, 5, 6]);
+    // Only Installer keeps Client in view.
+    page.choose(5);
+    assert_eq!((ids(&page), page.selected), (vec![1, 2, 4, 5, 6], 5));
+    page.toggle(5);
+    assert_eq!((page.selected, page.opened), (5, Some(5)));
+    page.toggle(6);
+    page.choose(4);
+    assert_eq!((ids(&page), page.selected, page.opened), (vec![1, 2, 4], 4, None));
+    // Another program can bring it up without touching the details that are open.
+    page.toggle(4);
+    assert!(page.bring_up(6));
+    assert_eq!((page.selected, page.opened), (6, Some(4)));
+
+    let mut done = issues();
+    done[5].done = Some(true);
+    let mut page = load(&done);
+    page.arrange(|a| a.hide_done = true);
+    assert!(page.show(6));
+    page.fold(5);
+    assert_eq!((ids(&page), page.selected), (vec![1, 2, 4, 5], 5));
+    page.fold(5);
+    assert_eq!((ids(&page), page.selected), (vec![1, 2, 4, 5, 6], 5));
+    page.choose(1);
+    assert_eq!(ids(&page), [1, 2, 4]);
+}
+
+#[test]
+fn showing_every_issue_again_unfolds_the_way_to_the_selected_one() {
+    let folded = || {
+        let mut page = load(&issues());
+        page.fold(2);
+        page.fold(5);
+        page
+    };
+    let mut page = folded();
+    page.search("resume".into());
+    assert_eq!(page.selected, 4);
+    page.reset();
+    assert_eq!((page.selected, page.lost()), (4, None));
+    // The other fold is still there.
+    assert_eq!(ids(&page), [1, 2, 3, 4, 5, 7]);
+
+    let mut page = folded();
+    page.arrange(|a| a.filters.toggle(Facet::Status, name("Blocked")));
+    page.choose(4);
+    page.arrange(|a| a.filters.toggle(Facet::Status, name("Blocked")));
+    assert_eq!((page.selected, page.lost()), (4, None));
+
+    // It was hidden before the search went away.
+    let mut page = folded();
+    page.search("resume".into());
+    let mut next = issues();
+    next[3].title = "Continue".into();
+    page.refresh_from(&load(&next));
+    assert!(page.lost().unwrap().contains("TEAM-4 is now hidden."));
+    page.reset();
+    assert_eq!((page.selected, page.lost()), (4, None));
 }
 
 #[test]

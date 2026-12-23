@@ -15,20 +15,32 @@ export const { retryAfterTime } = import.meta.bundled
 // only when that time moves. A few more are checked each time in case it didn't.
 const RECHECKED = 5;
 
+// An administrator can change the order, and Jira may not be able to say it.
+const ORDER_LASTS = 60 * 60 * 1000;
+const ORDER_RETRY = 5 * 60 * 1000;
+
 /** Priority IDs in the site's order, or none if Jira doesn't say. */
-async function priorityOrder(reader, issues, known) {
+async function priorityOrder(reader, issues, known, now) {
   const examples = new Map();
   for (const { priority, key } of issues)
     if (priority && !examples.has(priority.id)) examples.set(priority.id, key);
-  const ids = [...examples.keys()].sort().join();
-  if (!known.has(ids)) {
-    try {
-      known.set(ids, await reader.priorityOrder([...examples.values()]));
-    } catch {
-      return [];
+  const ids = [...examples.keys()].sort();
+  const last = known.get(ids.join());
+  if (last && now < last.until && now >= last.since) return last.order;
+  let order = last?.order ?? [];
+  let lasts = ORDER_RETRY;
+  try {
+    const read = await reader.priorityOrder([...examples.values()]);
+    // An example can get another priority between the two reads.
+    if (ids.every((id) => read.includes(id))) {
+      order = read;
+      lasts = ORDER_LASTS;
     }
+  } catch {
+    /* The order read before still holds. */
   }
-  return known.get(ids);
+  known.set(ids.join(), { order, since: now, until: now + lasts });
+  return order;
 }
 
 export async function readJira(
@@ -40,6 +52,7 @@ export async function readJira(
     descriptions = false,
     known = new Map(),
     priorities = new Map(),
+    now = Date.now,
   } = {},
 ) {
   let step = 'expected jira SITE.atlassian.net ISSUE-123 [--scoped]';
@@ -156,7 +169,7 @@ export async function readJira(
         throw Error();
       const comments = new Map();
       const order = descriptions
-        ? await priorityOrder(reader, tree.issues, priorities)
+        ? await priorityOrder(reader, tree.issues, priorities, now())
         : [];
       const rank = (id) => (order.includes(id) ? order.indexOf(id) : null);
       if (descriptions) {
