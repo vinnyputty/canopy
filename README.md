@@ -38,13 +38,13 @@ On macOS, also close the window and click Canopy's Dock icon to verify native ac
 
 Linux `--state-only` checks restoration of a hidden window so it can run on a virtual display without a window manager. Native minimized-window restoration remains part of the default check.
 
-Run the full CI sequence locally with:
+Run the full Electron CI sequence locally with:
 
 ```sh
 bazel run //:ci
 ```
 
-This builds, tests, checks the Bazel scripts from an unrelated working directory, runs the full Electron smoke, focused accessibility audit and guided demo and instance checks, and packages Canopy. The accessibility mode is scoped to its separate smoke invocation on every CI platform; headless Linux wraps both smoke invocations in `xvfb-run`. CI runs test targets sequentially with the existing launcher budgets for the complete unit and working-directory suites. The extra working-directory check catches cross-platform runfiles assumptions before remote CI. Packaging produces installers only for the host operating system, so run it on each target OS to verify every installer format. Headless Linux needs `xvfb-run`. Windows uses PowerShell or Command Prompt. Bazel supplies Node.js for the runner. For an isolated Bazel output directory, use `bazel --output_base=/tmp/canopy-bazel run //:ci -- --output_base=/tmp/canopy-bazel`.
+CI also [checks and packages the native app](native/README.md#what-ci-covers) in separate jobs. The Electron sequence builds, tests, checks the Bazel scripts from an unrelated working directory, runs the full Electron smoke, focused accessibility audit and guided demo and instance checks, and packages Canopy. The accessibility mode is scoped to its separate smoke invocation on every CI platform; headless Linux wraps both smoke invocations in `xvfb-run`. CI runs test targets sequentially with the existing launcher budgets for the complete unit and working-directory suites. The extra working-directory check catches cross-platform runfiles assumptions before remote CI. Packaging produces installers only for the host operating system, so run it on each target OS to verify every installer format. Headless Linux needs `xvfb-run`. Windows uses PowerShell or Command Prompt. Bazel supplies Node.js for the runner. For an isolated Bazel output directory, use `bazel --output_base=/tmp/canopy-bazel run //:ci -- --output_base=/tmp/canopy-bazel`.
 
 Bazel downloads pinned Node.js and npm dependencies from `pnpm-lock.yaml`. You do not need a global Node.js installation. `//:dev` downloads the matching Electron runtime and starts the bundled app. Runtime downloads require network access. Normal builds start with your saved Jira connections. The local sample provider powers both the guided demo and the smoke-test entry point; smoke-only failure controls stay in the test fixture.
 
@@ -105,7 +105,7 @@ Open **About & Support** from the sidebar, command palette, or **Help** menu on 
 bazel run //:package
 ```
 
-Installers are written to `release/`: DMG/ZIP on macOS, NSIS on Windows, and AppImage/DEB on Linux. Packaging runs on the target operating system. Builds are unsigned; macOS distribution needs signing and notarization for a smooth installation experience. CI builds and checks each OS and creates platform artifacts for pull requests. GUI launch and real-site integration must also be verified on the target machine.
+Installers are written to `release/`: DMG/ZIP on macOS, NSIS on Windows, and AppImage/DEB on Linux. Packaging runs on the target operating system. Builds are unsigned; macOS distribution needs signing and notarization for a smooth installation experience. CI builds and checks each OS and creates platform artifacts for pull requests. It also tests and packages the native pilot on macOS and Linux; see [what CI covers](native/README.md#what-ci-covers). GUI launch and real-site integration must also be verified on the target machine.
 
 ### Branding
 

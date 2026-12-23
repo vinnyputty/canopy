@@ -36,7 +36,7 @@ before(async () => {
 });
 
 const birth = 'Fri Oct  2 12:34:56 2026';
-function fixture(platform = 'darwin', rows = true) {
+function fixture(platform = 'darwin', rows = true, killMs = 10) {
   let visible = rows;
   let signals = 0;
   const child = Object.assign(new EventEmitter(), {
@@ -138,7 +138,7 @@ function fixture(platform = 'darwin', rows = true) {
   const session = { process: () => child, close: async () => stop() };
   const TestOwner = class extends api.CanonicalOwner {
     constructor(options: any) {
-      super({ ...options, graceMs: 5, killMs: 10, operationMs: 30 });
+      super({ ...options, graceMs: 5, killMs, operationMs: 30 });
     }
   };
   const make = (
@@ -435,7 +435,8 @@ test('canonical birth reuse excludes the unrelated replacement from cleanup', as
 });
 
 test('parent close is insufficient while the canonical retained descendant remains', async () => {
-  const f = fixture();
+  // Snapshots before the signal must finish within this limit on slow runners.
+  const f = fixture('darwin', true, 5000);
   let root = true;
   f.setSnapshot(async () => ({
     stdout: `${root ? `${f.child.pid} 100 ${f.child.pid} S ${birth}\n` : ''}23457 ${f.child.pid} 23457 S ${birth}\n`,

@@ -59,7 +59,7 @@ if [[ -n $entry ]]; then
   if "$bundle$entry" --canopy-open >"$stage/refusal" 2>&1; then exit 1; else [[ $? == 2 ]]; fi
   grep -Fxq 'Use Electron for --canopy-open.' "$stage/refusal"
 else
-  lipo -verify_arch arm64 "$resources/node"
+  lipo "$resources/node" -verify_arch arm64
   codesign --force --sign - "$resources/node" >&2
   codesign --force --sign - "$bundle" >&2
   codesign --verify --deep --strict "$bundle" >&2
