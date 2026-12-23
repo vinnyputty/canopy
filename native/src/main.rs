@@ -57,6 +57,7 @@ fn start() {
         .run(move |cx| {
             desktop::prepare(cx);
             gpui_kit::open_window(desktop::options(cx), cx, move |w, cx| {
+                desktop::take_focus(w);
                 #[cfg(feature = "review")]
                 let create = Desk::review;
                 #[cfg(not(feature = "review"))]

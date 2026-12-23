@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, Bounds, WindowBounds, WindowOptions,
+    App, Bounds, Window, WindowBounds, WindowOptions,
     component::{Theme, ThemeMode},
     px, size,
 };
@@ -9,6 +9,8 @@ use std::{ffi::OsString, io::Write, process::ExitCode};
 /// Sets up what every window needs. The app ends when its last window closes.
 pub fn prepare(cx: &mut App) {
     gpui_kit::init(cx);
+    #[cfg(target_os = "macos")]
+    tell_focus();
     Theme::change(ThemeMode::Dark, None, cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
@@ -16,6 +18,25 @@ pub fn prepare(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Lets screen readers find the focused row. macOS asks the window for it, but GPUI keeps that answer
+/// in the view behind the one with the keyboard.
+#[cfg(target_os = "macos")]
+fn tell_focus() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: GPUI registers its window class before `main`, and this code is never unloaded.
+    ONCE.call_once(|| unsafe {
+        accesskit_macos::add_focus_forwarder_to_window_class("GPUIWindow")
+    });
+}
+
+/// Gives a new window the keyboard. GPUI on macOS focuses a window before screen readers can hear
+/// about it, and then says that nothing in it has focus until it's left and entered again.
+pub fn take_focus(w: &Window) {
+    if cfg!(target_os = "macos") {
+        w.activate_window()
+    }
 }
 
 /// The sample builds have no saved workspace for a command to open.
@@ -47,6 +68,8 @@ pub fn options(cx: &App) -> WindowOptions {
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(380.)).min(&bounds.size)),
+        // See `take_focus`.
+        focus: cfg!(not(target_os = "macos")),
         ..Default::default()
     }
 }
@@ -80,6 +103,20 @@ mod tests {
             assert!(errors.is_empty());
         }
         assert_eq!(started, 2);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "pilot"))]
+    #[test]
+    fn macos_asks_the_view_behind_the_keyboard_for_focus() {
+        use objc2::{runtime::AnyClass, sel};
+        let answer = |class| {
+            let class = AnyClass::get(class).unwrap();
+            let method = class.instance_method(sel!(accessibilityFocusedUIElement));
+            method.unwrap().implementation() as usize
+        };
+        super::tell_focus();
+        super::tell_focus();
+        assert_ne!(answer(c"GPUIWindow"), answer(c"NSWindow"));
     }
 
     #[gpui_kit::test]

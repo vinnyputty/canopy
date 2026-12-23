@@ -127,7 +127,10 @@ fn run(
             if let Some(placement) = placement {
                 placement.apply(&mut options, cx);
             }
-            let open = gpui_kit::open_window(options, cx, move |w, cx| cx.new(|cx| create(w, cx)));
+            let open = gpui_kit::open_window(options, cx, move |w, cx| {
+                desktop::take_focus(w);
+                cx.new(|cx| create(w, cx))
+            });
             cx.spawn(async move |cx| {
                 if open.await.is_err() {
                     eprintln!("Live pilot failed to open window");

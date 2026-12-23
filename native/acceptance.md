@@ -86,7 +86,9 @@ On December 23, 2026, we changed both panels to report their selected row as foc
 - **Next tasks from Accounts.** Focus follows Down and End through 200 tasks.
 - **Accounts.** The selected account has focus when you cancel back to the list. Up and Down move between accounts and scroll the selected one into view. Enter moves to that account’s issue field. While you type there, focus stays in the field and Enter opens the issue.
 
-We haven’t confirmed this on the Mac desktop because the screen was locked. Still to check there: `AXFocused` changes from 0 to 1 on the selected row, it follows the arrow keys, and VoiceOver reads each Next tasks row aloud.
+On the Mac desktop, a first live check failed. macOS reported the window as the focused element, never the selected row. GPUI 0.3.0 focuses a new window before screen readers can hear about it, and doesn't pass macOS's question about focus on to the view that knows the answer. Canopy now does both.
+
+We repeated the check on macOS arm64 with the offline sample. The selected row was the focused element from launch. It followed Up and Down in the outline and in Next tasks, returned to the outline on Escape, and stayed correct after switching to another app and back. With VoiceOver on, the selected Next tasks row was the focused element too. In the Accounts list, with sample accounts, focus followed Up and Down between accounts. Still to do by ear: check that VoiceOver reads each row aloud.
 
 ### Contrast
 
