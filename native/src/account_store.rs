@@ -1,48 +1,45 @@
-use std::path::PathBuf;
-pub(crate) fn directory() -> Result<PathBuf, &'static str> {
-    #[cfg(target_os = "linux")]
-    if let Some(dir) = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    {
-        return Ok(dir.join("canopy-pilot"));
-    }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or("Home directory unavailable")?;
-    #[cfg(target_os = "linux")]
-    return Ok(home.join(".local/state/canopy-pilot"));
-    #[cfg(not(target_os = "linux"))]
-    Ok(home.join("Library/Application Support/Canopy Pilot"))
-}
+use crate::profile::{Lock, Profile};
+use std::{fs::TryLockError, io::ErrorKind, path::Path};
 
-#[cfg(unix)]
-fn lock() -> Result<std::fs::File, &'static str> {
-    use std::{
-        fs::{self, OpenOptions},
-        os::unix::fs::OpenOptionsExt,
+/// Holds this profile's lock, then the earlier pilot's, because both apps write the same
+/// credential item. A pilot that was never opened here has no folder, and none is created for it.
+fn lock(profile: &Profile) -> Result<(Lock, Option<Lock>), &'static str> {
+    let refused = |path: &Path, error| match error {
+        TryLockError::WouldBlock => "Account store is busy",
+        TryLockError::Error(_) => crate::live::intern_name(&format!(
+            "Cannot use saved accounts because {} cannot be opened. Check its folder's permissions and retry.",
+            path.display()
+        )),
     };
-
-    let dir = directory()?;
-    fs::create_dir_all(&dir).map_err(|_| "Cannot create account store directory")?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .open(dir.join("accounts-v1.lock"))
-        .map_err(|_| "Cannot open account store lock")?;
-    file.try_lock().map_err(|_| "Account store is busy")?;
-    Ok(file)
+    let path = profile.accounts_lock();
+    let own = profile.lock(&path).map_err(|error| refused(&path, error))?;
+    let pilot = match profile.pilot_accounts_lock() {
+        None => None,
+        Some(path) => match Lock::take(&path) {
+            Ok(lock) => Some(lock),
+            Err(TryLockError::Error(error)) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(refused(&path, error)),
+        },
+    };
+    Ok((own, pilot))
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::lock;
+    use super::{Profile, lock};
     use gpui_apple::keychain;
+    #[cfg(not(test))]
     const SERVER: &str = "canopy-pilot-account-store-v1.invalid";
+    #[cfg(test)]
+    const SERVER: &str = "canopy-pilot-account-store-test.invalid";
     const ACCOUNT: &str = "canopy-pilot-accounts-v1";
+
+    fn server(profile: &Profile) -> String {
+        profile.isolated_name().map_or_else(
+            || SERVER.into(),
+            |name| format!("canopy-native-profile:{name}"),
+        )
+    }
 
     fn read(server: &str, account: &str) -> Result<Option<Vec<u8>>, &'static str> {
         match keychain::read_credentials(server).map_err(|_| "Cannot read account Keychain item")? {
@@ -80,19 +77,53 @@ mod platform {
         }
     }
 
-    pub fn load() -> Result<Option<Vec<u8>>, &'static str> {
-        let _lock = lock()?;
-        read(SERVER, ACCOUNT)
+    pub fn load(profile: &Profile) -> Result<Option<Vec<u8>>, &'static str> {
+        let _lock = lock(profile)?;
+        read(&server(profile), ACCOUNT)
     }
 
-    pub fn replace(previous: Option<&[u8]>, next: Option<&[u8]>) -> Result<(), &'static str> {
-        let _lock = lock()?;
-        change(SERVER, ACCOUNT, previous, next)
+    pub fn replace(
+        profile: &Profile,
+        previous: Option<&[u8]>,
+        next: Option<&[u8]>,
+    ) -> Result<(), &'static str> {
+        let _lock = lock(profile)?;
+        change(&server(profile), ACCOUNT, previous, next)
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::profile::tests::Home;
+
+        #[test]
+        fn each_profile_names_its_own_keychain_item() {
+            let home = Home::new();
+            let default = server(&home.default());
+            let one = server(&home.isolated("one"));
+            assert_eq!(default, SERVER);
+            assert_ne!(one, default);
+            assert_ne!(one, server(&home.isolated("two")));
+            assert_eq!(one, server(&home.isolated("two/../one")));
+        }
+
+        #[test]
+        #[ignore = "Creates and deletes synthetic macOS Keychain items"]
+        fn synthetic_profiles_keep_accounts_apart() {
+            let home = Home::new();
+            let profiles = [home.default(), home.isolated("one"), home.isolated("two")];
+            struct Cleanup(Vec<String>);
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    for server in &self.0 {
+                        let _ = keychain::delete_credentials(server);
+                    }
+                }
+            }
+            let _cleanup = Cleanup(profiles.iter().map(server).collect());
+            crate::account_store::tests::profiles_keep_accounts_apart(&profiles);
+        }
+
         #[test]
         #[ignore = "Creates and deletes a uniquely named synthetic macOS Keychain item"]
         fn synthetic_keychain_roundtrip_and_stale_refusal() {
@@ -148,11 +179,89 @@ mod platform;
 pub use platform::{load, replace};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub fn load() -> Result<Option<Vec<u8>>, &'static str> {
+pub fn load(_: &Profile) -> Result<Option<Vec<u8>>, &'static str> {
     Err("Account persistence requires macOS Keychain")
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub fn replace(_: Option<&[u8]>, _: Option<&[u8]>) -> Result<(), &'static str> {
+pub fn replace(_: &Profile, _: Option<&[u8]>, _: Option<&[u8]>) -> Result<(), &'static str> {
     Err("Account persistence requires macOS Keychain")
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    use super::{Lock, Profile, load, lock, replace};
+    use crate::profile::tests::Home;
+    use std::fs;
+
+    #[test]
+    fn default_accounts_hold_the_pilot_lock_too() {
+        let home = Home::new();
+        let profile = home.default();
+        let pilot = profile.pilot_accounts_lock().unwrap();
+        let folder = pilot.parent().unwrap();
+
+        assert!(lock(&profile).unwrap().1.is_none());
+        assert!(!folder.exists());
+
+        fs::create_dir(folder).unwrap();
+        let both = lock(&profile).unwrap();
+        assert!(Lock::take(&pilot).is_err());
+        assert!(Lock::take(&profile.accounts_lock()).is_err());
+        drop(both);
+
+        let old_pilot = Lock::take(&pilot).unwrap();
+        assert_eq!(load(&profile), Err("Account store is busy"));
+        assert_eq!(
+            replace(&profile, None, Some(b"synthetic")),
+            Err("Account store is busy")
+        );
+        assert!(Lock::take(&profile.accounts_lock()).is_ok());
+        lock(&home.isolated("one")).unwrap();
+        drop(old_pilot);
+        lock(&profile).unwrap();
+    }
+
+    #[test]
+    fn unusable_account_locks_are_named() {
+        let home = Home::new();
+        let profile = home.default();
+        let pilot = profile.pilot_accounts_lock().unwrap();
+        fs::create_dir_all(&pilot).unwrap();
+        for path in [&pilot, &profile.accounts_lock()] {
+            let _ = fs::remove_file(path);
+            fs::create_dir_all(path).unwrap();
+            let error = lock(&profile).err().unwrap();
+            assert_eq!(
+                error,
+                format!(
+                    "Cannot use saved accounts because {} cannot be opened. Check its folder's permissions and retry.",
+                    path.display()
+                )
+            );
+        }
+        let one = home.isolated("one");
+        lock(&one).unwrap();
+        assert_eq!(one.pilot_accounts_lock(), None);
+    }
+
+    pub fn profiles_keep_accounts_apart(profiles: &[Profile; 3]) {
+        for profile in profiles {
+            assert_eq!(load(profile).unwrap(), None);
+        }
+        for (i, profile) in profiles.iter().enumerate() {
+            replace(profile, None, Some(&[i as u8])).unwrap();
+            for (j, other) in profiles.iter().enumerate() {
+                let expected = (j <= i).then(|| vec![j as u8]);
+                assert_eq!(load(other).unwrap(), expected);
+            }
+        }
+        for (i, profile) in profiles.iter().enumerate() {
+            replace(profile, Some(&[i as u8]), None).unwrap();
+            for (j, other) in profiles.iter().enumerate() {
+                let expected = (j > i).then(|| vec![j as u8]);
+                assert_eq!(load(other).unwrap(), expected);
+            }
+        }
+    }
 }

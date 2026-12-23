@@ -1,11 +1,12 @@
 use super::*;
-use crate::desk::position::Position;
+use crate::{desk::position::Position, live::intern_name, profile::Lock};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
-    io::Write,
-    path::PathBuf,
+    fs::{self, OpenOptions, TryLockError},
+    io::{ErrorKind, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
 };
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -16,15 +17,16 @@ pub(super) struct Workspace {
     views: BTreeMap<String, (String, String)>,
 }
 
-#[derive(Default)]
 pub(super) struct Store {
-    path: Option<PathBuf>,
+    profile: Profile,
     previous: Option<Vec<u8>>,
     data: BTreeMap<String, Workspace>,
 }
 
-const DAMAGED: &str = "Cannot read saved workspaces. The file was left unchanged.";
 const FAILED: &str = "Cannot save workspace. Check available space and file permissions.";
+const BUSY: &str = "Workspace is busy. Try again.";
+const CHANGED: &str = "Another pilot changed the workspace. Reopen Accounts before saving.";
+const COPIED: &str = "Your saved workspaces were just copied from an earlier pilot, so this change was not saved. Reopen Accounts and try again.";
 
 fn identity(a: &Account) -> String {
     format!(
@@ -35,42 +37,139 @@ fn identity(a: &Account) -> String {
     )
 }
 
-impl Store {
-    pub(super) fn load() -> Check<Self> {
-        let dir = crate::account_store::directory()?;
-        Self::read(dir.join("workspaces-v1.json"))
-    }
-    fn read(path: PathBuf) -> Check<Self> {
-        let previous = match fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            _ => return Err(DAMAGED),
-        };
-        let data = match &previous {
-            None => BTreeMap::new(),
-            Some(bytes) => {
-                serde_json::from_slice::<BTreeMap<String, Workspace>>(bytes).map_err(|_| DAMAGED)?
-            }
-        };
-        if data.values().any(|w| {
-            (!w.tabs.is_empty() && w.active >= w.tabs.len())
-                || w.tabs.iter().any(|p| p.root.is_empty())
-                || w.views.keys().any(|name| name.trim().is_empty())
-        }) {
-            return Err(DAMAGED);
-        }
-        Ok(Self {
-            path: Some(path),
-            previous,
-            data,
+fn decode(bytes: &[u8]) -> Option<BTreeMap<String, Workspace>> {
+    let data: BTreeMap<String, Workspace> = serde_json::from_slice(bytes).ok()?;
+    data.values()
+        .all(|w| {
+            (w.tabs.is_empty() || w.active < w.tabs.len())
+                && w.tabs.iter().all(|p| !p.root.is_empty())
+                && w.views.keys().all(|name| !name.trim().is_empty())
         })
+        .then_some(data)
+}
+
+fn read(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+impl Store {
+    pub(super) fn new(profile: &Profile) -> Self {
+        Self {
+            profile: profile.clone(),
+            previous: None,
+            data: BTreeMap::new(),
+        }
     }
     pub(super) fn refresh(&mut self) -> Check<()> {
-        let Some(path) = self.path.clone() else {
-            return Ok(());
-        };
-        *self = Self::read(path)?;
+        self.carry_over()?;
+        (self.previous, self.data) = self.current()?;
         Ok(())
+    }
+    fn current(&self) -> Check<(Option<Vec<u8>>, BTreeMap<String, Workspace>)> {
+        let path = self.profile.workspaces();
+        let Some(bytes) = read(&path).map_err(|_| self.blocked())? else {
+            return Ok(Default::default());
+        };
+        let data = decode(&bytes).ok_or_else(|| {
+            intern_name(&format!(
+                "Your saved workspaces cannot be read because {} is damaged. The file was left unchanged. New tabs and views will not be saved until you repair the file or move it to another folder. The app checks again each time it opens.",
+                path.display()
+            ))
+        })?;
+        Ok((Some(bytes), data))
+    }
+    fn blocked(&self) -> &'static str {
+        intern_name(&format!(
+            "Your saved workspaces cannot be opened at {}. Nothing there was changed. New tabs and views will not be saved until the app can open it. Check the folder's permissions. The app checks again each time it opens.",
+            self.profile.workspaces().display()
+        ))
+    }
+    fn not_copied(&self, busy: bool) -> &'static str {
+        let path = self.profile.workspaces();
+        intern_name(&format!(
+            "Your saved workspaces could not be copied to {}{}. The originals were left unchanged. New tabs and views will not be saved until the copy works. {} The app tries again each time it opens.",
+            path.parent().unwrap_or(&path).display(),
+            if busy {
+                " because another copy of the app is using that folder"
+            } else {
+                ""
+            },
+            if busy {
+                "Close the other copy."
+            } else {
+                "Check available space and folder permissions."
+            }
+        ))
+    }
+    /// The pilot's workspaces, while this profile has no file of its own.
+    fn waiting(&self) -> Check<Option<Vec<u8>>> {
+        let Some(pilot) = self.profile.pilot_workspaces() else {
+            return Ok(None);
+        };
+        let missing = |path: &Path| match fs::symlink_metadata(path) {
+            Ok(_) => Ok(false),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+            Err(e) => Err(e),
+        };
+        match missing(&self.profile.workspaces()) {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(_) if missing(&pilot).is_ok_and(|missing| missing) => return Err(self.blocked()),
+            Err(_) => return Err(self.not_copied(false)),
+        }
+        let unreadable = || {
+            intern_name(&format!(
+                "Your saved workspaces were not brought over because {} is damaged or cannot be read. The file was left unchanged. New tabs and views will not be saved until you repair the file or move it to another folder. The app checks again each time it opens.",
+                pilot.display()
+            ))
+        };
+        match read(&pilot).map_err(|_| unreadable())? {
+            Some(bytes) if decode(&bytes).is_none() => Err(unreadable()),
+            bytes => Ok(bytes),
+        }
+    }
+    /// Returns whether it copied anything.
+    fn carry_over(&self) -> Check<bool> {
+        if self.waiting()?.is_none() {
+            return Ok(false);
+        }
+        let _lock = self.lock().map_err(|e| self.not_copied(e == BUSY))?;
+        let Some(bytes) = self.waiting()? else {
+            return Ok(false);
+        };
+        self.write(&bytes).map_err(|_| self.not_copied(false))?;
+        Ok(true)
+    }
+    fn lock(&self) -> Check<Lock> {
+        let path = self.profile.workspaces().with_extension("lock");
+        self.profile.lock(&path).map_err(|error| match error {
+            TryLockError::WouldBlock => BUSY,
+            TryLockError::Error(_) => FAILED,
+        })
+    }
+    /// Replaces the workspace file in one step. The caller holds the lock.
+    fn write(&self, bytes: &[u8]) -> Check<()> {
+        let path = self.profile.workspaces();
+        let tmp = path.with_extension("tmp");
+        let _ = fs::remove_file(&tmp);
+        let written = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .and_then(|mut file| {
+                file.write_all(bytes)?;
+                file.sync_all()
+            })
+            .and_then(|_| fs::rename(&tmp, path));
+        written.map_err(|_| {
+            let _ = fs::remove_file(tmp);
+            FAILED
+        })
     }
     pub(super) fn get(&self, a: &Account) -> Option<&Workspace> {
         if a.temporary {
@@ -82,7 +181,13 @@ impl Store {
         if a.temporary {
             return Ok(());
         }
-        let path = self.path.as_ref().ok_or(FAILED)?;
+        if self.carry_over()? {
+            return Err(COPIED);
+        }
+        let _lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
+        if self.current()?.0 != self.previous {
+            return Err(CHANGED);
+        }
         let mut next = self.data.clone();
         if let Some(w) = workspace {
             next.insert(identity(a), w);
@@ -93,35 +198,7 @@ impl Store {
         if Some(&bytes) == self.previous.as_ref() {
             return Ok(());
         }
-        let dir = path.parent().ok_or(FAILED)?;
-        fs::create_dir_all(dir).map_err(|_| FAILED)?;
-        let mut options = OpenOptions::new();
-        options.write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let lock = options
-            .create(true)
-            .open(path.with_extension("lock"))
-            .map_err(|_| FAILED)?;
-        lock.try_lock()
-            .map_err(|_| "Workspace is busy. Try again.")?;
-        if Self::read(path.clone())?.previous != self.previous {
-            return Err("Another pilot changed the workspace. Reopen Accounts before saving.");
-        }
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut file = options.create_new(true).open(&tmp).map_err(|_| FAILED)?;
-        if file
-            .write_all(&bytes)
-            .and_then(|_| file.sync_all())
-            .and_then(|_| fs::rename(&tmp, path))
-            .is_err()
-        {
-            let _ = fs::remove_file(tmp);
-            return Err(FAILED);
-        }
+        self.write(&bytes)?;
         self.data = next;
         self.previous = Some(bytes);
         Ok(())

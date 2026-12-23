@@ -20,7 +20,7 @@ pub fn options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1000.), px(650.)), cx);
     WindowOptions {
         #[cfg(all(target_os = "linux", feature = "pilot"))]
-        app_id: Some("dev.local.canopy-pilot".into()),
+        app_id: Some("app.canopy.native".into()),
         #[cfg(all(target_os = "linux", feature = "pilot"))]
         titlebar: Some(gpui_kit::TitlebarOptions {
             title: Some("Canopy Pilot".into()),

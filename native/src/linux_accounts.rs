@@ -1,13 +1,25 @@
+use super::Profile;
 use futures_lite::future::block_on;
 use oo7::dbus::{Collection, Item, Service};
 
-const ATTRS: [(&str, &str); 2] = [
-    #[cfg(not(test))]
-    ("application", "dev.local.canopy-pilot"),
-    #[cfg(test)]
-    ("application", "dev.local.canopy-pilot.test"),
-    ("account", "canopy-pilot-accounts-v1"),
-];
+#[cfg(not(test))]
+const APPLICATION: &str = "dev.local.canopy-pilot";
+#[cfg(test)]
+const APPLICATION: &str = "dev.local.canopy-pilot.test";
+const ACCOUNT: (&str, &str) = ("account", "canopy-pilot-accounts-v1");
+
+// A search also returns items that carry extra attributes, so isolated profiles need their own
+// application value to stay out of the everyday profile's results.
+fn attributes(profile: &Profile) -> Vec<(&str, &str)> {
+    match profile.isolated_name() {
+        None => vec![("application", APPLICATION), ACCOUNT],
+        Some(name) => vec![
+            ("application", "app.canopy.native.isolated"),
+            ("profile", name),
+            ACCOUNT,
+        ],
+    }
+}
 const UNAVAILABLE: &str = "Start Secret Service and retry, or use a session connection.";
 const LOCKED: &str =
     "Unlock the default Secret Service collection and retry, or use a session connection.";
@@ -29,8 +41,14 @@ async fn collection() -> Result<Collection, &'static str> {
     Ok(collection)
 }
 
-async fn read(collection: &Collection) -> Result<Option<(Item, Vec<u8>)>, &'static str> {
-    let mut matches = collection.search_items(&ATTRS).await.map_err(|_| READ)?;
+async fn read(
+    collection: &Collection,
+    profile: &Profile,
+) -> Result<Option<(Item, Vec<u8>)>, &'static str> {
+    let mut matches = collection
+        .search_items(&attributes(profile))
+        .await
+        .map_err(|_| READ)?;
     if matches.len() > 1 {
         return Err(
             "Multiple Canopy Pilot entries in Secret Service. Resolve duplicates before retrying.",
@@ -46,24 +64,36 @@ async fn read(collection: &Collection) -> Result<Option<(Item, Vec<u8>)>, &'stat
     Ok(Some((item, bytes.as_ref().to_vec())))
 }
 
-pub fn load() -> Result<Option<Vec<u8>>, &'static str> {
-    let _lock = super::lock()?;
-    block_on(async { Ok(read(&collection().await?).await?.map(|(_, bytes)| bytes)) })
+pub fn load(profile: &Profile) -> Result<Option<Vec<u8>>, &'static str> {
+    let _lock = super::lock(profile)?;
+    block_on(async {
+        Ok(read(&collection().await?, profile)
+            .await?
+            .map(|(_, bytes)| bytes))
+    })
 }
 
-pub fn replace(previous: Option<&[u8]>, next: Option<&[u8]>) -> Result<(), &'static str> {
-    let _lock = super::lock()?;
+pub fn replace(
+    profile: &Profile,
+    previous: Option<&[u8]>,
+    next: Option<&[u8]>,
+) -> Result<(), &'static str> {
+    let _lock = super::lock(profile)?;
     block_on(async {
         let collection = collection().await?;
-        let current = read(&collection).await?;
+        let current = read(&collection, profile).await?;
         if current.as_ref().map(|(_, bytes)| bytes.as_slice()) != previous {
             return Err("Saved accounts changed. Reload accounts before saving.");
         }
         match (current, next) {
             (None, None) => (),
             (None, Some(bytes)) => {
+                let label = profile.isolated_name().map_or_else(
+                    || "Canopy Pilot accounts".into(),
+                    |name| format!("Canopy Pilot accounts for {name}"),
+                );
                 collection
-                    .create_item("Canopy Pilot accounts", &ATTRS, bytes, false, None)
+                    .create_item(&label, &attributes(profile), bytes, false, None)
                     .await
                     .map_err(|_| WRITE)?;
             }
@@ -77,6 +107,7 @@ pub fn replace(previous: Option<&[u8]>, next: Option<&[u8]>) -> Result<(), &'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::tests::Home;
 
     #[test]
     #[ignore = "Requires a disposable D-Bus session and empty temporary keyring"]
@@ -85,16 +116,23 @@ mod tests {
             std::env::var("CANOPY_DISPOSABLE_KEYRING").as_deref(),
             Ok("1")
         );
-        assert_eq!(load().unwrap(), None);
+        let home = Home::new();
+        let profile = &home.default();
+        assert_eq!(load(profile).unwrap(), None);
         let one = b"synthetic one".as_slice();
         let two = b"synthetic two".as_slice();
-        replace(None, Some(one)).unwrap();
-        assert_eq!(load().unwrap().as_deref(), Some(one));
-        assert!(replace(None, Some(two)).is_err());
-        replace(Some(one), Some(two)).unwrap();
-        assert!(replace(Some(one), None).is_err());
-        assert_eq!(load().unwrap().as_deref(), Some(two));
-        replace(Some(two), None).unwrap();
-        assert_eq!(load().unwrap(), None);
+        replace(profile, None, Some(one)).unwrap();
+        assert_eq!(load(profile).unwrap().as_deref(), Some(one));
+        assert!(replace(profile, None, Some(two)).is_err());
+        replace(profile, Some(one), Some(two)).unwrap();
+        assert!(replace(profile, Some(one), None).is_err());
+        assert_eq!(load(profile).unwrap().as_deref(), Some(two));
+        replace(profile, Some(two), None).unwrap();
+        assert_eq!(load(profile).unwrap(), None);
+        crate::account_store::tests::profiles_keep_accounts_apart(&[
+            home.default(),
+            home.isolated("one"),
+            home.isolated("two"),
+        ]);
     }
 }

@@ -28,10 +28,10 @@ The check ends with `Offline workflow passed`. Packaging prints an absolute path
 Launch normally from a terminal in your Wayland session. The pilot prefers Wayland when both display servers are available. On Sway, run this in a second terminal while the pilot is open.
 
 ```sh
-swaymsg -r -t get_tree | jq -r '.. | objects | select(.app_id == "dev.local.canopy-pilot") | .shell'
+swaymsg -r -t get_tree | jq -r '.. | objects | select(.app_id == "app.canopy.native") | .shell'
 ```
 
-Expect `xdg_shell`. If the command prints nothing, check that the pilot is open in the same Sway session. To exclude X11 for a single launch, quit the pilot and run the following command from the repository root. It leaves your desktop settings unchanged.
+Expect `xdg_shell`. Builds from before the data folder moved to `canopy-native` use the app ID `dev.local.canopy-pilot`. If the command prints nothing, check that the pilot is open in the same Sway session. To exclude X11 for a single launch, quit the pilot and run the following command from the repository root. It leaves your desktop settings unchanged.
 
 ```sh
 env -u DISPLAY native/target/canopy-pilot/bin/canopy-pilot
@@ -80,4 +80,4 @@ Did the other machine behave differently?
 What sent you back to Electron?
 ```
 
-Quit the pilot before rebuilding. To return to an earlier version, build the earlier commit in a clean checkout and open one copy at a time. Both builds use the same local pilot data. For removal, **Disconnect** deletes that account’s local pilot workspace and saved connection. Revoke its token separately if needed. Quit and remove the generated app or Linux package directory. Electron’s profile stays in place.
+Quit the pilot before rebuilding. To return to an earlier version, build the earlier commit in a clean checkout and open one copy at a time. Builds share saved accounts. Earlier builds that use the `Canopy Pilot` data folder keep [their own workspaces](README.md#coming-from-an-earlier-pilot) and don't show tabs or views you changed in a newer build. For removal, **Disconnect** deletes that account’s local pilot workspace and saved connection. Revoke its token separately if needed. Quit and remove the generated app or Linux package directory. To delete what remains, remove `~/Library/Application Support/Canopy Native` on macOS or `$XDG_STATE_HOME/canopy-native` on Linux (default `~/.local/state/canopy-native`). If you used an earlier pilot, its folder still holds that version's queries and view names. Remove `~/Library/Application Support/Canopy Pilot` on macOS or `$XDG_STATE_HOME/canopy-pilot` on Linux (default `~/.local/state/canopy-pilot`) too. Electron’s profile stays in place.

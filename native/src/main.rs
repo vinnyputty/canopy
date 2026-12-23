@@ -15,6 +15,8 @@ mod live;
 pub mod model;
 #[cfg(feature = "pilot")]
 mod pilot;
+#[cfg(feature = "pilot")]
+mod profile;
 
 #[cfg(not(feature = "pilot"))]
 use desk::Desk;
@@ -30,6 +32,13 @@ fn main() -> std::process::ExitCode {
         if routing != std::process::ExitCode::SUCCESS {
             return routing;
         }
+        let profile = match profile::Profile::from_environment() {
+            Ok(profile) => profile,
+            Err(e) => {
+                eprintln!("Canopy Pilot did not start. {e}");
+                return std::process::ExitCode::from(2);
+            }
+        };
         let initial = if std::env::args_os().len() <= 2 {
             None
         } else {
@@ -41,14 +50,17 @@ fn main() -> std::process::ExitCode {
                 }
             }
         };
-        start(initial);
+        start(profile, initial);
         std::process::ExitCode::SUCCESS
     }
     #[cfg(not(feature = "pilot"))]
     desktop::launch(std::env::args_os().skip(1), std::io::stderr(), start)
 }
 
-fn start(#[cfg(feature = "pilot")] initial: Option<account_window::Tree>) {
+fn start(
+    #[cfg(feature = "pilot")] profile: profile::Profile,
+    #[cfg(feature = "pilot")] initial: Option<account_window::Tree>,
+) {
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
@@ -63,7 +75,7 @@ fn start(#[cfg(feature = "pilot")] initial: Option<account_window::Tree>) {
             let open = gpui_kit::open_window(desktop::options(cx), cx, move |w, cx| {
                 #[cfg(feature = "pilot")]
                 let create = move |w: &mut Window, cx: &mut Context<account_window::Accounts>| {
-                    account_window::Accounts::new(w, cx, initial)
+                    account_window::Accounts::new(profile, w, cx, initial)
                 };
                 #[cfg(all(feature = "review", not(feature = "pilot")))]
                 let create = Desk::review;
