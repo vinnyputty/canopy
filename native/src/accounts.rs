@@ -4,6 +4,7 @@ use crate::{
     live::{self, Check},
     model::{Page, Provider},
     pilot::{Reader, Session},
+    profile::Profile,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -281,8 +282,8 @@ pub struct Book {
 }
 
 impl Book {
-    pub fn load() -> Check<Self> {
-        Self::decode(account_store::load()?)
+    pub fn load(profile: &Profile) -> Check<Self> {
+        Self::decode(account_store::load(profile)?)
     }
     fn decode(original: Option<Vec<u8>>) -> Check<Self> {
         let entries: Vec<Account> = match &original {
@@ -319,8 +320,8 @@ impl Book {
             Ok(self.entries.len() - 1)
         }
     }
-    pub fn save(self) -> Check<Self> {
-        self.commit(account_store::replace)
+    pub fn save(self, profile: &Profile) -> Check<Self> {
+        self.commit(|previous, next| account_store::replace(profile, previous, next))
     }
     fn commit(
         mut self,

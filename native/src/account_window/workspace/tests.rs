@@ -2,6 +2,7 @@ use super::{Position, Store, Workspace};
 use crate::account_window::{
     Account, Accounts, Action, Credentials, Page, Provider, Services, Session,
 };
+use crate::profile::{Profile, tests::Home};
 use gpui_kit::{AppContext, TestAppContext, VisualTestContext, base::Root, px, size};
 
 fn account(id: &str) -> Account {
@@ -16,6 +17,11 @@ fn account(id: &str) -> Account {
             ..Default::default()
         },
     }
+}
+fn opened(profile: &Profile) -> Store {
+    let mut store = Store::new(profile);
+    store.refresh().unwrap();
+    store
 }
 fn inspect(v: &mut VisualTestContext) -> String {
     v.run_until_parked();
@@ -35,25 +41,18 @@ fn focused(tree: &str) -> String {
 }
 #[gpui_kit::test]
 fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!(
-        "canopy-workspace-ui-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let path = dir.join("workspace.json");
+    let home = Home::new();
+    let profile = home.default();
+    let path = profile.workspaces();
     cx.update(gpui_kit::init);
     let mut entity = None;
     let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
         let view = cx.new(|cx| {
-            let mut s = Accounts::empty(w, cx);
-            s.store = Store::read(path.clone()).unwrap();
+            let mut s = Accounts::empty(profile.clone(), w, cx);
             s.book.entries = vec![account("alpha"), account("beta")];
             s.services = Services {
-                load: || panic!("offline test must not read credentials"),
-                save: Ok,
+                load: |_| panic!("offline test must not read credentials"),
+                save: |book, _| Ok(book),
                 verify: |_| panic!("offline test must not verify credentials"),
                 open: |_, _| {
                     Ok((
@@ -142,7 +141,7 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
     });
     assert!(act!(Action::SaveView).contains("View saved"));
     act!(Action::Cancel);
-    v.update(|_, cx| view.update(cx, |s, _| s.store = Store::read(path.clone()).unwrap()));
+    v.update(|_, cx| view.update(cx, |s, _| s.store = opened(&profile)));
     assert!(act!(Action::Resume).contains("Recover"));
     v.update(|_, cx| {
         view.update(cx, |s, cx| {
@@ -194,7 +193,7 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
     act!(Action::Cancel);
     act!(Action::Remove(0));
     act!(Action::Confirm(0));
-    let disk = Store::read(path.clone()).unwrap();
+    let disk = opened(&profile);
     assert!(disk.get(&account("alpha")).is_none());
     assert!(disk.get(&account("beta")).is_some());
     let before = std::fs::read(&path).unwrap();
@@ -204,7 +203,7 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
     disk.put(&temporary, Some(Workspace::default())).unwrap();
     assert!(disk.get(&temporary).is_none());
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    let mut external = Store::read(path.clone()).unwrap();
+    let mut external = opened(&profile);
     let mut changed = external.get(&account("beta")).unwrap().clone();
     changed.views.insert(
         "External".into(),
@@ -232,16 +231,15 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
             .is_err()
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"broken");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn damaged_busy_and_concurrent_workspace_writes_preserve_the_original() {
-    let dir = std::env::temp_dir().join(format!("canopy-storage-test-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join("workspaces.json");
-    let mut first = Store::read(path.clone()).unwrap();
-    let mut stale = Store::read(path.clone()).unwrap();
+    let home = Home::new();
+    let profile = home.default();
+    let path = profile.workspaces();
+    let mut first = opened(&profile);
+    let mut stale = opened(&profile);
     let a = account("alpha");
     first
         .put(
@@ -275,10 +273,9 @@ fn damaged_busy_and_concurrent_workspace_writes_preserve_the_original() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     assert!(first.get(&a).is_some());
     std::fs::write(&path, b"bad data").unwrap();
-    assert!(Store::read(path.clone()).is_err());
+    assert!(Store::new(&profile).refresh().is_err());
     assert!(first.put(&a, None).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"bad data");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -332,7 +329,7 @@ fn account_keys_reveal_rows_and_empty_tasks_are_named(cx: &mut TestAppContext) {
     let mut entity = None;
     let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
         let view = cx.new(|cx| {
-            let mut s = Accounts::empty(w, cx);
+            let mut s = Accounts::empty(Profile::unused(), w, cx);
             s.book.entries = (0..12).map(|i| account(&format!("team{i}"))).collect();
             s.focus.focus(w, cx);
             s
@@ -397,7 +394,7 @@ fn workspace_large_task_keyboard_scroll(cx: &mut TestAppContext) {
     let mut entity = None;
     let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
         let view = cx.new(|cx| {
-            let mut s = Accounts::empty(w, cx);
+            let mut s = Accounts::empty(Profile::unused(), w, cx);
             s.screen = super::Screen::Tasks;
             s.tasks = (0..200)
                 .map(|i| super::Task {
@@ -446,4 +443,424 @@ fn workspace_large_task_keyboard_scroll(cx: &mut TestAppContext) {
     v.simulate_keystrokes("escape");
     inspect(&mut v);
     v.update(|_, cx| assert!(view.read(cx).screen == super::Screen::List));
+}
+
+fn pilot_file(profile: &Profile, bytes: &[u8]) -> std::path::PathBuf {
+    let path = profile.pilot_workspaces().unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+fn pilot_data() -> Vec<u8> {
+    let workspace = Workspace {
+        tabs: (0..200)
+            .map(|i| Position::filtered(format!("alpha/repo#{i}"), "needle".into()))
+            .collect(),
+        ..Default::default()
+    };
+    let data = std::collections::BTreeMap::from([(super::identity(&account("alpha")), workspace)]);
+    let mut bytes = serde_json::to_vec_pretty(&data).unwrap();
+    bytes.push(b'\n');
+    assert!(bytes.len() > 4096);
+    bytes
+}
+fn names(profile: &Profile) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(profile.workspaces().parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+fn save(store: &mut Store) -> super::Check<()> {
+    store.put(&account("beta"), Some(Workspace::default()))
+}
+
+#[test]
+fn fresh_start_saves_without_a_pilot() {
+    let home = Home::new();
+    let profile = home.default();
+    let mut store = opened(&profile);
+    assert!(store.data.is_empty());
+    assert!(!profile.workspaces().exists());
+    save(&mut store).unwrap();
+    assert!(opened(&profile).get(&account("beta")).is_some());
+    assert!(!profile.pilot_workspaces().unwrap().exists());
+}
+
+#[test]
+fn pilot_workspaces_carry_over_once() {
+    let home = Home::new();
+    let profile = home.default();
+    let bytes = pilot_data();
+    let pilot = pilot_file(&profile, &bytes);
+    let mut store = opened(&profile);
+    assert_eq!(store.get(&account("alpha")).unwrap().tabs.len(), 200);
+    assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+    assert_eq!(std::fs::read(&pilot).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read_dir(pilot.parent().unwrap()).unwrap().count(),
+        1
+    );
+    assert_eq!(
+        names(&profile),
+        ["workspaces-v1.json", "workspaces-v1.lock"]
+    );
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(profile.workspaces())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+    std::fs::write(&pilot, b"later damage").unwrap();
+    save(&mut store).unwrap();
+    let reopened = opened(&profile);
+    assert!(reopened.get(&account("alpha")).is_some());
+    assert!(reopened.get(&account("beta")).is_some());
+}
+
+#[test]
+fn an_existing_file_is_kept_even_when_damaged() {
+    for current in [b"{}".as_slice(), b"broken"] {
+        let home = Home::new();
+        let profile = home.default();
+        pilot_file(&profile, &pilot_data());
+        std::fs::create_dir_all(profile.workspaces().parent().unwrap()).unwrap();
+        std::fs::write(profile.workspaces(), current).unwrap();
+        let mut store = Store::new(&profile);
+        assert_eq!(store.refresh().is_ok(), current == b"{}");
+        assert!(store.data.is_empty());
+        assert_eq!(std::fs::read(profile.workspaces()).unwrap(), current);
+    }
+}
+
+#[test]
+fn damaged_pilot_file_blocks_saving_until_it_is_moved() {
+    let bytes = pilot_data();
+    for damaged in [b"".as_slice(), b"null", &bytes[..bytes.len() / 2]] {
+        let home = Home::new();
+        let profile = home.default();
+        let pilot = pilot_file(&profile, damaged);
+        let mut store = Store::new(&profile);
+        for error in [store.refresh(), save(&mut store)] {
+            let error = error.unwrap_err();
+            assert!(error.contains(pilot.to_str().unwrap()), "{error}");
+            assert!(error.contains("will not be saved"));
+        }
+        assert!(!profile.workspaces().exists());
+        assert_eq!(std::fs::read(&pilot).unwrap(), damaged);
+
+        std::fs::write(&pilot, &bytes).unwrap();
+        assert_eq!(save(&mut store), Err(super::COPIED));
+        assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+        assert!(opened(&profile).get(&account("alpha")).is_some());
+    }
+    let home = Home::new();
+    let profile = home.default();
+    let pilot = pilot_file(&profile, b"broken");
+    std::fs::rename(&pilot, pilot.with_extension("old")).unwrap();
+    save(&mut opened(&profile)).unwrap();
+}
+
+#[test]
+#[ignore = "Runs inside the interruption test"]
+fn carry_over_in_a_separate_process() {
+    let mut store = Store::new(&crate::profile::tests::passed_home());
+    println!("carry-over: {:?}", store.refresh());
+}
+
+#[test]
+fn interrupted_copy_is_completed_by_the_next_launch() {
+    use std::os::unix::process::ExitStatusExt;
+    let child = "account_window::workspace::tests::carry_over_in_a_separate_process";
+    let bytes = pilot_data();
+    // The size limit stops the write after 1 KiB: by killing the process, or by failing the write
+    // as a full disk would.
+    for (limits, killed) in [("ulimit -f 1", true), ("trap '' XFSZ; ulimit -f 1", false)] {
+        let home = Home::new();
+        let profile = home.default();
+        let pilot = pilot_file(&profile, &bytes);
+        let output = crate::profile::tests::isolated_run(child, &home, limits);
+        let said = String::from_utf8_lossy(&output.stdout);
+        if killed {
+            assert!(output.status.signal().is_some(), "{output:?}");
+        } else {
+            assert!(said.contains("could not be copied"), "{output:?}");
+            assert_eq!(names(&profile), ["workspaces-v1.lock"]);
+        }
+        assert!(!profile.workspaces().exists());
+        assert_eq!(std::fs::read(&pilot).unwrap(), bytes);
+
+        let output = crate::profile::tests::isolated_run(child, &home, "true");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("carry-over: Ok(())"));
+        assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+        assert_eq!(
+            names(&profile),
+            ["workspaces-v1.json", "workspaces-v1.lock"]
+        );
+    }
+}
+
+#[test]
+fn leftovers_from_each_copy_step_do_not_stop_the_next_launch() {
+    let bytes = pilot_data();
+    for leftover in [None, Some(&b""[..]), Some(&bytes[..10]), Some(&bytes[..])] {
+        let home = Home::new();
+        let profile = home.default();
+        pilot_file(&profile, &bytes);
+        std::fs::create_dir_all(profile.workspaces().parent().unwrap()).unwrap();
+        if let Some(part) = leftover {
+            std::fs::write(profile.workspaces().with_extension("lock"), b"").unwrap();
+            std::fs::write(profile.workspaces().with_extension("tmp"), part).unwrap();
+        }
+        opened(&profile);
+        assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+        assert_eq!(
+            names(&profile),
+            ["workspaces-v1.json", "workspaces-v1.lock"]
+        );
+    }
+}
+
+#[test]
+fn blocked_copy_reports_and_retries() {
+    let bytes = pilot_data();
+    let home = Home::new();
+    let profile = home.default();
+    let pilot = pilot_file(&profile, &bytes);
+    let path = profile.workspaces();
+    let folder = path.parent().unwrap().to_owned();
+    let not_copied = |cause: &str, advice: &str| {
+        Err(format!(
+            "Your saved workspaces could not be copied to {}{cause}. The originals were left unchanged. New tabs and views will not be saved until the copy works. {advice} The app tries again each time it opens.",
+            folder.display()
+        ))
+    };
+    let failed = not_copied("", "Check available space and folder permissions.");
+    let mut store = Store::new(&profile);
+    let mut refused = |expected: &Result<(), String>| {
+        let alpha = account("alpha");
+        for result in [store.refresh(), store.put(&alpha, None), save(&mut store)] {
+            assert_eq!(result.map_err(String::from), *expected);
+        }
+        assert!(std::fs::symlink_metadata(&path).is_err());
+        assert_eq!(std::fs::read(&pilot).unwrap(), bytes);
+    };
+
+    std::fs::write(&folder, b"in the way").unwrap();
+    refused(&failed);
+    assert_eq!(std::fs::read(&folder).unwrap(), b"in the way");
+    std::fs::remove_file(&folder).unwrap();
+
+    std::fs::create_dir(&folder).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0)).unwrap();
+    refused(&failed);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    refused(&not_copied(
+        " because another copy of the app is using that folder",
+        "Close the other copy.",
+    ));
+    lock.unlock().unwrap();
+
+    std::fs::create_dir(path.with_extension("tmp")).unwrap();
+    refused(&failed);
+    std::fs::remove_dir(path.with_extension("tmp")).unwrap();
+
+    assert_eq!(store.put(&account("alpha"), None), Err(super::COPIED));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    store.refresh().unwrap();
+    store.put(&account("alpha"), None).unwrap();
+    assert!(opened(&profile).get(&account("alpha")).is_none());
+}
+
+#[test]
+fn unreadable_workspaces_name_the_cause_and_refuse_every_change() {
+    let home = Home::new();
+    for profile in [home.default(), home.isolated("one")] {
+        let path = profile.workspaces();
+        let mut store = opened(&profile);
+        save(&mut store).unwrap();
+        for (broken, cause) in [
+            (
+                false,
+                format!(
+                    "Your saved workspaces cannot be opened at {}. Nothing there was changed. New tabs and views will not be saved until the app can open it. Check the folder's permissions. The app checks again each time it opens.",
+                    path.display()
+                ),
+            ),
+            (
+                true,
+                format!(
+                    "Your saved workspaces cannot be read because {} is damaged. The file was left unchanged. New tabs and views will not be saved until you repair the file or move it to another folder. The app checks again each time it opens.",
+                    path.display()
+                ),
+            ),
+        ] {
+            let folder = path.parent().unwrap();
+            let aside = folder.with_extension("aside");
+            if broken {
+                std::fs::write(&path, b"broken").unwrap();
+            } else {
+                std::fs::rename(folder, &aside).unwrap();
+                std::fs::write(folder, b"in the way").unwrap();
+            }
+            for mut store in [Store::new(&profile), opened_before(&store)] {
+                for result in [
+                    store.refresh(),
+                    store.put(&account("beta"), None),
+                    store.put(&account("absent"), None),
+                    save(&mut store),
+                ] {
+                    assert_eq!(result.map_err(String::from), Err(cause.clone()));
+                }
+            }
+            if broken {
+                assert_eq!(std::fs::read(&path).unwrap(), b"broken");
+            } else {
+                std::fs::remove_file(folder).unwrap();
+                std::fs::rename(&aside, folder).unwrap();
+            }
+        }
+    }
+}
+fn opened_before(store: &Store) -> Store {
+    Store {
+        profile: store.profile.clone(),
+        previous: store.previous.clone(),
+        data: store.data.clone(),
+    }
+}
+
+#[test]
+fn isolated_workspaces_ignore_default_and_pilot_data() {
+    let home = Home::new();
+    let default = home.default();
+    pilot_file(&default, &pilot_data());
+    let mut one = opened(&home.isolated("one"));
+    assert!(one.data.is_empty());
+    assert!(!default.workspaces().exists());
+    let mut everyday = opened(&default);
+    one.refresh().unwrap();
+    assert!(one.data.is_empty());
+
+    let before = std::fs::read(default.workspaces()).unwrap();
+    save(&mut one).unwrap();
+    assert_eq!(std::fs::read(default.workspaces()).unwrap(), before);
+    everyday.refresh().unwrap();
+    assert!(everyday.get(&account("beta")).is_none());
+    assert!(opened(&home.isolated("two")).data.is_empty());
+
+    let lock = std::fs::File::open(default.workspaces().with_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(everyday.put(&account("alpha"), None).is_err());
+    one.put(&account("beta"), None).unwrap();
+}
+
+#[gpui_kit::test]
+fn failed_carry_over_is_shown_with_the_accounts(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let profile = home.default();
+    let pilot = pilot_file(&profile, b"broken");
+    cx.update(gpui_kit::init);
+    let mut entity = None;
+    let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
+        let view = cx.new(|cx| {
+            let mut s = Accounts::empty(profile.clone(), w, cx);
+            s.services.load = |_| Ok(crate::accounts::Book::default());
+            s.reload(w, cx);
+            s
+        });
+        entity = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let mut v = VisualTestContext::from_window(window.into(), cx);
+    v.simulate_accessibility_activation();
+    let view = entity.unwrap();
+    assert!(inspect(&mut v).contains(pilot.to_str().unwrap()));
+    v.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.services.load = |_| Err("Keychain unavailable");
+            s.act(Action::Retry, w, cx)
+        })
+    });
+    let both = inspect(&mut v);
+    assert!(both.contains("Keychain unavailable") && both.contains(pilot.to_str().unwrap()));
+    v.update(|_, cx| {
+        view.update(cx, |s, _| {
+            s.services.load = |_| Ok(crate::accounts::Book::default())
+        })
+    });
+    std::fs::write(&pilot, pilot_data()).unwrap();
+    v.update(|w, cx| view.update(cx, |s, cx| s.act(Action::Retry, w, cx)));
+    assert!(!inspect(&mut v).contains("not brought over"));
+    v.update(|_, cx| assert!(view.read(cx).store.get(&account("alpha")).is_some()));
+}
+
+#[gpui_kit::test]
+fn disconnect_never_leaves_saved_tabs_behind_silently(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let profile = home.default();
+    let pilot = pilot_file(&profile, &pilot_data());
+    let path = profile.workspaces();
+    std::fs::create_dir_all(path.with_extension("tmp")).unwrap();
+    cx.update(gpui_kit::init);
+    let mut entity = None;
+    let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+        let view = cx.new(|cx| {
+            let mut s = Accounts::empty(profile.clone(), w, cx);
+            s.book.entries = vec![account("alpha")];
+            s.services.save = |_, _| panic!("the credential must be kept");
+            s
+        });
+        entity = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let mut v = VisualTestContext::from_window(window.into(), cx);
+    v.simulate_accessibility_activation();
+    let view = entity.unwrap();
+    macro_rules! disconnect {
+        () => {{
+            v.update(|w, cx| {
+                view.update(cx, |s, cx| {
+                    s.act(Action::Remove(0), w, cx);
+                    s.act(Action::Confirm(0), w, cx);
+                })
+            });
+            inspect(&mut v)
+        }};
+    }
+    let shown = disconnect!();
+    assert!(shown.contains("Nothing was disconnected. Your saved workspaces could not be copied"));
+    assert!(shown.contains("Disconnect account?"));
+    assert_eq!(v.update(|_, cx| view.read(cx).book.entries.len()), 1);
+    std::fs::remove_dir(path.with_extension("tmp")).unwrap();
+
+    v.update(|_, cx| {
+        view.update(cx, |s, _| {
+            s.services.save = |book, profile| {
+                std::fs::write(profile.workspaces(), b"broken").unwrap();
+                Ok(book)
+            }
+        })
+    });
+    let shown = disconnect!();
+    assert!(shown.contains("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."));
+    assert!(shown.contains("is damaged"));
+
+    std::fs::copy(&pilot, &path).unwrap();
+    v.update(|_, cx| {
+        view.update(cx, |s, _| {
+            s.book.entries = vec![account("alpha")];
+            s.services.save = |book, _| Ok(book);
+        })
+    });
+    disconnect!();
+    v.update(|_, cx| assert_eq!(view.read(cx).problem, None));
+    assert!(opened(&profile).get(&account("alpha")).is_none());
 }

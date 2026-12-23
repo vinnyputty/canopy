@@ -74,11 +74,17 @@ step=replacement
 destination="$CARGO_TARGET_DIR/$name"
 backup="$stage/previous.app"
 if [[ -e $destination || -L $destination ]]; then
-  [[ ! -L $destination && -d $destination ]]
-  if [[ -n $entry ]]; then
-    [[ -x "$destination$entry" && -x "$destination/Resources/account-reader" ]]
-  else
-    [[ $(plutil -extract CFBundleIdentifier raw "$destination/Contents/Info.plist") == dev.local.canopy-pilot ]]
+  recognized=
+  if [[ ! -L $destination && -d $destination ]]; then
+    if [[ -n $entry ]]; then
+      if [[ -x "$destination$entry" && -x "$destination/Resources/account-reader" ]]; then recognized=1; fi
+    elif is_pilot "$destination" 2>/dev/null; then
+      recognized=1
+    fi
+  fi
+  if [[ -z $recognized ]]; then
+    echo "$destination isn't a Canopy Pilot build, so it was left alone. Move it to another folder, then run this command again." >&2
+    exit 1
   fi
   command mv "$destination" "$backup"
 fi

@@ -48,6 +48,15 @@ assemble_study "$original"
 cp -R "$original" "$installed"
 verify_study "$installed" 1
 
+step="recognize pilot builds"
+pilot="$stage/pilot.app"
+assemble_study "$pilot" 1 pilot
+[[ $(plutil -extract CFBundleIdentifier raw "$pilot/Contents/Info.plist") == app.canopy.native ]]
+is_pilot "$pilot"
+plutil -replace CFBundleIdentifier -string dev.local.canopy-pilot "$pilot/Contents/Info.plist"
+is_pilot "$pilot"
+if is_pilot "$original"; then echo 'Accepted a foreign app as the pilot' >&2; exit 1; fi
+
 step="reject damaged replacement"
 assemble_study "$candidate" 2
 cp -R "$candidate" "$stage/damaged.app"

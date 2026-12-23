@@ -2,6 +2,13 @@ build_study() {
   cargo build --locked --release --features kit --bin canopy
 }
 
+is_pilot() {
+  case "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" in
+    app.canopy.native | dev.local.canopy-pilot) ;;
+    *) return 1 ;;
+  esac
+}
+
 assemble_study() {
   local bundle=$1
   mkdir -p "$bundle/Contents/MacOS"
@@ -11,7 +18,7 @@ assemble_study() {
     plutil -replace CFBundleVersion -string "$2" "$bundle/Contents/Info.plist"
   fi
   if [[ ${3:-} == pilot ]]; then
-    plutil -replace CFBundleIdentifier -string dev.local.canopy-pilot "$bundle/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string app.canopy.native "$bundle/Contents/Info.plist"
     plutil -replace CFBundleName -string "Canopy Pilot" "$bundle/Contents/Info.plist"
   elif [[ ${3:-} == review ]]; then
     if [[ -n ${CANOPY_LARGE_TREE:-} ]]; then

@@ -92,7 +92,7 @@ Back in the account list, press ↑ or ↓ to move between accounts, then Enter 
 
 **Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs and its saved views. Revoke tokens separately at the provider. Closing the window discards session connections and issues, and for a Bazel launch prints `Live pilot closed` (exit 0). A startup failure names the step and exits nonzero.
 
-On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Pilot/` coordinates changes. The pilot keeps issues in memory and excludes credentials from diagnostics and portable backups. It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
+On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot keeps issues in memory and excludes credentials from diagnostics and portable backups. It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
 
 The [live account check](acceptance.md#live-account-persistence) verified sign-in, Keychain persistence across an ad hoc upgrade, switching and removal on macOS. Release-signed upgrades still need testing. Run `bazel test //:account_reader_test //:jira_read_test` for the simulated provider checks.
 
@@ -104,7 +104,41 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 - Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root and filter. Choose the name under Accounts to apply the filter again. **Remove view** deletes the shortcut.
 - Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
 
-When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Pilot/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-pilot/workspaces-v1.json` on Linux (default `~/.local/state/canopy-pilot/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. The file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. The file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+
+### Coming from an earlier pilot
+
+Earlier pilots kept workspaces in a folder named `Canopy Pilot` on macOS or `canopy-pilot` on Linux, next to the new one. The first time you open this version it copies that workspace file and leaves the original alone. Saved accounts need no copying. Both versions use the same Keychain or Secret Service item, though macOS may ask you to allow access again.
+
+After the copy, the two versions keep separate workspaces. Changes in one don't appear in the other.
+
+If the copy fails, Accounts says why and names the file or folder to check. You can still open issues, but new tabs and views aren't saved until the copy works. The app tries again each time it opens. If the old file is damaged and you don't need it, move it to another folder and reopen the app to start with an empty workspace. **Disconnect** also waits for the copy, so that an account's saved tabs can't come back later.
+
+### Use a separate profile
+
+Set `CANOPY_USER_DATA` to the full path of a folder to try something without touching your everyday accounts or workspaces.
+
+```sh
+CANOPY_USER_DATA="$HOME/canopy-trial" bazel run //native:pilot
+```
+
+The app creates the folder if the one above it exists. The profile starts with no accounts and never reads your everyday workspace, or the one from an earlier pilot. Its accounts go in their own Keychain or Secret Service item, named after the folder's path. Use the same path to come back to it. **Disconnect** each account before you delete the folder, because deleting the folder leaves its saved accounts behind.
+
+The app refuses to start (exit 2) and says why in these cases:
+
+- The path is relative.
+- The folder above it is missing.
+- The path is a file.
+- The app can't write there.
+- The path contains characters that aren't plain text (UTF-8).
+- The path is one of the folders that hold your everyday Canopy, pilot or Electron data, or is inside one.
+- Your home folder is unknown, because `HOME` isn't set. The app then can't tell which folder holds your everyday data.
+
+For example:
+
+```text
+Canopy Pilot did not start. CANOPY_USER_DATA needs a full path that starts with /. It is set to "trial".
+```
 
 ## Edit a live title or summary
 

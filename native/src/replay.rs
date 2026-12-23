@@ -15,6 +15,8 @@ mod live;
 pub mod model;
 #[cfg(feature = "pilot")]
 pub mod pilot;
+#[cfg(feature = "pilot")]
+mod profile;
 
 fn main() -> std::process::ExitCode {
     desktop::launch(

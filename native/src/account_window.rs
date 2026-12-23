@@ -5,6 +5,7 @@ use crate::{
     live::Check,
     model::{Page, Provider},
     pilot::Session,
+    profile::Profile,
 };
 use gpui_kit::{
     component::input::{Input, InputState},
@@ -49,13 +50,14 @@ enum Action {
 }
 
 struct Services {
-    load: fn() -> Check<Book>,
-    save: fn(Book) -> Check<Book>,
+    load: fn(&Profile) -> Check<Book>,
+    save: fn(Book, &Profile) -> Check<Book>,
     verify: fn(Credentials) -> Check<Account>,
     open: fn(&Account, &str) -> Check<Tree>,
 }
 
 pub struct Accounts {
+    profile: Profile,
     store: workspace::Store,
     missing: Vec<crate::desk::position::Position>,
     tasks: Vec<workspace::Task>,
@@ -103,10 +105,17 @@ fn without_whitespace(value: &str) -> String {
     value.split_whitespace().collect()
 }
 
+fn also(shown: Option<&'static str>, message: &'static str) -> Option<&'static str> {
+    Some(shown.map_or(message, |shown| {
+        crate::live::intern_name(&format!("{shown} {message}"))
+    }))
+}
+
 impl Accounts {
-    fn empty(w: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn empty(profile: Profile, w: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            store: workspace::Store::default(),
+            store: workspace::Store::new(&profile),
+            profile,
             missing: vec![],
             tasks: vec![],
             task_selected: 0,
@@ -139,15 +148,16 @@ impl Accounts {
             root: input("Issue key or URL", String::new(), false, w, cx),
         }
     }
-    pub fn new(w: &mut Window, cx: &mut Context<Self>, initial: Option<Tree>) -> Self {
-        let mut s = Self::empty(w, cx);
+    pub fn new(
+        profile: Profile,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        initial: Option<Tree>,
+    ) -> Self {
+        let mut s = Self::empty(profile, w, cx);
         if let Some(tree) = initial {
             s.tree = Some(cx.new(|cx| Desk::pilot(w, cx, tree)));
         } else {
-            match workspace::Store::load() {
-                Ok(store) => s.store = store,
-                Err(e) => s.problem = Some(e),
-            }
             cx.on_app_quit(|s, cx| {
                 if let Err(e) = s.checkpoint(cx) {
                     eprintln!("{e}")
@@ -172,15 +182,19 @@ impl Accounts {
         self.problem = self.store.refresh().err();
         self.screen = Screen::Loading;
         self.fallback = None;
-        self.run(w, cx, self.services.load, |s, result, w, cx| {
+        let (load, profile) = (self.services.load, self.profile.clone());
+        let load = move || load(&profile);
+        self.run(w, cx, load, |s, result, w, cx| {
             s.screen = Screen::List;
             s.writable = result.is_ok();
             match result {
                 Ok(mut b) => {
                     for a in s.book.entries.iter().filter(|a| a.temporary) {
                         if b.put(a.clone(), None).is_err() {
-                            s.problem =
-                                Some("The saved account replaced its session-only connection.");
+                            s.problem = also(
+                                s.problem,
+                                "The saved account replaced its session-only connection.",
+                            );
                         }
                     }
                     s.book = b;
@@ -189,7 +203,7 @@ impl Accounts {
                 Err(e) => {
                     s.book.entries.retain(|a| a.temporary);
                     s.select((!s.book.entries.is_empty()).then_some(0), w, cx);
-                    s.problem = Some(e);
+                    s.problem = also(s.problem, e);
                 }
             }
         });
@@ -314,21 +328,30 @@ impl Accounts {
             None
         };
         let removed = if let Screen::Confirm(i) = self.screen {
+            if let Err(e) = self.store.refresh() {
+                self.problem = also(Some("Nothing was disconnected."), e);
+                return;
+            }
             Some(self.book.entries[i].clone())
         } else {
             None
         };
-        let save = self.services.save;
+        let (save, profile) = (self.services.save, self.profile.clone());
         self.screen = Screen::Saving;
         self.run(
             w,
             cx,
-            move || save(book),
+            move || save(book, &profile),
             move |s, result, w, cx| match result {
                 Ok(b) => {
                     s.book = b;
-                    if let Some(a) = removed {
-                        s.problem = s.store.put(&a, None).err();
+                    if let Some(a) = removed
+                        && let Err(e) = s.store.put(&a, None)
+                    {
+                        s.problem = also(
+                            Some("The account was disconnected, but its saved tabs and views were not removed. To remove them, connect it again and disconnect."),
+                            e,
+                        );
                     }
                     s.select(index, w, cx)
                 }
@@ -836,10 +859,12 @@ impl Render for Accounts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Account, Accounts, Action, Check, Credentials, Page, Provider, Services, Session};
+    use super::{
+        Account, Accounts, Action, Check, Credentials, Page, Profile, Provider, Services, Session,
+    };
     use gpui_kit::{
-        AppContext, ClipboardItem, Context, TestAppContext, VisualTestContext, Window, base::Root, px,
-        size,
+        AppContext, ClipboardItem, Context, TestAppContext, VisualTestContext, Window, base::Root,
+        px, size,
     };
     fn fake_account(credentials: Credentials) -> Check<Account> {
         credentials.validate()?;
@@ -867,10 +892,10 @@ mod tests {
         let mut view = None;
         let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
             let accounts = cx.new(|cx| {
-                let mut s = Accounts::empty(w, cx);
+                let mut s = Accounts::empty(Profile::unused(), w, cx);
                 s.services = Services {
-                    load: || Err("Keychain unavailable"),
-                    save: |_| Err("Keychain denied"),
+                    load: |_| Err("Keychain unavailable"),
+                    save: |_, _| Err("Keychain denied"),
                     verify: fake_account,
                     open: |_, _| {
                         Ok((
@@ -956,7 +981,7 @@ mod tests {
                     .update(cx, |i, cx| i.set_value("test@example.invalid", w, cx));
                 s.token
                     .update(cx, |i, cx| i.set_value("synthetic-token", w, cx));
-                s.services.save = |_| panic!("session-only account must never be saved");
+                s.services.save = |_, _| panic!("session-only account must never be saved");
             }
         );
         assert!(act!(Action::Temporary).contains("example.atlassian.net"));
@@ -989,10 +1014,10 @@ mod tests {
         let mut view = None;
         let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
             let accounts = cx.new(|cx| {
-                let mut s = Accounts::empty(w, cx);
+                let mut s = Accounts::empty(Profile::unused(), w, cx);
                 s.services = Services {
-                    load: || panic!("unexpected load"),
-                    save: |_| panic!("unexpected save"),
+                    load: |_| panic!("unexpected load"),
+                    save: |_, _| panic!("unexpected save"),
                     verify: |credentials| {
                         assert_eq!(credentials.token, "synthetic-token");
                         fake_account(credentials)
