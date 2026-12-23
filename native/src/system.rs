@@ -75,29 +75,69 @@ pub mod mac {
         runtime::{AnyClass, AnyObject, Imp, Sel},
         sel,
     };
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
-    type May = Rc<dyn Fn() -> bool>;
-    thread_local! {
-        static MAY_QUIT: RefCell<Option<May>> = const { RefCell::new(None) };
+    /// AppKit's `NSApplicationTerminateReply`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    #[repr(usize)]
+    pub enum Answer {
+        /// This also cancels a logout.
+        Cancel = 0,
+        Now = 1,
+        /// AppKit keeps the logout waiting until `reply`.
+        Later = 2,
     }
 
-    const CANCEL: usize = 0;
-    const NOW: usize = 1;
+    type May = Rc<dyn Fn() -> Answer>;
+    thread_local! {
+        static MAY_QUIT: RefCell<Option<May>> = const { RefCell::new(None) };
+        /// Whether AppKit still waits for `reply`.
+        static OWED: Cell<bool> = const { Cell::new(false) };
+    }
 
     extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
         let may = MAY_QUIT.with(|may| may.borrow().clone());
-        if may.is_none_or(|may| may()) {
-            NOW
-        } else {
-            CANCEL
+        let answer = may.map_or(Answer::Now, |may| may());
+        if answer == Answer::Later {
+            OWED.set(true);
         }
+        answer as usize
+    }
+
+    /// Whether AppKit waits for `reply`. The caller now owes it exactly one.
+    #[must_use]
+    pub fn take_owed() -> bool {
+        OWED.replace(false)
+    }
+
+    /// Lets the app go or cancels, after `Answer::Later`.
+    #[cfg(not(test))]
+    pub fn reply(go: bool) {
+        use objc2::{class, msg_send};
+        // SAFETY: AppKit documents this method for this purpose, and only the main thread has a
+        // question to answer.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, replyToApplicationShouldTerminate: go];
+        }
+    }
+    #[cfg(test)]
+    pub fn reply(go: bool) {
+        REPLIES.with_borrow_mut(|replies| replies.push(go));
+    }
+    #[cfg(test)]
+    thread_local! {
+        /// What AppKit was told, because tests have no app that could quit.
+        pub static REPLIES: RefCell<Vec<bool>> = const { RefCell::new(vec![]) };
     }
 
     /// Asks `may` before the Dock, the menu or a logout quits the app. GPUI's app delegate only
     /// hears about it afterwards. Returns whether AppKit will ask.
     #[must_use]
-    pub fn before_quit(may: impl Fn() -> bool + 'static) -> bool {
+    pub fn before_quit(may: impl Fn() -> Answer + 'static) -> bool {
         MAY_QUIT.with(|cell| *cell.borrow_mut() = Some(Rc::new(may)));
         AnyClass::get(c"GPUIApplicationDelegate").is_some_and(add_question)
     }
@@ -121,9 +161,9 @@ pub mod mac {
             .is_some_and(|known| known.implementation() as usize == method as usize)
     }
 
-    /// Asks the way AppKit does. Returns whether the app may go.
+    /// Asks the way AppKit does.
     #[cfg(test)]
-    pub fn ask() -> bool {
+    pub fn ask() -> Answer {
         use objc2::msg_send;
         // SAFETY: the method ignores its receiver and argument.
         let answer: usize = unsafe {
@@ -132,8 +172,8 @@ pub mod mac {
             let nobody = std::ptr::null_mut::<AnyObject>();
             msg_send![delegate, applicationShouldTerminate: nobody]
         };
-        assert!([CANCEL, NOW].contains(&answer));
-        answer == NOW
+        let known = [Answer::Cancel, Answer::Now, Answer::Later];
+        known.into_iter().find(|known| *known as usize == answer).unwrap()
     }
 
     #[cfg(test)]
@@ -143,14 +183,19 @@ pub mod mac {
 
         #[test]
         fn quitting_asks_first() {
-            for may in [false, true] {
+            for (may, owed) in [
+                (Answer::Cancel, false),
+                (Answer::Later, true),
+                (Answer::Now, false),
+            ] {
                 assert!(before_quit(move || may));
                 assert_eq!(ask(), may);
+                assert_eq!((take_owed(), take_owed()), (owed, false));
             }
         }
 
         extern "C-unwind" fn always(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
-            NOW
+            Answer::Now as usize
         }
 
         #[test]

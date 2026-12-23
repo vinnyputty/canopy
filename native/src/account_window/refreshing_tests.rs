@@ -1439,3 +1439,22 @@ fn trees_are_saved_one_at_a_time(cx: &mut TestAppContext) {
         assert!(app.v.executor().tick());
     }
 }
+
+#[gpui_kit::test]
+fn a_late_answer_for_next_tasks_does_not_undo_a_saved_title(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    // Next tasks was left before this answer reached the disk. It is newer than the tree on screen
+    // but older than the title.
+    let (trees, permit, late) = app.update(|s, _, _| {
+        let alpha = account("alpha");
+        let late = s.source().read(&alpha, "TEAM-10").unwrap();
+        (s.trees.clone(), s.trees.permit(&alpha).unwrap(), late)
+    });
+    app.desk(|desk, w, cx| {
+        desk.type_title("Half typed", w, cx);
+        desk.save_draft(w, cx);
+    });
+    app.v.run_until_parked();
+    trees.put(&permit, &late.page, late.turn, clock(), true).unwrap();
+    assert_eq!(saved_title(&mut app, "alpha", "TEAM-10").unwrap(), "Half typed");
+}

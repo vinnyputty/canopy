@@ -39,6 +39,7 @@ const UNASKED: &str = "Quitting Canopy Pilot from the Dock won't ask about an un
 const LOST: &str = "Canopy Pilot was told to quit. Your unsaved title or summary was lost.";
 const UNFINISHED: &str = "Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.";
 const ACCOUNT: &str = "Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.";
+const CONNECTING: &str = "Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Leaving {
@@ -65,7 +66,21 @@ pub(super) enum Choice {
 fn quit(cx: &mut App) {
     #[cfg(test)]
     tests::QUITS.set(tests::QUITS.get() + 1);
-    cx.quit()
+    if !answer_system(true, cx) {
+        cx.quit()
+    }
+}
+
+/// Lets a logout that is waiting for this app go on, or cancels it. Returns whether one was.
+fn answer_system(go: bool, cx: &mut App) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::system::mac::take_owed() {
+        // AppKit may end the app right here, which GPUI can't handle in the middle of an update.
+        cx.spawn(async move |_| crate::system::mac::reply(go)).detach();
+        return true;
+    }
+    let _ = (go, cx);
+    false
 }
 
 /// Asks the window again until it can answer. Quitting in the meantime would skip the question.
@@ -104,23 +119,34 @@ impl Accounts {
         let window = w.window_handle();
         #[cfg(target_os = "macos")]
         {
-            let (may, app) = (may.clone(), cx.to_async());
+            use crate::system::mac::Answer;
+            let (view, may, app) = (cx.weak_entity(), may.clone(), cx.to_async());
             let open = Rc::new(Cell::new(true));
             let closed = open.clone();
-            cx.on_window_closed(move |_, id| {
+            cx.on_window_closed(move |cx, id| {
                 if id == window.window_id() {
-                    closed.set(false)
+                    closed.set(false);
+                    answer_system(true, cx);
                 }
             })
             .detach();
             let asks = crate::system::mac::before_quit(move || {
                 if !open.get() {
-                    return true;
+                    return Answer::Now;
                 }
-                let asked = window.update(&mut app.clone(), |_, w, cx| may(w, cx));
+                let asked = window.update(&mut app.clone(), |_, w, cx| {
+                    if may(w, cx) {
+                        Answer::Now
+                    } else if view.read_with(cx, |s, _| s.waits()).unwrap_or(false) {
+                        Answer::Later
+                    } else {
+                        Answer::Cancel
+                    }
+                });
                 asked.unwrap_or_else(|_| {
+                    // The window stays busy until AppKit has its answer, so it can't come later.
                     ask_again(window, open.clone(), may.clone(), &app);
-                    false
+                    Answer::Cancel
                 })
             });
             if !asks {
@@ -177,6 +203,17 @@ impl Accounts {
         matches!(self.leaving, Some(Leaving::SavingTrees | Leaving::Approved))
     }
 
+    /// Whether the app is waiting for something that ends without the person.
+    #[cfg(target_os = "macos")]
+    fn waits(&self) -> bool {
+        matches!(self.leaving, Some(Leaving::Waiting | Leaving::SavingTrees))
+    }
+
+    /// Whether access to an account is being checked, which comes before saving it.
+    fn connecting(&self) -> bool {
+        self.pending && matches!(self.screen, Screen::Form { .. })
+    }
+
     fn writing(&self, cx: &App) -> bool {
         self.screen == Screen::Saving || self.tree.as_ref().is_some_and(|t| t.read(cx).saving())
     }
@@ -211,6 +248,9 @@ impl Accounts {
 
     fn hold(&mut self, reason: Leaving, w: &mut Window, cx: &mut Context<Self>) {
         self.leaving = Some(reason);
+        if reason != Leaving::Waiting {
+            answer_system(false, cx);
+        }
         self.focus.focus(w, cx);
         cx.activate(true);
         w.activate_window();
@@ -228,6 +268,14 @@ impl Accounts {
     /// Whether every tree is saved. Otherwise the app quits by itself once they are, or if that
     /// takes too long.
     fn depart(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        // An account that is being saved may still finish. Nothing else may start more work.
+        // `pending` stays, so that `connecting` still holds.
+        if self.screen != Screen::Saving {
+            self.generation += 1;
+        }
+        if self.connecting() {
+            eprintln!("{CONNECTING}")
+        }
         self.keep_titles(cx);
         if self.saves.waiting == 0 {
             self.approve(w, cx);
@@ -261,6 +309,7 @@ impl Accounts {
         if let Some(Leaving::SaveFailed(reason)) = self.leaving.take() {
             self.problem = also(self.problem, reason);
         }
+        answer_system(false, cx);
         match self.tree.clone() {
             Some(tree) => tree.update(cx, |tree, cx| tree.take_focus(w, cx)),
             None => self.focus.focus(w, cx),
@@ -412,6 +461,7 @@ impl Accounts {
                     ("Try again", Choice::Retry),
                 ],
             ),
+            Leaving::SavingTrees if self.connecting() => ("Quitting", CONNECTING, &[]),
             Leaving::SavingTrees => (
                 "Quitting",
                 "Saving your issue trees on this computer.",

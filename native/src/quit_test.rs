@@ -15,9 +15,9 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::system::mac::before_quit;
+    use super::system::mac::{Answer, before_quit, reply, take_owed};
     use gpui_kit::WindowingRequest;
-    use objc2::{class, msg_send, runtime::AnyObject};
+    use objc2::{class, msg_send, runtime::AnyObject, sel};
     use std::{
         cell::Cell,
         io::Read,
@@ -57,16 +57,22 @@ mod mac {
         };
         let mut said = String::new();
         child.stdout.unwrap().read_to_string(&mut said).unwrap();
-        assert_eq!(said, "asked\nstill open\nasked\nclosing\n");
+        assert_eq!(
+            said,
+            "asked: Cancel\nstill open\nasked: Later\nstill waiting\nasked: Later\nstill open\nclosing\n"
+        );
         assert!(status.expect("the app did not quit").success());
         println!("test quitting_asks_the_app_first ... ok");
     }
 
+    /// Quits the way the Dock and a logout do, from the run loop. A GPUI task would hold the main
+    /// queue, and with it everything that could end a wait.
     fn terminate() {
         // SAFETY: AppKit's own way to quit, called on the main thread with no sender.
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let _: () = msg_send![app, terminate: std::ptr::null_mut::<AnyObject>()];
+            let nobody = std::ptr::null_mut::<AnyObject>();
+            let _: () = msg_send![app, performSelector: sel!(terminate:), withObject: nobody, afterDelay: 0.0f64];
         }
     }
 
@@ -80,10 +86,10 @@ mod mac {
                     msg_send![app, setActivationPolicy: PROHIBITED]
                 };
                 assert!(hidden);
-                let allowed = Rc::new(Cell::new(false));
-                let may = allowed.clone();
+                let answer = Rc::new(Cell::new(Answer::Cancel));
+                let may = answer.clone();
                 assert!(before_quit(move || {
-                    println!("asked");
+                    println!("asked: {:?}", may.get());
                     may.get()
                 }));
                 cx.on_app_quit(|_| {
@@ -92,12 +98,27 @@ mod mac {
                 })
                 .detach();
                 cx.spawn(async move |cx| {
-                    let pause = cx.background_executor().timer(Duration::from_millis(100));
-                    pause.await;
+                    let pause = async || {
+                        cx.background_executor().timer(Duration::from_millis(100)).await
+                    };
+                    pause().await;
                     terminate();
+                    pause().await;
                     println!("still open");
-                    allowed.set(true);
+                    answer.set(Answer::Later);
                     terminate();
+                    pause().await;
+                    // AppKit asks about this one after it was told about the first.
+                    terminate();
+                    pause().await;
+                    println!("still waiting");
+                    assert!(take_owed());
+                    reply(false);
+                    pause().await;
+                    println!("still open");
+                    assert!(take_owed());
+                    reply(true);
+                    pause().await;
                     println!("AppKit did not quit");
                 })
                 .detach();
