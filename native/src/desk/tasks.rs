@@ -135,6 +135,8 @@ impl Desk {
         let partial = self.page.completeness() != Completeness::Complete;
         let mut panel = div()
             .id("tasks")
+            .role(Role::Group)
+            .aria_label("Next tasks")
             .track_focus(&self.focus)
             .size_full()
             .flex()

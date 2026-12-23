@@ -794,6 +794,10 @@ mod tests {
             .unwrap_or_else(|| panic!("Missing {role} {label}"))
     }
 
+    fn focused(tree: &Value) -> &Value {
+        &tree["nodes"][tree["active_descendant_focus"].as_str().unwrap()]["aria"]
+    }
+
     #[cfg(feature = "pilot")]
     #[gpui_kit::test]
     fn live_pilot_navigation_and_failed_refresh(cx: &mut TestAppContext) {
@@ -1275,6 +1279,13 @@ mod tests {
                     .unwrap()
                     .contains("Blocked by #514")
             );
+            assert_eq!(active, focused(&tasks));
+            v.simulate_keystrokes("down");
+            let moved = tree(&mut v);
+            assert_eq!(node(&moved, "ListBoxOption", "#423 "), focused(&moved));
+            v.simulate_keystrokes("up");
+            let back = tree(&mut v);
+            assert_eq!(node(&back, "ListBoxOption", "#419 "), focused(&back));
             v.simulate_keystrokes("down escape");
             tree(&mut v);
             v.update(|_, cx| {
@@ -1316,6 +1327,10 @@ mod tests {
                 });
                 let empty = tree(&mut v);
                 node(&empty, "Status", "No unfinished issues");
+                assert_eq!(
+                    empty["nodes"][empty["gpui_focus"].as_str().unwrap()]["aria"]["label"],
+                    "Next tasks"
+                );
                 if coverage != Completeness::Complete {
                     node(&empty, "Status", "Incomplete results");
                     node(
@@ -1498,10 +1513,7 @@ mod tests {
         assert_eq!(row["selected"], true);
         assert_eq!(row["expanded"], true);
         assert_eq!(row["level"], 3);
-        assert_eq!(
-            row,
-            &first["nodes"][first["active_descendant_focus"].as_str().unwrap()]["aria"]
-        );
+        assert_eq!(row, focused(&first));
         node(
             &first,
             "TreeItem",

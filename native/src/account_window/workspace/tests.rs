@@ -25,6 +25,14 @@ fn inspect(v: &mut VisualTestContext) -> String {
         w.debug_a11y_tree_json().unwrap()
     })
 }
+fn focused(tree: &str) -> String {
+    let tree: serde_json::Value = serde_json::from_str(tree).unwrap();
+    let id = ["active_descendant_focus", "gpui_focus"]
+        .iter()
+        .find_map(|key| tree[key].as_str())
+        .expect("nothing has accessibility focus");
+    tree["nodes"][id]["aria"]["label"].as_str().unwrap().into()
+}
 #[gpui_kit::test]
 fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!(
@@ -69,7 +77,13 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
             inspect(&mut v)
         }};
     }
+    act!(Action::Select(1));
+    assert!(!focused(&inspect(&mut v)).contains("Offline"));
+    assert!(focused(&act!(Action::Cancel)).contains("Offline beta"));
     act!(Action::Select(0));
+    assert!(focused(&act!(Action::Cancel)).contains("Offline alpha"));
+    assert_eq!(focused(&act!(Action::Remove(0))), "Disconnect account?");
+    act!(Action::Cancel);
     assert!(act!(Action::Open).contains("Recover interrupted transfers"));
     // Restoring a filtered position uses the same public workspace entry point as a saved view.
     v.update(|w, cx| {
@@ -307,9 +321,11 @@ fn workspace_large_task_keyboard_scroll(cx: &mut TestAppContext) {
     let mut v = VisualTestContext::from_window(window.into(), cx);
     v.simulate_accessibility_activation();
     let view = entity.unwrap();
-    inspect(&mut v);
+    assert_eq!(focused(&inspect(&mut v)), "▸ Task 0");
+    v.simulate_keystrokes("down");
+    assert_eq!(focused(&inspect(&mut v)), "▸ Task 1");
     v.simulate_keystrokes("end");
-    inspect(&mut v);
+    assert_eq!(focused(&inspect(&mut v)), "▸ Task 199");
     v.update(|_, cx| {
         let s = view.read(cx);
         assert_eq!(s.task_selected, 199);

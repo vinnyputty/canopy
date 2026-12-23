@@ -432,10 +432,11 @@ impl Accounts {
             list = list.child(label("No unfinished issues"));
         }
         for (index, t) in self.tasks.iter().enumerate() {
+            let selected = index == self.task_selected;
             list = list.child(
                 button(
                     ("task", index),
-                    if index == self.task_selected {
+                    if selected {
                         format!("▸ {}", t.label)
                     } else {
                         t.label.clone()
@@ -443,7 +444,8 @@ impl Accounts {
                     Action::Task(index),
                     cx,
                 )
-                .aria_selected(index == self.task_selected)
+                .aria_selected(selected)
+                .when(selected, |d| d.aria_active_descendant())
                 .w_full()
                 .flex_none(),
             );

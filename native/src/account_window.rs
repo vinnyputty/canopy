@@ -598,6 +598,16 @@ impl Render for Accounts {
                 .child(div().flex_1().min_h_0().child(tree.clone()))
                 .into_any_element();
         }
+        let heading = match self.screen {
+            Screen::Form {
+                replace: Some(_), ..
+            } => "Reconnect",
+            Screen::Form { jira: true, .. } => "Connect Jira Cloud",
+            Screen::Form { .. } => "Connect GitHub",
+            Screen::Tasks => "Next tasks",
+            Screen::Confirm(_) => "Disconnect account?",
+            _ => "Accounts",
+        };
         let mut content = div()
             .w_full()
             .max_w(px(670.))
@@ -610,16 +620,7 @@ impl Render for Accounts {
                 div()
                     .text_size(px(25.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(match self.screen {
-                        Screen::Form {
-                            replace: Some(_), ..
-                        } => "Reconnect",
-                        Screen::Form { jira: true, .. } => "Connect Jira Cloud",
-                        Screen::Form { .. } => "Connect GitHub",
-                        Screen::Tasks => "Next tasks",
-                        Screen::Confirm(_) => "Disconnect account?",
-                        _ => "Accounts",
-                    }),
+                    .child(heading),
             );
         if let Some(error) = self.problem {
             content = content.child(
@@ -682,6 +683,7 @@ impl Render for Accounts {
                                 .role(Role::Button)
                                 .aria_label(text.clone())
                                 .aria_selected(selected)
+                                .when(selected, |d| d.aria_active_descendant())
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
@@ -765,6 +767,8 @@ impl Render for Accounts {
         }
         panel
             .id("accounts-panel")
+            .role(Role::Group)
+            .aria_label(heading)
             .track_focus(&self.focus)
             .overflow_y_scroll()
             .items_center()
