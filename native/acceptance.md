@@ -88,7 +88,7 @@ On December 23, 2026, we changed both panels to report their selected row as foc
 
 On the Mac desktop, a first live check failed. macOS reported the window as the focused element, never the selected row. GPUI 0.3.0 focuses a new window before screen readers can hear about it, and doesn't pass macOS's question about focus on to the view that knows the answer. Canopy now does both.
 
-We repeated the check on macOS arm64 with the offline sample. The selected row was the focused element from launch. It followed Up and Down in the outline and in Next tasks, returned to the outline on Escape, and stayed correct after switching to another app and back. With VoiceOver on, the selected Next tasks row was the focused element too. The Accounts list hasn’t been checked this way. Still to do by ear: check that VoiceOver reads each row aloud.
+We repeated the check on macOS arm64 with the offline sample. The selected row was the focused element from launch. It followed Up and Down in the outline and in Next tasks, returned to the outline on Escape, and stayed correct after switching to another app and back. With VoiceOver on, the selected Next tasks row was the focused element too. In the Accounts list, with sample accounts, focus followed Up and Down between accounts. Still to do by ear: check that VoiceOver reads each row aloud.
 
 ### Contrast
 
