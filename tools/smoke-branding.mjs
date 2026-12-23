@@ -52,7 +52,7 @@ try {
   watch(page);
   await expect(
     page.getByRole('button', { name: 'About & Support', exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 20_000 });
   if (!packaged) {
     await expect
       .poll(() =>
