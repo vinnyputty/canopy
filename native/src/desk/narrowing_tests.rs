@@ -1,0 +1,669 @@
+use super::{Desk, Menu};
+use crate::{
+    account_window::harness::{ANSWER, App},
+    model::{Arrangement, Choice, Facet, SortBy},
+};
+use gpui_kit::{
+    AppContext, Bounds, KeyUpEvent, Keystroke, Pixels, TestAppContext, VisualTestContext, base, point,
+    px, size,
+};
+use serde_json::{Value, json};
+
+/// ```text
+/// 10 Harbor release     In Progress  alpha  High
+///   11 Berth plan       In Progress  Sam    High     backend
+///     12 Reserve        Blocked      alpha  Highest  tides
+///     13 Import         Done         Jo     Low      backend
+///   14 Lantern          Done
+///     15 Replace lamp   To Do        Jo     Medium
+///   16 Crew notes       To Do               Low
+/// ```
+fn harbor() -> Vec<Value> {
+    let row = |n: u64, parent: u64, title: &str, status: &str, who: &str, rank: Option<u64>| {
+        let names = ["Highest", "High", "Medium", "Low"];
+        json!({
+            "id": n.to_string(), "key": format!("TEAM-{n}"),
+            "parent": (parent > 0).then(|| format!("TEAM-{parent}")),
+            "title": title, "body": null,
+            "status": status, "statusId": status, "done": status == "Done",
+            "who": if who.is_empty() { "Unassigned" } else { who },
+            "whoId": (!who.is_empty()).then(|| format!("id-{who}")),
+            "priority": rank.map(|rank| names[rank as usize]),
+            "priorityId": rank, "priorityRank": rank,
+            "labels": match n { 11 | 13 => vec!["backend"], 12 => vec!["tides"], _ => vec![] },
+        })
+    };
+    let mut rows = vec![
+        row(10, 0, "Harbor release", "In Progress", "alpha", Some(1)),
+        row(11, 10, "Berth plan", "In Progress", "Sam", Some(1)),
+        row(12, 11, "Reserve", "Blocked", "alpha", Some(0)),
+        row(13, 11, "Import", "Done", "Jo", Some(3)),
+        row(14, 10, "Lantern", "Done", "", None),
+        row(15, 14, "Replace lamp", "To Do", "Jo", Some(2)),
+        row(16, 10, "Crew notes", "To Do", "", Some(3)),
+    ];
+    for row in &mut rows {
+        row["priorityId"] = json!(row["priorityId"].as_u64().map(|id| id.to_string()));
+    }
+    rows
+}
+
+fn answer(change: impl Fn(&mut Vec<Value>) + 'static) {
+    ANSWER.set(Box::new(move |_, root, rows| {
+        if root == "TEAM-10" {
+            *rows = harbor();
+            change(rows);
+        }
+        Ok(())
+    }));
+}
+
+/// A tab with the tree above, nothing narrowed.
+fn harbor_app(cx: &mut TestAppContext) -> App {
+    let mut app = App::answered(
+        cx,
+        Box::new(|_, root, rows| {
+            if root == "TEAM-10" {
+                *rows = harbor();
+            }
+            Ok(())
+        }),
+    );
+    app.press("r home");
+    assert_eq!(app.keys(), [10, 11, 12, 13, 14, 15, 16]);
+    app
+}
+
+impl App {
+    fn keys(&mut self) -> Vec<u32> {
+        self.desk(|desk, _, _| {
+            let rows = desk.rows.iter().map(|row| desk.page.issue(row.id).key);
+            rows.map(|key| key[5..].parse().unwrap()).collect()
+        })
+    }
+    fn matches(&mut self) -> usize {
+        self.desk(|desk, _, _| desk.rows.iter().filter(|row| row.matched).count())
+    }
+    fn chosen(&mut self) -> Arrangement {
+        self.desk(|desk, _, _| desk.page.arrangement.clone())
+    }
+    fn toggle(&mut self, facet: Facet, choice: Choice) {
+        self.desk(|desk, _, cx| desk.toggle_filter(facet, choice, cx));
+    }
+    /// Presses and releases each key, and lets the window answer before the next one.
+    fn press(&mut self, keys: &str) -> Screen {
+        for key in keys.split(' ') {
+            self.v.simulate_keystrokes(key);
+            let keystroke = Keystroke {
+                key: key.into(),
+                ..Default::default()
+            };
+            self.v.simulate_event(KeyUpEvent { keystroke });
+            self.screen();
+        }
+        self.screen()
+    }
+    fn screen(&mut self) -> Screen {
+        // A menu takes the focus once it is drawn, and its first control after that.
+        self.shown();
+        self.shown();
+        Screen(serde_json::from_str(&self.shown()).unwrap())
+    }
+    fn refresh_tree(&mut self) {
+        self.v.simulate_keystrokes("cmd-r");
+        self.v.run_until_parked();
+    }
+    fn small(&mut self) {
+        self.v.simulate_resize(size(px(640.), px(380.)));
+        self.v.run_until_parked();
+    }
+}
+
+/// What assistive technology is told.
+struct Screen(Value);
+
+impl Screen {
+    fn nodes(&self) -> impl Iterator<Item = &Value> {
+        self.0["nodes"].as_object().unwrap().values().map(|node| &node["aria"])
+    }
+    fn named(&self, role: &str, label: &str) -> Option<&Value> {
+        self.nodes().find(|node| node["role"] == role && node["label"] == label)
+    }
+    fn get(&self, role: &str, label: &str) -> &Value {
+        self.named(role, label)
+            .unwrap_or_else(|| panic!("no {role} named {label:?} in {:?}", self.labels()))
+    }
+    fn labels(&self) -> Vec<&str> {
+        self.nodes().filter_map(|node| node["label"].as_str()).collect()
+    }
+    fn with_role(&self, role: &str) -> Vec<&str> {
+        let nodes = self.nodes().filter(|node| node["role"] == role);
+        nodes.filter_map(|node| node["label"].as_str()).collect()
+    }
+    fn focused(&self) -> &str {
+        let id = self.0["active_descendant_focus"]
+            .as_str()
+            .or(self.0["gpui_focus"].as_str())
+            .expect("nothing is focused");
+        self.0["nodes"][id]["aria"]["label"].as_str().unwrap()
+    }
+}
+
+fn named(name: &str) -> Choice {
+    Choice::Name(name.into())
+}
+
+const TREE: &str = "TEAM-10 ";
+
+#[gpui_kit::test]
+fn the_filter_menu_works_by_keyboard_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let start = app.screen();
+    let before = start.focused().to_owned();
+    assert!(before.contains(TREE), "{before}");
+    assert_eq!(start.get("Button", "Filters, none active")["expanded"], false);
+
+    let open = app.press("f");
+    assert_eq!(open.focused(), "Find a filter");
+    assert_eq!(open.get("Button", "Filters, none active")["expanded"], true);
+    assert_eq!(
+        open.with_role("CheckBox"),
+        [
+            "Assigned to me",
+            "Assignee: Unassigned",
+            "Assignee: alpha",
+            "Assignee: Jo",
+            "Assignee: Sam",
+            "Status: Blocked",
+            "Status: Done",
+            "Status: In Progress",
+            "Status: To Do",
+            "Priority: Highest",
+            "Priority: High",
+            "Priority: Medium",
+            "Priority: Low",
+            "Priority: No priority",
+            "Label: backend",
+            "Label: tides",
+        ]
+    );
+    assert_eq!(app.press("down").focused(), "Assigned to me");
+    let on = app.press("space");
+    assert_eq!(on.focused(), "Assigned to me");
+    assert_eq!(on.get("CheckBox", "Assigned to me")["toggled"], "True");
+    assert_eq!(app.keys(), [10, 11, 12]);
+    assert_eq!(app.press("up").focused(), "Find a filter");
+    // Tab goes round inside the menu.
+    assert_eq!(app.press("shift-tab").focused(), "Label: tides");
+    assert_eq!(app.press("tab").focused(), "Find a filter");
+
+    let closed = app.press("escape");
+    assert!(closed.named("TextInput", "Find a filter").is_none());
+    assert!(closed.focused().contains(TREE), "{}", closed.focused());
+    assert_eq!(closed.get("Button", "Filters, 1 active")["expanded"], false);
+}
+
+#[gpui_kit::test]
+fn letters_find_a_filter_instead_of_acting_on_the_tree(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.press("f");
+    app.v.simulate_input("Done");
+    let found = app.screen();
+    assert_eq!(found.with_role("CheckBox"), ["Status: Done"]);
+    assert_eq!(app.chosen(), Arrangement::default());
+    app.v.simulate_input("x");
+    let none = app.screen();
+    assert_eq!(none.with_role("CheckBox"), [""; 0]);
+    none.get("Status", "No filter has that name.");
+    app.press("escape");
+    // What was typed is gone the next time.
+    assert_eq!(app.press("f").with_role("CheckBox").len(), 16);
+}
+
+#[gpui_kit::test]
+fn every_tool_opens_and_closes_once_from_its_button(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let mut reach = |label: &str| {
+        for _ in 0..40 {
+            app.press("tab");
+            if app.screen().focused() == label {
+                return;
+            }
+        }
+        panic!("Tab never reached {label}");
+    };
+    reach("Filters, none active");
+    for key in ["enter", "space"] {
+        assert_eq!(app.press(key).focused(), "Find a filter");
+        assert_eq!(app.press("escape").focused(), "Filters, none active");
+    }
+    app.press("tab");
+    assert_eq!(app.screen().focused(), "Hide done");
+    let hidden = app.press("space");
+    assert_eq!(hidden.focused(), "Hide done");
+    assert_eq!(hidden.get("Button", "Hide done")["toggled"], "True");
+    assert_eq!(app.keys(), [10, 11, 12, 14, 15, 16]);
+    assert_eq!(app.press("enter").get("Button", "Hide done")["toggled"], "False");
+    assert_eq!(app.press("tab").focused(), "Sort: Jira rank");
+    assert_eq!(app.press("enter").focused(), "Jira rank");
+    assert_eq!(app.press("escape").focused(), "Sort: Jira rank");
+}
+
+#[gpui_kit::test]
+fn the_sort_menu_starts_at_the_choice_in_use(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    assert_eq!(app.press("t").focused(), "Jira rank");
+    // The provider's order has no direction to choose.
+    assert_eq!(app.press("tab").focused(), "Jira rank");
+    app.press("down down down");
+    let sorted = app.screen();
+    assert_eq!(sorted.focused(), "Priority");
+    sorted.get("Button", "Sort: Priority, Highest first");
+    assert_eq!(app.keys(), [10, 11, 12, 13, 16, 14, 15]);
+    app.press("tab");
+    let turned = app.press("down");
+    assert_eq!(turned.focused(), "Lowest first");
+    turned.get("Button", "Sort: Priority, Lowest first");
+    // No priority stays last either way.
+    assert_eq!(app.keys(), [10, 16, 11, 13, 12, 14, 15]);
+    assert!(app.press("escape").focused().contains(TREE));
+    assert_eq!(app.press("t").focused(), "Priority");
+    app.press("up up up escape");
+    // Nothing is narrowed by a sort, so there is nothing to reset.
+    assert!(app.screen().named("Button", "Reset filters").is_none());
+}
+
+#[gpui_kit::test]
+fn priorities_without_an_order_say_so(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    answer(|rows| rows.iter_mut().for_each(|row| row["priorityRank"] = Value::Null));
+    app.refresh_tree();
+    app.press("t down down down");
+    let screen = app.screen();
+    assert!(
+        screen.with_role("Status").contains(&super::PRIORITY_PROBLEM),
+        "{:?}",
+        screen.with_role("Status")
+    );
+    assert_eq!(app.keys(), [10, 11, 12, 13, 14, 15, 16]);
+}
+
+#[gpui_kit::test]
+fn what_is_active_stays_in_view_and_each_part_can_be_removed(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    assert!(app.screen().named("Group", "Active filters").is_none());
+    app.toggle(Facet::Assignee, Choice::Me);
+    app.toggle(Facet::Status, named("Blocked"));
+    app.toggle(Facet::Priority, Choice::Missing);
+    app.toggle(Facet::Priority, named("Highest"));
+    app.press("d");
+    let screen = app.screen();
+    screen.get("Group", "Active filters");
+    screen.get("Label", "1 match in 7 issues");
+    let chips = |screen: &Screen| -> Vec<String> {
+        let buttons = screen.with_role("Button").into_iter();
+        buttons
+            .filter_map(|name| name.strip_prefix("Remove filter ").map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(
+        chips(&screen),
+        [
+            "Assigned to me",
+            "Status: Blocked",
+            "No priority",
+            "Priority: Highest",
+            "Hide done",
+        ]
+    );
+    // The count is there to be read, and nothing announces it while someone types.
+    assert!(!screen.with_role("Status").iter().any(|text| text.contains("match")));
+
+    let mut remove = |label: &str| {
+        let wanted = format!("Remove filter {label}");
+        for _ in 0..60 {
+            app.press("tab");
+            if app.screen().focused() == wanted {
+                let after = app.press("enter");
+                assert!(after.focused().contains("TEAM-"), "{}", after.focused());
+                return chips(&after);
+            }
+        }
+        panic!("Tab never reached {wanted}");
+    };
+    assert_eq!(remove("Hide done").len(), 4);
+    assert_eq!(remove("Status: Blocked"), ["Assigned to me", "No priority", "Priority: Highest"]);
+    app.press("/");
+    app.v.simulate_input("reserve");
+    app.press("escape");
+    app.press("t down escape r");
+    let sort = app.chosen().sort;
+    assert_eq!(app.chosen(), Arrangement { sort, ..Default::default() });
+    assert_eq!(sort.by, SortBy::Key);
+    assert_eq!(app.desk(|desk, _, _| desk.page.query.clone()), "");
+    assert_eq!(app.keys().len(), 7);
+}
+
+#[gpui_kit::test]
+fn an_empty_tree_says_why_and_offers_the_way_back(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let said = |screen: &Screen| {
+        let status = screen.with_role("Status").into_iter();
+        status.filter(|text| text.contains("issue")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    app.toggle(Facet::Label, named("tides"));
+    app.toggle(Facet::Status, named("Done"));
+    assert_eq!(said(&app.screen()), ["No issue matches the filters."]);
+    app.press("/");
+    app.v.simulate_input("berth");
+    app.press("escape");
+    assert_eq!(
+        said(&app.screen()),
+        ["No issue matches both the search and the filters."]
+    );
+    app.toggle(Facet::Label, named("tides"));
+    app.toggle(Facet::Status, named("Done"));
+    app.press("/");
+    app.v.simulate_input("x");
+    app.press("escape");
+    assert_eq!(said(&app.screen()), ["No issue matches the search."]);
+    app.press("r");
+    app.toggle(Facet::Status, named("Done"));
+    app.press("d");
+    assert_eq!(
+        said(&app.screen()),
+        ["Only done issues match, and done issues are hidden."]
+    );
+    for _ in 0..60 {
+        app.press("tab");
+        if app.screen().focused() == "Reset filters and show the tree" {
+            break;
+        }
+    }
+    let back = app.press("enter");
+    assert_eq!(app.keys().len(), 7);
+    assert!(back.focused().contains(TREE), "{}", back.focused());
+
+    answer(|rows| rows.iter_mut().for_each(|row| row["done"] = json!(true)));
+    app.refresh_tree();
+    app.press("d");
+    assert_eq!(
+        said(&app.screen()),
+        ["Every issue in this tree is done, and done issues are hidden."]
+    );
+}
+
+#[gpui_kit::test]
+fn assigned_to_me_says_when_it_cannot_answer(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let forget = |rows: &mut Vec<Value>| {
+        for row in rows {
+            row.as_object_mut().unwrap().remove("whoId");
+        }
+    };
+    answer(forget);
+    app.refresh_tree();
+    let open = app.press("f");
+    let me = open.with_role("CheckBox")[0].to_owned();
+    assert_eq!(
+        me,
+        "Assigned to me, unavailable. This copy of the tree doesn't identify the assignees. Refresh it."
+    );
+    // It can't be turned on, and the arrows pass it by.
+    assert_eq!(app.press("down").focused(), "Assignee: Unassigned");
+    app.press("escape");
+    app.toggle(Facet::Assignee, Choice::Me);
+    let screen = app.screen();
+    let why = screen.with_role("Status").join(" ");
+    assert!(why.contains("No issue matches the filters. “Assigned to me” doesn't work here."), "{why}");
+    // One that is on can still be turned off.
+    app.press("f down");
+    assert_eq!(app.screen().focused(), me);
+    app.press("space");
+    assert_eq!(app.chosen(), Arrangement::default());
+}
+
+#[gpui_kit::test]
+fn refreshed_trees_keep_the_filters_and_the_reader_close_by(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.toggle(Facet::Assignee, named("Jo"));
+    app.press("t down escape");
+    app.press("home down down");
+    assert_eq!(app.place().unwrap().1, "TEAM-13");
+    let before = app.chosen();
+    answer(|rows| {
+        rows[3]["who"] = json!("Sam");
+        rows[3]["whoId"] = json!("id-Sam");
+    });
+    app.refresh_tree();
+    assert_eq!(app.keys(), [10, 14, 15]);
+    assert_eq!(app.place().unwrap().1, "TEAM-14");
+    assert_eq!(app.chosen(), before);
+    // Nobody chose TEAM-14, so it can't be edited, however the tree is sorted.
+    let lost = "TEAM-13 is now hidden. Choose another issue.";
+    let shown = app.shown();
+    assert!(shown.contains(lost) && !shown.contains("Enable edits"));
+    app.desk(|desk, w, cx| desk.do_it(super::DeskAction::SortDescending(true), w, cx));
+    assert!(app.shown().contains(lost));
+
+    // Jo has nothing left here. The filter stays, says so and can be removed.
+    answer(|rows| {
+        for ix in [3, 5] {
+            rows[ix]["who"] = json!("Sam");
+            rows[ix]["whoId"] = json!("id-Sam");
+        }
+    });
+    app.refresh_tree();
+    assert_eq!(app.matches(), 0);
+    let screen = app.screen();
+    screen.get("Button", "Remove filter Assignee: Jo");
+    let gone = app.press("f");
+    assert_eq!(gone.get("CheckBox", "Assignee: Jo (not in this tree)")["toggled"], "True");
+    app.press("escape");
+    assert!(app.shown().contains(lost));
+    app.toggle(Facet::Assignee, named("Jo"));
+    let shown = app.shown();
+    assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
+    assert!(app.press("f").named("CheckBox", "Assignee: Jo (not in this tree)").is_none());
+}
+
+#[gpui_kit::test]
+fn a_filter_keeps_the_selected_issue_when_it_still_matches(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.press("home down down");
+    assert_eq!(app.place().unwrap().1, "TEAM-12");
+    app.press("s");
+    assert_eq!(app.keys(), [10, 11, 12]);
+    assert_eq!(app.place().unwrap().1, "TEAM-12");
+    app.press("s");
+    assert_eq!(app.keys().len(), 7);
+    assert_eq!(app.place().unwrap().1, "TEAM-12");
+}
+
+#[gpui_kit::test]
+fn nothing_narrows_the_tree_while_a_title_is_edited(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.desk(|desk, w, cx| desk.type_title("Half typed", w, cx));
+    app.toggle(Facet::Status, named("Done"));
+    app.desk(|desk, w, cx| desk.do_it(super::DeskAction::HideDone, w, cx));
+    assert_eq!(app.chosen(), Arrangement::default());
+    assert_eq!(app.keys().len(), 7);
+}
+
+#[gpui_kit::test]
+fn a_status_that_is_missing_is_not_a_filter(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    answer(|rows| rows[0]["status"] = json!(""));
+    app.refresh_tree();
+    app.press("home s");
+    assert_eq!(app.chosen(), Arrangement::default());
+}
+
+#[gpui_kit::test]
+fn a_menu_closes_when_the_tree_changes_under_it(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.press("f");
+    app.desk(|desk, w, cx| desk.switch_to("TEAM-20", w, cx));
+    assert!(app.screen().named("TextInput", "Find a filter").is_none());
+    assert_eq!(app.place().unwrap().0, "TEAM-20");
+}
+
+#[gpui_kit::test]
+fn letters_typed_in_the_search_box_only_search(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.press("/");
+    for key in ["p", "b", "f", "d"] {
+        app.press(key);
+    }
+    assert_eq!(app.desk(|desk, _, _| desk.page.query.clone()), "pbfd");
+    assert_eq!(app.problem(), "");
+    assert_eq!(app.chosen(), Arrangement::default());
+    assert!(app.screen().named("Group", "Roots").is_none());
+}
+
+#[gpui_kit::test]
+fn a_click_opens_a_menu_once(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let button = point(px(250.), px(121.));
+    app.v.simulate_click(button, Default::default());
+    app.screen().get("TextInput", "Find a filter");
+    app.v.simulate_click(button, Default::default());
+    assert!(app.screen().named("TextInput", "Find a filter").is_none());
+}
+
+#[gpui_kit::test]
+fn narrowing_keeps_what_the_reader_was_looking_at(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    answer(|rows| {
+        for n in 100..200 {
+            let mut row = rows[5].clone();
+            row["id"] = json!(n.to_string());
+            row["key"] = json!(format!("TEAM-{n}"));
+            row["body"] = json!("A long description. ".repeat(400));
+            if n % 2 == 0 {
+                row["status"] = json!("Done");
+                row["done"] = json!(true);
+            }
+            rows.push(row);
+        }
+    });
+    app.refresh_tree();
+    let top = |app: &mut App| {
+        app.screen();
+        app.desk(|desk, _, _| {
+            let top = desk.list.logical_scroll_top();
+            (desk.page.issue(desk.rows[top.item_ix].id).key, top.offset_in_item)
+        })
+    };
+    app.desk(|desk, _, _| {
+        let at = desk.rows.iter().position(|row| desk.page.issue(row.id).key == "TEAM-151");
+        desk.page.choose(desk.rows[at.unwrap() + 2].id);
+        desk.list.scroll_to(super::ListOffset { item_ix: at.unwrap(), offset_in_item: px(9.) });
+    });
+    assert_eq!(top(&mut app), ("TEAM-151".into(), px(9.)));
+    app.desk(|desk, w, cx| desk.do_it(super::DeskAction::HideDone, w, cx));
+    assert_eq!(top(&mut app), ("TEAM-151".into(), px(9.)));
+
+    // An open description that goes away doesn't leave its scroll position to the next one.
+    app.press("enter pagedown");
+    let scrolled = |app: &mut App| app.desk(|desk, _, _| desk.body_scroll.offset().y);
+    assert!(scrolled(&mut app) < px(0.));
+    app.toggle(Facet::Assignee, named("Jo"));
+    app.screen();
+    assert!(scrolled(&mut app) < px(0.));
+    app.toggle(Facet::Assignee, named("Jo"));
+    app.toggle(Facet::Assignee, named("Sam"));
+    assert_eq!(scrolled(&mut app), px(0.));
+}
+
+#[gpui_kit::test]
+fn github_trees_offer_what_github_has(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut desk = None;
+    let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+        let view = cx.new(|cx| Desk::new(w, cx));
+        desk = Some(view.clone());
+        base::Root::new(view, w, cx)
+    });
+    let mut v = VisualTestContext::from_window(window.into(), cx);
+    v.simulate_accessibility_activation();
+    let desk = desk.unwrap();
+    let mut screen = |menu: Option<Menu>| {
+        v.update(|w, cx| desk.update(cx, |desk, cx| desk.toggle_menu(menu, w, cx)));
+        v.run_until_parked();
+        v.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+            Screen(serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap())
+        })
+    };
+    let sorts = screen(Some(Menu::Sort));
+    sorts.get("Button", "Hide closed");
+    assert_eq!(
+        sorts.with_role("RadioButton"),
+        ["GitHub order", "Issue key", "Title", "Assignee", "Status", "Ascending", "Descending"]
+    );
+}
+
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.top() >= outer.top() - px(0.5) && inner.bottom() <= outer.bottom() + px(0.5)
+}
+
+#[gpui_kit::test]
+fn a_long_filter_list_follows_the_focus_in_the_smallest_window(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    answer(|rows| {
+        rows[1]["labels"] = json!((0..40).map(|n| format!("label {n}")).collect::<Vec<_>>());
+    });
+    app.refresh_tree();
+    app.small();
+    let count = app.press("f").with_role("CheckBox").len();
+    assert!(count > 50);
+    let window = app.v.update(|w, _| Bounds::new(Default::default(), w.viewport_size()));
+    let mut check = |keys: &str| {
+        app.press(keys);
+        let label = app.screen().focused().to_owned();
+        app.desk(|desk, _, _| {
+            let (list, item, _) = desk.options.measure();
+            assert!(inside(list, window), "{list:?}");
+            assert_eq!(item.is_none(), label == "Find a filter", "{label} {item:?} {list:?}");
+            assert!(item.is_none_or(|item| inside(item, list)), "{label} is out of view");
+        });
+        label
+    };
+    for _ in 0..count {
+        assert_ne!(check("down"), "Find a filter");
+    }
+    assert_eq!(check("down"), "Find a filter");
+    assert_eq!(check("up"), "Label: tides");
+}
+
+#[gpui_kit::test]
+fn everything_fits_in_the_smallest_window(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.small();
+    for choice in [Choice::Me, Choice::Missing, named("Sam"), named("Jo")] {
+        app.toggle(Facet::Assignee, choice);
+    }
+    for name in ["Blocked", "Done", "In Progress", "To Do"] {
+        app.toggle(Facet::Status, named(name));
+    }
+    for menu in [Menu::Filters, Menu::Sort] {
+        app.desk(|desk, w, cx| desk.toggle_menu(Some(menu), w, cx));
+        app.screen();
+        app.desk(|desk, w, _| {
+            let list = if menu == Menu::Sort { &desk.orders } else { &desk.options };
+            let (bounds, _, more) = list.measure();
+            let window = w.viewport_size();
+            assert!(bounds.size.height > px(100.), "{bounds:?}");
+            assert!(bounds.bottom() < window.height && bounds.right() < window.width);
+            // Every sort choice is there without scrolling.
+            if menu == Menu::Sort {
+                assert_eq!(more, px(0.));
+            }
+        });
+        app.press("escape");
+    }
+    let rows = app.desk(|desk: &mut Desk, _, _| desk.list.viewport_bounds());
+    assert!(rows.size.height > px(100.), "{rows:?}");
+}

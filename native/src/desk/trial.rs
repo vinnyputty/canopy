@@ -768,6 +768,7 @@ pub(super) fn large_review_page() -> (Page, serde_json::Value) {
                 })
                 .unwrap_or_default(),
             comments: vec![],
+            facts: Default::default(),
         })
         .collect::<Vec<_>>();
     let root = ids[fixture["rootKey"].as_str().unwrap()];

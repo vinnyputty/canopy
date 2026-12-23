@@ -243,6 +243,75 @@ const jiraAccount = {
   token: 'secret',
   scoped: false,
 };
+test('Jira issues carry who, which status and how urgent, and the order is asked for once', async () => {
+  const issues = [
+    ['A-1', '10', 'Low', null],
+    ['A-2', '20', 'High', { accountId: '557:mira', displayName: 'Mira' }],
+    ['A-3', '10', 'Low', null],
+    ['A-4', null, null, null],
+  ].map(([key, id, name, assignee], i) => ({
+    id: String(i + 1),
+    key,
+    fields: {
+      summary: key,
+      status: { id: '3', name: 'Open', statusCategory: { key: 'new' } },
+      parent: i ? { key: 'A-1' } : null,
+      issuetype: { name: 'Task' },
+      issuelinks: [],
+      assignee,
+      priority: id && { id, name },
+      ...(i ? { labels: ['backend'] } : {}),
+    },
+  }));
+  let asked = [];
+  let refuse = true;
+  const memory = new Memory();
+  const read = async () => {
+    asked = [];
+    const result = await handle(
+      { action: 'jira', account: jiraAccount, key: 'A-1' },
+      async (url) => {
+        const { pathname, searchParams } = new URL(url);
+        if (pathname.endsWith('/comment'))
+          return response({ comments: [], startAt: 0, total: 0 });
+        if (pathname.endsWith('/issue/A-1')) return response(issues[0]);
+        const jql = searchParams.get('jql');
+        if (jql.includes('priority')) {
+          asked.push(jql);
+          return refuse
+            ? response({}, 400)
+            : response({ issues: [issues[1], issues[0]], isLast: true });
+        }
+        return response({
+          issues: jql.includes('"A-1"') ? issues.slice(1) : [],
+          isLast: true,
+        });
+      },
+      memory,
+    );
+    assert.equal(result.ok, true);
+    return result.data;
+  };
+  assert.deepEqual(
+    (await read()).map((i) => i.priorityRank),
+    [null, null, null, null],
+  );
+  refuse = false;
+  const rows = await read();
+  assert.deepEqual(asked, ['key in ("A-1", "A-2") ORDER BY priority DESC']);
+  assert.deepEqual(
+    rows.map((i) => [i.priorityId, i.priorityRank, i.whoId, i.labels]),
+    [
+      ['10', 1, null, []],
+      ['20', 0, '557:mira', ['backend']],
+      ['10', 1, null, ['backend']],
+      [null, null, null, ['backend']],
+    ],
+  );
+  assert.ok(rows.every((i) => i.statusId === '3'));
+  await read();
+  assert.deepEqual(asked, []);
+});
 test('Jira verification rejects unavailable projects and malformed searches', async () => {
   for (const [projects, issues, error] of [
     [{ values: [] }, {}, 'denied'],

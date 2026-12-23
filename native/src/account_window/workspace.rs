@@ -1,8 +1,11 @@
 use super::*;
 use crate::{
-    desk::{freshness::slot, position::Position},
-    limits::wait_message,
+    desk::{
+        freshness::slot,
+        position::{Ask, Goal, Position, visit},
+    },
     live::intern_name,
+    model::Arrangement,
     profile::Lock,
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +21,83 @@ use std::{
 pub(super) struct Workspace {
     tabs: Vec<Position>,
     active: usize,
+    views: BTreeMap<String, SavedView>,
+    /// In the order they were pinned.
+    #[serde(default)]
+    pub(super) pinned: Vec<String>,
+    /// Newest first.
+    #[serde(default)]
+    pub(super) recent: Vec<String>,
+    /// Newest first. None of these roots has a tab.
+    #[serde(default)]
+    pub(super) closed: Vec<Position>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SavedView {
+    pub(super) root: String,
+    query: String,
+    arrangement: Arrangement,
+}
+
+impl SavedView {
+    pub(super) fn goal(&self) -> Goal {
+        Goal::View(self.query.clone(), self.arrangement.clone())
+    }
+    fn position(&self) -> Position {
+        Position::filtered(self.root.clone(), self.query.clone()).arranged(self.arrangement.clone())
+    }
+}
+
+/// The accounts of the first file format, which was not numbered.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirstWorkspace {
+    tabs: Vec<Position>,
+    active: usize,
     views: BTreeMap<String, (String, String)>,
+}
+
+impl From<FirstWorkspace> for Workspace {
+    fn from(first: FirstWorkspace) -> Self {
+        let views = first.views.into_iter().map(|(name, (root, query))| {
+            let view = SavedView {
+                root,
+                query,
+                ..SavedView::default()
+            };
+            (name, view)
+        });
+        Self {
+            tabs: first.tabs,
+            active: first.active,
+            views: views.collect(),
+            ..Self::default()
+        }
+    }
+}
+
+const VERSION: u32 = 2;
+
+#[derive(Serialize)]
+struct NewFile<'a> {
+    version: u32,
+    accounts: &'a BTreeMap<String, Workspace>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedFile {
+    version: u32,
+    accounts: BTreeMap<String, Workspace>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Unreadable {
+    Damaged,
+    /// A later version of the app wrote it.
+    Newer,
 }
 
 pub(super) struct Store {
@@ -37,15 +116,42 @@ pub(super) fn can_retry(problem: &str) -> bool {
     ![CHANGED, COPIED].contains(&problem)
 }
 
-fn decode(bytes: &[u8]) -> Option<BTreeMap<String, Workspace>> {
-    let data: BTreeMap<String, Workspace> = serde_json::from_slice(bytes).ok()?;
+fn encode(accounts: &BTreeMap<String, Workspace>) -> Check<Vec<u8>> {
+    serde_json::to_vec(&NewFile {
+        version: VERSION,
+        accounts,
+    })
+    .map_err(|_| FAILED)
+}
+
+fn decode(bytes: &[u8]) -> Result<BTreeMap<String, Workspace>, Unreadable> {
+    #[derive(Deserialize)]
+    struct Numbered {
+        version: u32,
+    }
+    let data: BTreeMap<String, Workspace> = match serde_json::from_slice(bytes) {
+        Ok(Numbered { version }) if version > VERSION => return Err(Unreadable::Newer),
+        Ok(_) => serde_json::from_slice(bytes)
+            .ok()
+            .filter(|file: &SavedFile| file.version == VERSION)
+            .map(|file| file.accounts),
+        Err(_) => serde_json::from_slice(bytes)
+            .ok()
+            .map(|first: BTreeMap<String, FirstWorkspace>| {
+                first.into_iter().map(|(name, w)| (name, w.into())).collect()
+            }),
+    }
+    .ok_or(Unreadable::Damaged)?;
     data.values()
         .all(|w| {
             (w.tabs.is_empty() || w.active < w.tabs.len())
                 && w.tabs.iter().all(|p| !p.root.is_empty())
+                && w.closed.iter().all(|p| !p.root.is_empty())
+                && w.pinned.iter().chain(&w.recent).all(|root| !root.is_empty())
                 && w.views.keys().all(|name| !name.trim().is_empty())
         })
         .then_some(data)
+        .ok_or(Unreadable::Damaged)
 }
 
 fn read(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
@@ -64,14 +170,15 @@ impl Store {
             data: BTreeMap::new(),
         }
     }
-    pub(super) fn view(&self, a: &Account, name: &str) -> Option<&(String, String)> {
+    pub(super) fn view(&self, a: &Account, name: &str) -> Option<&SavedView> {
         self.get(a)?.views.get(name)
     }
     /// The roots the person has already opened with this account.
     pub(super) fn roots(&self, a: &Account) -> impl Iterator<Item = &String> {
         self.get(a).into_iter().flat_map(|ws| {
-            let views = ws.views.values().map(|(root, _)| root);
-            ws.tabs.iter().map(|tab| &tab.root).chain(views)
+            let views = ws.views.values().map(|view| &view.root);
+            let tabs = ws.tabs.iter().map(|tab| &tab.root);
+            tabs.chain(views).chain(&ws.pinned).chain(&ws.recent)
         })
     }
     pub(super) fn refresh(&mut self) -> Check<()> {
@@ -84,11 +191,12 @@ impl Store {
         let Some(bytes) = read(&path).map_err(|_| self.blocked())? else {
             return Ok(Default::default());
         };
-        let data = decode(&bytes).ok_or_else(|| {
-            intern_name(&format!(
-                "Your saved workspaces cannot be read because {} is damaged. The file was left unchanged. New tabs and views will not be saved until you repair the file or move it to another folder. The app checks again each time it opens.",
-                path.display()
-            ))
+        let data = decode(&bytes).map_err(|problem| {
+            let path = path.display();
+            intern_name(&match problem {
+                Unreadable::Damaged => format!("Your saved workspaces cannot be read because {path} is damaged. The file was left unchanged. New tabs and views will not be saved until you repair the file or move it to another folder. The app checks again each time it opens."),
+                Unreadable::Newer => format!("Your saved workspaces cannot be read because a newer version of Canopy wrote {path}. The file was left unchanged. New tabs and views will not be saved in this version. Update Canopy to use your saved workspaces."),
+            })
         })?;
         Ok((Some(bytes), data))
     }
@@ -138,7 +246,7 @@ impl Store {
             ))
         };
         match read(&pilot).map_err(|_| unreadable())? {
-            Some(bytes) if decode(&bytes).is_none() => Err(unreadable()),
+            Some(bytes) if decode(&bytes).is_err() => Err(unreadable()),
             bytes => Ok(bytes),
         }
     }
@@ -190,7 +298,7 @@ impl Store {
         } else if next.remove(&a.name()).is_none() {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&next).map_err(|_| FAILED)?;
+        let bytes = encode(&next)?;
         if Some(&bytes) == self.previous.as_ref() {
             return Ok(());
         }
@@ -369,7 +477,14 @@ pub(super) fn load(
         Some((root, position)) => {
             let opened = source.find(&a, &root, fits)?;
             let key = opened.page.issue(opened.page.root).key;
-            rest.retain(|(_, tab)| !tab.root.eq_ignore_ascii_case(&key));
+            let is_it = |tab: &Position| tab.root.eq_ignore_ascii_case(&key);
+            let tab = rest.iter().position(|(_, tab)| is_it(tab));
+            let left = tab.map(|ix| rest.remove(ix).1);
+            rest.retain(|(_, tab)| !is_it(tab));
+            // The place the person left this root in, open or closed.
+            let position = position
+                .or(left)
+                .or_else(|| workspace.closed.into_iter().find(is_it));
             (Tab { opened, position }, None)
         }
         None => {
@@ -429,11 +544,18 @@ impl Workspace {
     pub(super) fn sample(tabs: Vec<Position>, views: &[(&str, &str, &str)]) -> Self {
         let views = views
             .iter()
-            .map(|(name, root, query)| (name.to_string(), (root.to_string(), query.to_string())));
+            .map(|(name, root, query)| {
+                let view = SavedView {
+                    root: root.to_string(),
+                    query: query.to_string(),
+                    ..SavedView::default()
+                };
+                (name.to_string(), view)
+            });
         Self {
             tabs,
-            active: 0,
             views: views.collect(),
+            ..Self::default()
         }
     }
     #[cfg(test)]
@@ -467,6 +589,13 @@ impl Accounts {
             }
         }
         let mut ws = self.store.get(a).cloned().unwrap_or_default();
+        ws.closed = tree.read(cx).closed.clone();
+        ws.closed.retain(|closed| {
+            !tabs
+                .iter()
+                .any(|tab| tab.root.eq_ignore_ascii_case(&closed.root))
+        });
+        ws.recent = tree.read(cx).recent.clone();
         ws.tabs = tabs;
         ws.active = active;
         self.store.put(a, Some(ws))
@@ -497,12 +626,7 @@ impl Accounts {
             cx,
             move || load(a, ws, request, fits, &source),
             move |s, result, w, cx| match result {
-                Err(e) => {
-                    let now = s.now(cx);
-                    let until = account.limit.until(now);
-                    let wait = until.map(|t| wait_message(account.provider_name(), now, t));
-                    s.problem = Some(wait.unwrap_or(e))
-                }
+                Err(e) => s.problem = Some(s.why(&account, e, cx)),
                 Ok(loaded) => s.show_workspace(i, loaded, w, cx),
             },
         );
@@ -523,6 +647,7 @@ impl Accounts {
         self.stop_refreshing();
         let account = self.book.entries[i].clone();
         let edit = self.services.edit;
+        let saved_roots = self.store.get(&account).cloned().unwrap_or_default();
         let active = loaded.tabs[loaded.active].opened.page.clone();
         let root = active.issue(active.root).key;
         // Following a link must not wait for a refresh, so it has a session of its own.
@@ -538,6 +663,8 @@ impl Accounts {
         let tree = cx.new(|cx| {
             let mut desk = Desk::pilot(w, cx, (session, loaded.provider, active));
             desk.refresh_from_window();
+            desk.closed = saved_roots.closed;
+            desk.recent = saved_roots.recent;
             if !account.temporary {
                 if cfg!(target_os = "macos") {
                     desk.allow_live_edits(account.clone(), edit);
@@ -548,6 +675,8 @@ impl Accounts {
                     desk.restore(tabs, loaded.active, w, cx);
                 }
             }
+            let root = desk.active_root().to_owned();
+            visit(&mut desk.recent, root);
             desk
         });
         cx.observe_in(&tree, w, |s, _, w, cx| {
@@ -555,6 +684,9 @@ impl Accounts {
             s.drive(w, cx);
         })
         .detach();
+        cx.subscribe_in(&tree, w, |s, _, ask: &Ask, w, cx| s.answer(*ask, w, cx))
+            .detach();
+        self.roots_open = false;
         let mut refreshing =
             refreshing::Refreshing::new(&tree, account, loaded.session, &self.trees, w, cx);
         for (root, saved, turn) in opened {
@@ -580,16 +712,25 @@ impl Accounts {
                         .child(label(format!("{} tabs", ws.tabs.len()))),
                 );
             }
-            for (i, (name, (root, query))) in ws.views.iter().enumerate() {
+            for (i, (name, view)) in ws.views.iter().enumerate() {
+                let mut about = format!("{}   {}", view.root, view.query);
+                for part in crate::desk::arrangement_summary(&view.arrangement) {
+                    about.push_str(&format!("   ·   {part}"));
+                }
                 out = out.child(
                     row()
                         .child(button(("view", i), name.clone(), Action::View(i), cx))
-                        .child(label(format!("{root}   {query}")))
+                        .child(
+                            label(about.clone())
+                                .id(("about-view", i))
+                                .role(Role::Label)
+                                .aria_label(about),
+                        )
                         .child(button(("forget", i), "Remove view", Action::Forget(i), cx)),
                 );
             }
         }
-        out
+        out.child(self.saved_roots(a, cx))
     }
     pub(super) fn view_action(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use super::Action::*;
@@ -619,8 +760,12 @@ impl Accounts {
                 let Some(view) = &self.tree else { return };
                 let (positions, active) = view.read(cx).capture();
                 let position = &positions[active];
-                ws.views
-                    .insert(name, (position.root.clone(), position.query.clone()));
+                let view = SavedView {
+                    root: position.root.clone(),
+                    query: position.query.clone(),
+                    arrangement: position.arrangement.clone(),
+                };
+                ws.views.insert(name, view);
                 match self.store.put(a, Some(ws)) {
                     Ok(()) => {
                         self.naming = false;
@@ -636,16 +781,9 @@ impl Accounts {
                 }
             }
             View(index) => {
-                if let Some((root, query)) = ws.views.values().nth(index) {
-                    self.open_workspace(
-                        i,
-                        Some((
-                            root.clone(),
-                            Some(Position::filtered(root.clone(), query.clone())),
-                        )),
-                        w,
-                        cx,
-                    )
+                if let Some(view) = ws.views.values().nth(index) {
+                    let request = (view.root.clone(), Some(view.position()));
+                    self.open_workspace(i, Some(request), w, cx)
                 }
             }
             _ => unreachable!(),
@@ -661,7 +799,7 @@ impl Accounts {
                     .tabs
                     .iter()
                     .map(|p| &p.root)
-                    .chain(ws.views.values().map(|(root, _)| root))
+                    .chain(ws.views.values().map(|view| &view.root))
                     .filter(|key| seen.insert(key.to_lowercase()))
                     .cloned()
                     .collect();

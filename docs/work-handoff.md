@@ -45,9 +45,10 @@ bazel run //native:pilot -- --canopy-open 'canopy://handoff/issue?connection=tok
 It differs from Electron in these ways:
 
 - **Views go by name.** Pilot views have names and no separate IDs, so `view=triage` opens the view you saved as `triage`. The name must match exactly, including capitals, and only one account may have a view with it. A command can only carry names made of letters, digits, `-` and `_`, up to 128 characters. Rename a view such as `My bugs` if you want to open it this way.
-- **The pilot may read the root first.** If the root isn't open, the pilot uses the [tree saved on this computer](../native/README.md#issue-trees-saved-on-this-computer) when that tree has the issue, then updates it. Otherwise it reads the root. If the root is open but the issue isn't in it, the pilot reads the root again. It only opens roots you already have in a tab or a saved view for that account, and it refuses an issue that the provider doesn't have in that tree.
-- **Opening an issue can clear your search.** If the current search or filter hides the issue, the pilot clears it in that tab. Saved views don't change.
+- **The pilot may read the root first.** If the root isn't open, the pilot uses the [tree saved on this computer](../native/README.md#issue-trees-saved-on-this-computer) when that tree has the issue, then updates it. Otherwise it reads the root. If the root is open but the issue isn't in it, the pilot reads the root again. It only opens roots that you have in a tab or a saved view, or among your pinned or recent roots, for that account, and it refuses an issue that the provider doesn't have in that tree.
 - **An unfinished edit comes first.** The command waits while you're editing a title or summary, naming a view or filling in a form, even if you started while it was loading. The 60 seconds still count from when you ran it.
+
+As in Electron, an issue shows even if the tab's search, filters or **Hide done** would hide it, and none of them change. It stays until you select another issue or change one of them.
 
 The pilot uses the same connection IDs as Electron, so a command works in both if you've connected the same account. A Jira connection that you signed in to through the browser has a different ID, which the pilot doesn't know. If you only use the pilot, work out the ID in a terminal. On Linux, use `sha256sum` instead of `shasum -a 256`.
 

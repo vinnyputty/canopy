@@ -209,7 +209,11 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
     let mut changed = external.get(&account("beta")).unwrap().clone();
     changed.views.insert(
         "External".into(),
-        ("beta/repo#419".into(), "Recover".into()),
+        super::SavedView {
+            root: "beta/repo#419".into(),
+            query: "Recover".into(),
+            ..Default::default()
+        },
     );
     external.put(&account("beta"), Some(changed)).unwrap();
     act!(Action::LeaveUnsaved);
@@ -468,14 +472,22 @@ fn pilot_file(profile: &Profile, bytes: &[u8]) -> std::path::PathBuf {
     std::fs::write(&path, bytes).unwrap();
     path
 }
+/// One tab as the first file format stored it.
+fn first_tab(root: &str) -> serde_json::Value {
+    let selected = serde_json::json!({"key": "alpha/repo#7", "parent": root, "relation": null});
+    serde_json::json!({
+        "root": root, "query": "needle", "selected": selected, "opened": null, "folded": [],
+        "top": null, "offset": 0.0, "pan": [0.0, 0.0], "body": [0.0, 0.0],
+        "graph": true, "links": true, "task": null,
+    })
+}
 fn pilot_data() -> Vec<u8> {
-    let workspace = Workspace {
-        tabs: (0..200)
-            .map(|i| Position::filtered(format!("alpha/repo#{i}"), "needle".into()))
-            .collect(),
-        ..Default::default()
-    };
-    let data = std::collections::BTreeMap::from([(account("alpha").name(), workspace)]);
+    let tabs: Vec<_> = (0..200).map(|i| first_tab(&format!("alpha/repo#{i}"))).collect();
+    let data = serde_json::json!({
+        (account("alpha").name()): {
+            "tabs": tabs, "active": 1, "views": {"Mine": ["alpha/repo#9", "uploads"]},
+        },
+    });
     let mut bytes = serde_json::to_vec_pretty(&data).unwrap();
     bytes.push(b'\n');
     assert!(bytes.len() > 4096);
@@ -883,4 +895,99 @@ fn disconnect_never_leaves_saved_tabs_behind_silently(cx: &mut TestAppContext) {
     disconnect!();
     v.update(|_, cx| assert_eq!(view.read(cx).problem, None));
     assert!(opened(&profile).get(&account("alpha")).is_none());
+}
+
+fn written(profile: &Profile, data: &serde_json::Value) -> Vec<u8> {
+    let bytes = serde_json::to_vec(data).unwrap();
+    std::fs::create_dir_all(profile.workspaces().parent().unwrap()).unwrap();
+    std::fs::write(profile.workspaces(), &bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn files_of_the_first_format_open_and_the_next_save_numbers_them() {
+    let home = Home::new();
+    let profile = home.default();
+    written(&profile, &serde_json::from_slice(&pilot_data()).unwrap());
+    let mut store = opened(&profile);
+    let check = |store: &Store| {
+        let alpha = store.get(&account("alpha")).unwrap();
+        assert_eq!((alpha.tabs.len(), alpha.active), (200, 1));
+        assert_eq!(alpha.tabs[3].root, "alpha/repo#3");
+        assert_eq!(alpha.tabs[3].query, "needle");
+        let view = store.view(&account("alpha"), "Mine").unwrap();
+        assert_eq!(view.root, "alpha/repo#9");
+        assert_eq!(view.goal(), super::Goal::View("uploads".into(), Default::default()));
+        assert!(alpha.pinned.is_empty() && alpha.recent.is_empty() && alpha.closed.is_empty());
+        assert!(alpha.tabs.iter().all(|tab| tab.arrangement == Default::default()));
+    };
+    check(&store);
+    save(&mut store).unwrap();
+    let saved = std::fs::read(profile.workspaces()).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(file["version"], 2);
+    check(&opened(&profile));
+    // What the versions before this one do with it: they refuse it, so they never write over it.
+    assert!(serde_json::from_slice::<super::BTreeMap<String, super::FirstWorkspace>>(&saved).is_err());
+}
+
+#[test]
+fn a_file_from_a_newer_version_is_named_as_one_and_left_alone() {
+    let home = Home::new();
+    let profile = home.default();
+    let bytes = written(
+        &profile,
+        &serde_json::json!({"version": 3, "accounts": {"x": {"tabs": "stored differently"}}}),
+    );
+    let mut store = Store::new(&profile);
+    let expected = format!(
+        "Your saved workspaces cannot be read because a newer version of Canopy wrote {}. The file was left unchanged. New tabs and views will not be saved in this version. Update Canopy to use your saved workspaces.",
+        profile.workspaces().display()
+    );
+    for result in [store.refresh(), save(&mut store), store.put(&account("beta"), None)] {
+        assert_eq!(result, Err(expected.as_str()));
+    }
+    assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+}
+
+#[test]
+fn numbered_files_that_make_no_sense_count_as_damaged() {
+    let home = Home::new();
+    let profile = home.default();
+    let name = account("alpha").name();
+    let good = serde_json::json!({
+        "version": 2,
+        "accounts": {name.clone(): {
+            "tabs": [first_tab("alpha/repo#1")], "active": 0,
+            "views": {"Mine": {"root": "alpha/repo#1", "query": "", "arrangement": {
+                "filters": {"status": [{"name": "Open"}], "assignee": ["me", "missing"]},
+                "hide_done": true, "sort": {"by": "title", "descending": true},
+            }}},
+            "pinned": ["alpha/repo#1"], "recent": ["alpha/repo#1"], "closed": [],
+        }},
+    });
+    written(&profile, &good);
+    assert!(opened(&profile).get(&account("alpha")).is_some());
+    let changes: [(&str, serde_json::Value); 9] = [
+        ("/version", 1.into()),
+        ("/version", "2".into()),
+        ("/accounts", serde_json::Value::Null),
+        ("/accounts/NAME/active", 1.into()),
+        ("/accounts/NAME/pinned", serde_json::json!([""])),
+        ("/accounts/NAME/recent", serde_json::json!([""])),
+        ("/accounts/NAME/closed", serde_json::json!([first_tab("")])),
+        ("/accounts/NAME/views/Mine/arrangement/sort/by", "colour".into()),
+        ("/accounts/NAME/views/Mine/arrangement/filters", serde_json::json!({"colour": []})),
+    ];
+    for (place, value) in changes {
+        let mut damaged = good.clone();
+        let pointer = place.replace("NAME", &name.replace('~', "~0").replace('/', "~1"));
+        *damaged.pointer_mut(&pointer).unwrap() = value;
+        let bytes = written(&profile, &damaged);
+        let mut store = Store::new(&profile);
+        for result in [store.refresh(), save(&mut store)] {
+            assert!(result.unwrap_err().contains("is damaged"), "{place}");
+        }
+        assert_eq!(std::fs::read(profile.workspaces()).unwrap(), bytes);
+    }
 }

@@ -156,11 +156,11 @@ impl Accounts {
         match target {
             Target::View(name) => {
                 let mut found = saved.filter_map(|(i, a)| Some((i, self.store.view(a, name)?)));
-                let (i, (root, query)) = found.next()?;
+                let (i, view) = found.next()?;
                 found
                     .next()
                     .is_none()
-                    .then(|| (i, root.clone(), Goal::Search(query.clone())))
+                    .then(|| (i, view.root.clone(), view.goal()))
             }
             Target::Issue {
                 connection,

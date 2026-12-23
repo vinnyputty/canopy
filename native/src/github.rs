@@ -143,6 +143,15 @@ impl Replay {
             partial |= ["body", "assignees", "labels", "comments"]
                 .iter()
                 .any(|key| raw.get(key).is_none());
+            let assignees = raw["assignees"].as_array().map(|people| {
+                let person = |raw: &Value| {
+                    Some(Person {
+                        id: raw["id"].as_u64()?.to_string(),
+                        name: raw["login"].as_str()?.into(),
+                    })
+                };
+                people.iter().map(person).collect::<Option<_>>()
+            });
             let logins = fields(&raw["assignees"], "login");
             let title = raw["title"]
                 .as_str()
@@ -177,6 +186,11 @@ impl Replay {
                 body: Description::Text(raw["body"].as_str().unwrap_or_default().into()),
                 labels: fields(&raw["labels"], "name"),
                 comments,
+                facts: Facts {
+                    assignees: assignees.flatten(),
+                    status_id: raw["state"].as_str().map(str::to_owned),
+                    ..Facts::default()
+                },
             });
             let mut children_unknown = false;
             for child in self.pages(&format!("{path}/sub_issues"), &mut children_unknown)? {
@@ -320,6 +334,33 @@ mod tests {
         assert_eq!(storage.links_for(522)[0].1, "Related");
         page.search("checksum".into());
         assert_eq!(ids(&page), [400, 402, 419, 423, 410, 428]);
+    }
+
+    #[test]
+    fn assignees_keep_the_id_that_tells_people_apart() {
+        fn number(node: &mut Value) {
+            match node {
+                Value::Object(fields) => {
+                    if fields.contains_key("login") {
+                        fields.insert("id".into(), 7.into());
+                    }
+                    fields.values_mut().for_each(number);
+                }
+                Value::Array(items) => items.iter_mut().for_each(number),
+                _ => {}
+            }
+        }
+        let mut replay = Replay::new();
+        // Without an ID nobody is identified, whatever the name says.
+        assert_eq!(replay.load().unwrap().issue(419).facts.assignees, None);
+        number(&mut replay.responses);
+        let page = replay.load().unwrap();
+        let mira = Person {
+            id: "7".into(),
+            name: "mira-chen".into(),
+        };
+        assert_eq!(page.issue(419).facts.assignees, Some(vec![mira]));
+        assert_eq!(page.issue(428).facts.status_id.as_deref(), Some("closed"));
     }
 
     #[test]

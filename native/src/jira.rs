@@ -195,6 +195,7 @@ fn read(data: &Value) -> Result<Page, Failure> {
             body,
             labels: vec![],
             comments,
+            facts: Default::default(),
         });
     }
     let links: Vec<_> = edges

@@ -15,11 +15,32 @@ export const { retryAfterTime } = import.meta.bundled
 // only when that time moves. A few more are checked each time in case it didn't.
 const RECHECKED = 5;
 
+/** Priority IDs in the site's order, or none if Jira doesn't say. */
+async function priorityOrder(reader, issues, known) {
+  const examples = new Map();
+  for (const { priority, key } of issues)
+    if (priority && !examples.has(priority.id)) examples.set(priority.id, key);
+  const ids = [...examples.keys()].sort().join();
+  if (!known.has(ids)) {
+    try {
+      known.set(ids, await reader.priorityOrder([...examples.values()]));
+    } catch {
+      return [];
+    }
+  }
+  return known.get(ids);
+}
+
 export async function readJira(
   [provider, site, key, mode, ...extra],
   input,
   fetch,
-  { single = false, descriptions = false, known = new Map() } = {},
+  {
+    single = false,
+    descriptions = false,
+    known = new Map(),
+    priorities = new Map(),
+  } = {},
 ) {
   let step = 'expected jira SITE.atlassian.net ISSUE-123 [--scoped]';
   try {
@@ -47,6 +68,7 @@ export async function readJira(
       : ['initial read', 'refresh']) {
       const bodies = new Map();
       const rawLinks = new Map();
+      const labels = new Map();
       const reader = new JiraProvider(async (path, init = {}) => {
         step = phase + ' refused unexpected Jira request';
         if (path === '/rest/api/3/permissions/check')
@@ -65,8 +87,11 @@ export async function readJira(
             init.body,
           );
           if (
-            !/^parent in \("[A-Z][A-Z0-9_]*-\d+"(?:, "[A-Z][A-Z0-9_]*-\d+")*\) ORDER BY (Rank|key) ASC$/.test(
-              jql,
+            !/^(?:parent in \(KEYS\) ORDER BY (?:Rank|key) ASC|key in \(KEYS\) ORDER BY priority DESC)$/.test(
+              jql.replace(
+                /(?<=\()"[A-Z][A-Z0-9_]*-\d+"(?:, "[A-Z][A-Z0-9_]*-\d+")*(?=\))/,
+                'KEYS',
+              ),
             )
           )
             throw Error();
@@ -81,7 +106,7 @@ export async function readJira(
         if (descriptions) {
           const url = new URL(endpoint, 'https://' + site);
           const fields = url.searchParams.get('fields');
-          url.searchParams.set('fields', fields + ',description');
+          url.searchParams.set('fields', fields + ',description,labels');
           endpoint = url.pathname + url.search;
         }
         step = phase + ' Jira GET';
@@ -103,6 +128,7 @@ export async function readJira(
             ? (data.issues ?? [])
             : [data]) {
             rawLinks.set(raw.key, raw.fields?.issuelinks);
+            labels.set(raw.key, raw.fields?.labels);
             if (raw.fields?.description === null) bodies.set(raw.key, '');
             else if (raw.fields?.description !== undefined)
               bodies.set(raw.key, documentMarkdown(raw.fields.description));
@@ -129,6 +155,10 @@ export async function readJira(
       )
         throw Error();
       const comments = new Map();
+      const order = descriptions
+        ? await priorityOrder(reader, tree.issues, priorities)
+        : [];
+      const rank = (id) => (order.includes(id) ? order.indexOf(id) : null);
       if (descriptions) {
         const updated = new Map(tree.issues.map((i) => [i.key, i.updated]));
         const unchanged = (key) =>
@@ -205,6 +235,11 @@ export async function readJira(
           priority: issue.priority?.name,
           ...(descriptions
             ? {
+                whoId: issue.assignee?.id ?? null,
+                statusId: issue.status.id || null,
+                priorityId: issue.priority?.id ?? null,
+                priorityRank: rank(issue.priority?.id),
+                labels: (labels.get(issue.key) ?? []).map(String),
                 ...comments.get(issue.key),
                 linksIncomplete: !issue.linksAvailable,
                 links: issue.links.map((link) => {

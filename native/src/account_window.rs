@@ -5,6 +5,7 @@ mod opening;
 #[cfg(test)]
 mod refresh_timing;
 mod refreshing;
+mod roots;
 mod workspace;
 use crate::{
     accounts::{Account, Book, Credentials, EditTitle},
@@ -61,6 +62,15 @@ enum Action {
     Open,
     Retry,
     Leave(leaving::Choice),
+    /// Pins the root on screen, or unpins it.
+    Pin,
+    Unpin(usize),
+    Pinned(usize),
+    Recent(usize),
+    /// The menu of roots above a tree.
+    Roots,
+    /// Opens the tab closed last.
+    Reopen,
 }
 
 #[derive(Clone, Copy)]
@@ -102,6 +112,8 @@ pub struct Accounts {
     missing: Vec<crate::desk::position::Position>,
     /// The saved tabs, in order.
     order: Vec<String>,
+    roots_open: bool,
+    roots: crate::desk::focus_list::FocusList,
     tasks: Vec<workspace::Task>,
     task_selected: usize,
     task_scroll: ScrollHandle,
@@ -184,6 +196,8 @@ impl Accounts {
             profile,
             missing: vec![],
             order: vec![],
+            roots_open: false,
+            roots: crate::desk::focus_list::FocusList::new(cx),
             tasks: vec![],
             task_selected: 0,
             task_scroll: ScrollHandle::new(),
@@ -457,6 +471,7 @@ impl Accounts {
             return;
         }
         self.problem = None;
+        self.roots_open &= matches!(action, Roots | Pin | Unpin(_));
         if let Some(tree) = &self.tree {
             if tree.read(cx).editing() {
                 self.problem = Some("Finish editing before leaving this tree.");
@@ -476,6 +491,9 @@ impl Accounts {
         match action {
             NameView | CancelView | SaveView | View(_) | Forget(_) => {
                 self.view_action(action, w, cx)
+            }
+            Pin | Unpin(_) | Pinned(_) | Recent(_) | Roots | Reopen => {
+                self.roots_action(action, w, cx)
             }
             Resume => {
                 if let Some(i) = self.selected {
@@ -613,7 +631,7 @@ const STORE: &str = if cfg!(target_os = "linux") {
     "Keychain"
 };
 
-const DISCONNECT: &str = "This removes the pilot connection, saved tabs and views, and the issue trees saved on this computer. The provider token stays valid.";
+const DISCONNECT: &str = "This removes the pilot connection, saved tabs and views, pinned and recent roots, and the issue trees saved on this computer. The provider token stays valid.";
 
 const BG: u32 = 0x141c22;
 const PANEL: u32 = 0x1b262e;
@@ -723,6 +741,7 @@ impl Render for Accounts {
                                 .flex_1()
                                 .truncate(),
                         )
+                        .child(self.roots_menu(cx))
                         .when(!self.book.entries[i].temporary, |d| {
                             d.child(button("save-view", "Save view", NameView, cx))
                         })

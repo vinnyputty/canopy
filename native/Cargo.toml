@@ -12,6 +12,7 @@ capture = ["kit", "gpui-kit/test-support"]
 
 [dependencies]
 markdown = "=1.0.0"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 gpui-kit = { version = "=1.1.0", optional = true }

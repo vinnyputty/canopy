@@ -261,6 +261,16 @@ pub(crate) struct JiraRow {
     pub(crate) links: Vec<JiraLink>,
     #[serde(default, rename = "linksIncomplete")]
     pub(crate) links_incomplete: bool,
+    #[serde(default)]
+    pub(crate) labels: Vec<String>,
+    #[serde(default, rename = "whoId")]
+    pub(crate) who_id: Option<String>,
+    #[serde(default, rename = "statusId")]
+    pub(crate) status_id: Option<String>,
+    #[serde(default, rename = "priorityId")]
+    pub(crate) priority_id: Option<String>,
+    #[serde(default, rename = "priorityRank")]
+    pub(crate) priority_rank: Option<u32>,
 }
 
 pub(crate) fn jira_page(rows: Vec<JiraRow>) -> Check<Page> {
@@ -268,7 +278,9 @@ pub(crate) fn jira_page(rows: Vec<JiraRow>) -> Check<Page> {
 }
 
 pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page> {
-    use crate::model::{Connection, Description, Identity, Issue, Project, Provider};
+    use crate::model::{
+        Connection, Description, Facts, Identity, Issue, Person, Project, Provider,
+    };
     let mut links = Vec::new();
     let mut previews = Vec::new();
     let mut incomplete = false;
@@ -356,9 +368,17 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
                 body: Description::Unavailable,
                 labels: vec![],
                 comments: vec![],
+                facts: Facts::default(),
                 children_unknown: true,
             });
         }
+        let assignees = match row.who_id {
+            Some(id) => Some(vec![Person {
+                id,
+                name: row.who.clone(),
+            }]),
+            None => (row.who == "Unassigned").then(Vec::new),
+        };
         issues.push(Issue {
             id,
             parent,
@@ -382,7 +402,13 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
                 .body
                 .map(Description::Text)
                 .unwrap_or(Description::Unavailable),
-            labels: vec![],
+            labels: row.labels,
+            facts: Facts {
+                assignees,
+                status_id: row.status_id,
+                priority_id: row.priority_id,
+                priority_rank: row.priority_rank,
+            },
             comments: {
                 let mut comments = row.comments;
                 if row.comments_incomplete {

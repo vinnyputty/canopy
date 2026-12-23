@@ -12,6 +12,7 @@ export class Memory {
     this.bytes = 0;
     this.pages = new Map();
     this.comments = new Map();
+    this.priorities = new Map();
   }
   serve(account) {
     const owner = JSON.stringify(account);
@@ -323,7 +324,12 @@ export async function handle(
           ['jira', a.site, key, ...(a.scoped ? ['--scoped'] : [])],
           () => a.email + '\n' + a.token,
           fetch,
-          { single: true, descriptions: true, known: memory.comments },
+          {
+            single: true,
+            descriptions: true,
+            known: memory.comments,
+            priorities: memory.priorities,
+          },
         );
         data = result[0];
       }

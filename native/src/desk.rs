@@ -1,7 +1,13 @@
 pub(crate) mod edit;
+#[cfg(all(test, feature = "pilot"))]
+mod filter_timing;
+pub(crate) mod focus_list;
 #[cfg(feature = "pilot")]
 pub(crate) mod freshness;
 mod help;
+mod narrowing;
+#[cfg(feature = "pilot")]
+pub(crate) use narrowing::arrangement_summary;
 #[cfg(feature = "pilot")]
 pub(crate) mod position;
 mod tasks;
@@ -52,6 +58,13 @@ enum DeskAction {
     Links,
     Filter(Id),
     ResetFilters,
+    Menu(narrowing::Menu),
+    HideDone,
+    SortBy(crate::model::SortBy),
+    SortDescending(bool),
+    /// Something the window around the tree does.
+    #[cfg(feature = "pilot")]
+    Ask(position::Ask),
     Tasks,
     RevealTask(Id),
     Close,
@@ -78,6 +91,16 @@ pub struct Desk {
     graph: bool,
     focus: FocusHandle,
     input: Entity<InputState>,
+    menu: Option<narrowing::Menu>,
+    find_filter: Entity<InputState>,
+    options: focus_list::FocusList,
+    orders: focus_list::FocusList,
+    /// The tabs closed last, newest first.
+    #[cfg(feature = "pilot")]
+    pub(crate) closed: Vec<position::Position>,
+    /// The roots shown last, newest first.
+    #[cfg(feature = "pilot")]
+    pub(crate) recent: Vec<String>,
     _sub: Subscription,
     history: Vec<Snapshot>,
     forward: Vec<Snapshot>,
@@ -190,6 +213,14 @@ impl Desk {
             reveal_node: false,
             focus,
             input,
+            menu: None,
+            find_filter: cx.new(|cx| InputState::new(w, cx).placeholder("Find a filter")),
+            options: focus_list::FocusList::new(cx),
+            orders: focus_list::FocusList::new(cx),
+            #[cfg(feature = "pilot")]
+            closed: vec![],
+            #[cfg(feature = "pilot")]
+            recent: vec![],
             _sub: sub,
             history: vec![],
             forward: vec![],
@@ -314,6 +345,8 @@ impl Desk {
         use DeskAction::*;
         self.trial.switch_root(self.page.root, next.root);
         if matches!(action, CloseTab) {
+            #[cfg(feature = "pilot")]
+            self.remember_closed(&current);
             self.tabs.retain(|&id| id != self.page.root);
             self.saved.remove(&self.page.root);
         } else {
@@ -334,6 +367,8 @@ impl Desk {
         if !self.tabs.contains(&next.root) {
             self.tabs.push(next.root);
         }
+        #[cfg(feature = "pilot")]
+        position::visit(&mut self.recent, next.issue(next.root).key);
     }
 
     fn do_it(&mut self, a: DeskAction, w: &mut Window, cx: &mut Context<Self>) {
@@ -353,6 +388,24 @@ impl Desk {
             self.trial_action(a, w, cx);
             return;
         }
+        match a {
+            Menu(menu) => return self.toggle_menu(Some(menu), w, cx),
+            HideDone => return self.arrange(|a| a.hide_done = !a.hide_done, cx),
+            SortBy(by) => return self.arrange(|a| a.sort.by = by, cx),
+            SortDescending(on) => return self.arrange(|a| a.sort.descending = on, cx),
+            Filter(n) => {
+                let status = self.page.issue(n).status;
+                if !status.is_empty() {
+                    self.toggle_filter(Facet::Status, Choice::Name(status), cx);
+                }
+                self.focus.focus(w, cx);
+                return;
+            }
+            #[cfg(feature = "pilot")]
+            Ask(ask) => return cx.emit(ask),
+            _ => {}
+        }
+        self.menu = None;
         self.cancel_follow();
         #[cfg(feature = "pilot")]
         if let Jump(id) = a
@@ -386,6 +439,9 @@ impl Desk {
         match a {
             TrialSetup | JiraSetup | Connect | CancelTrial | Disconnect => unreachable!(),
             Help | Tasks | Edit(_) => unreachable!(),
+            #[cfg(feature = "pilot")]
+            Ask(_) => unreachable!(),
+            Menu(_) | HideDone | SortBy(_) | SortDescending(_) | Filter(_) => unreachable!(),
             RevealTask(id) => {
                 if !self.page.reveal_task(id) {
                     return;
@@ -396,7 +452,7 @@ impl Desk {
                 reveal = true;
             }
             ResetFilters => {
-                self.page.clear_search();
+                self.page.reset();
                 top = None;
                 reveal = true;
             }
@@ -410,16 +466,6 @@ impl Desk {
                 reveal = true
             }
             Fold(n) => self.page.fold(n),
-            Filter(n) => {
-                let status = self.page.issue(n).status;
-                self.page.search(if self.page.query == status {
-                    String::new()
-                } else {
-                    status
-                });
-                reveal = true;
-                top = None
-            }
             Links => {
                 let previous = self.page.selected;
                 self.page.show_links(!self.page.links);
@@ -465,7 +511,6 @@ impl Desk {
                     | Forward
                     | CloseTab
                     | Jump(_)
-                    | Filter(_)
                     | ResetFilters
                     | RevealTask(_)
                     | Links
@@ -658,7 +703,7 @@ impl Desk {
             .aria_selected(active)
             .when(active, |d| d.aria_active_descendant())
             .when(r.branch, |d| {
-                d.aria_expanded(!self.page.query.is_empty() || !self.page.folded.contains(&n))
+                d.aria_expanded(self.page.is_narrowed() || !self.page.folded.contains(&n))
             })
             .h(px(35.))
             .flex()
@@ -671,7 +716,7 @@ impl Desk {
             .hover(|s| s.bg(rgb(0x243740)))
             .cursor_pointer()
             .on_click(cx.listener(move |s, _, w, cx| s.do_it(DeskAction::Toggle(n), w, cx)));
-        if r.branch && self.page.query.is_empty() {
+        if r.branch && !self.page.is_narrowed() {
             line = line.child(
                 self.btn(
                     ("fold", n),
@@ -825,7 +870,7 @@ impl Desk {
                     .when(selected, |d| d.aria_active_descendant())
                     .when(r.branch, |d| {
                         d.aria_expanded(
-                            !self.page.query.is_empty() || !self.page.folded.contains(&n),
+                            self.page.is_narrowed() || !self.page.folded.contains(&n),
                         )
                     })
                     .absolute()
@@ -968,6 +1013,7 @@ impl Render for Desk {
                         .cleanable(true),
                 ),
             );
+        let strip = self.narrowing_strip(cx);
         let tools = bar()
             .h(px(44.))
             .flex_none()
@@ -993,11 +1039,10 @@ impl Render for Desk {
                     .bg(rgb(if self.graph { EDGE } else { BG })),
             )
             .child(self.btn("next-tasks", "Next tasks", Tasks, TEAL, cx))
-            .when(!self.page.query.is_empty(), |d| {
-                d.child(self.btn("reset-filters", "Reset filters", ResetFilters, SOFT, cx))
-            })
+            .children(self.narrowing_tools(cx))
             .child(div().flex_1())
-            .when(!compact || self.page.query.is_empty(), |d| {
+            // The sample's switch for linked issues needs the room in a small window.
+            .when(strip.is_none() && (!compact || self.trial.is_live()), |d| {
                 d.child(text(
                     if self.trial.is_live() && self.rows.iter().all(|row| row.relation.is_none()) {
                         format!("{} in tree", self.rows.len())
@@ -1070,6 +1115,12 @@ impl Render for Desk {
                         return;
                     }
                 }
+                #[cfg(feature = "pilot")]
+                if let Some(ask) = position::Ask::from_key(&e.keystroke, cx)
+                    && (ask == position::Ask::Reopen || s.focus.is_focused(w))
+                {
+                    return s.do_it(Ask(ask), w, cx);
+                }
                 if k == "/" && s.focus.is_focused(w) {
                     s.cancel_follow();
                     s.input.update(cx, |i, cx| i.focus(w, cx));
@@ -1105,6 +1156,9 @@ impl Render for Desk {
                     ("g", _) => Graph(!s.graph),
                     ("l", _) if !s.trial.is_live() => Links,
                     ("s", Some(_)) => Filter(n),
+                    ("f", _) => Menu(narrowing::Menu::Filters),
+                    ("t", _) => Menu(narrowing::Menu::Sort),
+                    ("d", _) => HideDone,
                     ("o", Some(_)) if s.trial.is_live() && !s.page.query.is_empty() => Jump(n),
                     ("o", Some(_)) => {
                         if s.page.destination(n) != Ok(n) {
@@ -1135,7 +1189,7 @@ impl Render for Desk {
                     ("left", Some(i))
                         if s.rows[i].branch
                             && !s.page.folded.contains(&n)
-                            && s.page.query.is_empty() =>
+                            && !s.page.is_narrowed() =>
                     {
                         Fold(n)
                     }
@@ -1143,7 +1197,7 @@ impl Render for Desk {
                     ("right", Some(i))
                         if s.rows[i].branch
                             && s.page.folded.contains(&n)
-                            && s.page.query.is_empty() =>
+                            && !s.page.is_narrowed() =>
                     {
                         Fold(n)
                     }
@@ -1155,20 +1209,10 @@ impl Render for Desk {
                 s.do_it(a, w, cx)
             }))
             .child(head)
-            .child(tools);
+            .child(tools)
+            .children(strip);
         if self.rows.is_empty() {
-            panel = panel.child(
-                text(
-                    "No matching issues. Clear the search to see the tree.",
-                    SOFT,
-                    14.,
-                )
-                .id("empty-search")
-                .role(Role::Status)
-                .aria_label("No matching issues. Clear the search to see the tree.")
-                .p_6()
-                .flex_1(),
-            )
+            panel = panel.child(self.empty_tree(cx))
         } else if self.graph {
             panel = panel.child(self.graph(w, cx));
             if let Some(n) = self.page.opened {
