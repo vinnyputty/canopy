@@ -3,6 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { readJira, jiraConnection, retryAfterTime } from './jira-tree.mjs';
 
 const MAX_KNOWN_BYTES = 32 * 1024 * 1024;
+/** Both providers count requests by the hour at most. */
+const LONGEST_WAIT_UNTIL = 60 * 60 * 1000;
 
 /** What one process remembers between reads, so an unchanged tree costs little to read again. */
 export class Memory {
@@ -27,11 +29,22 @@ export class Memory {
   }
 }
 
-/** Whether a provider asked for a pause, and until when if it said. */
+/** Whether a provider asked for a pause, and for how many milliseconds if it said. */
 async function requestedPause(provider, response, now) {
   const { status, headers } = response;
-  const retryAt = retryAfterTime(headers.get('retry-after'), now) ?? null;
-  if (provider === 'jira') return status === 429 ? { retryAt } : undefined;
+  // Times are compared with the provider's clock, because this computer's may be wrong.
+  const theirs = Date.parse(headers.get('date'));
+  const from = Number.isFinite(theirs) ? theirs : now;
+  const until = (time) => Math.min(time - from, LONGEST_WAIT_UNTIL);
+  const retryAfter = headers.get('retry-after');
+  const named = retryAfterTime(retryAfter, from);
+  const asked =
+    named === undefined
+      ? null
+      : /^\s*\d/.test(retryAfter)
+        ? named - from
+        : until(named);
+  if (provider === 'jira') return status === 429 ? { wait: asked } : undefined;
   const spent = headers.get('x-ratelimit-remaining') === '0';
   if (status !== 429 && status !== 403) return undefined;
   if (status === 403 && !spent) {
@@ -39,7 +52,7 @@ async function requestedPause(provider, response, now) {
     if (!/rate limit/i.test(String(body?.message ?? ''))) return undefined;
   }
   const reset = Number(headers.get('x-ratelimit-reset')) * 1000;
-  return { retryAt: retryAt ?? (spent && reset > now ? reset : null) };
+  return { wait: asked ?? (spent && reset > from ? until(reset) : null) };
 }
 
 export async function handle(

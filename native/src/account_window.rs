@@ -279,7 +279,7 @@ impl Accounts {
         self.pending = true;
         self.generation += 1;
         let generation = self.generation;
-        let work = cx.background_spawn(async move { job() });
+        let work = cx.background_spawn(async move { crate::live::guarded(job) });
         cx.spawn_in(w, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |s, w, cx| {
@@ -404,8 +404,10 @@ impl Accounts {
             w,
             cx,
             move || {
-                let book = save(book, &profile)?;
-                Ok((book, forget.and_then(|a| trees.disconnect(&a).err())))
+                // An account without its trees only has to load them again. Trees without their
+                // account would stay for good.
+                let trees_left = forget.and_then(|a| trees.disconnect(&a).err());
+                Ok((save(book, &profile)?, trees_left))
             },
             move |s, result, w, cx| match result {
                 Ok((b, trees_left)) => {

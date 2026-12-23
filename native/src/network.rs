@@ -3,26 +3,37 @@
 /// False only when no interface could reach a provider. Being on a network doesn't mean the
 /// provider answers.
 pub fn online() -> bool {
+    interfaces().is_none_or(|all| all.into_iter().any(reaches_out))
+}
+
+type Interface = (libc::c_int, Option<std::net::IpAddr>);
+
+/// The flags and address of each interface, unless the system won't tell.
+fn interfaces() -> Option<Vec<Interface>> {
     let mut list = std::ptr::null_mut();
     // SAFETY: `list` receives a linked list that stays valid until it is freed below.
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
-        return true;
+        return None;
     }
-    let mut found = false;
+    let mut found = vec![];
     let mut next = list;
-    while !next.is_null() && !found {
+    while !next.is_null() {
         // SAFETY: a non-null entry of the list points to an initialized `ifaddrs`.
         let entry = unsafe { &*next };
-        let running = (libc::IFF_UP | libc::IFF_RUNNING) as u32;
-        found = entry.ifa_flags & running == running
-            && entry.ifa_flags & libc::IFF_LOOPBACK as u32 == 0
-            // SAFETY: the address is null or matches the family it names.
-            && unsafe { address(entry.ifa_addr) }.is_some_and(leaves_the_link);
+        // SAFETY: the address is null or matches the family it names.
+        found.push((entry.ifa_flags as _, unsafe { address(entry.ifa_addr) }));
         next = entry.ifa_next;
     }
     // SAFETY: `list` came from `getifaddrs` and is freed once.
     unsafe { libc::freeifaddrs(list) };
-    found
+    Some(found)
+}
+
+fn reaches_out((flags, address): Interface) -> bool {
+    let running = libc::IFF_UP | libc::IFF_RUNNING;
+    flags & running == running
+        && flags & libc::IFF_LOOPBACK == 0
+        && address.is_some_and(leaves_the_link)
 }
 
 /// # Safety
@@ -74,11 +85,26 @@ mod tests {
     }
 
     #[test]
-    fn matches_a_route_to_the_outside() {
-        // Connecting a UDP socket sends nothing. It fails without a route.
-        let routed = std::net::UdpSocket::bind("0.0.0.0:0")
-            .and_then(|socket| socket.connect("192.0.2.1:9"))
-            .is_ok();
-        assert!(online() || !routed);
+    fn only_a_running_interface_with_an_address_reaches_out() {
+        let running = libc::IFF_UP | libc::IFF_RUNNING;
+        let address = "192.168.1.20".parse().ok();
+        for (flags, address, expected) in [
+            (running, address, true),
+            (running, None, false),
+            (running, "fe80::1".parse().ok(), false),
+            (libc::IFF_UP, address, false),
+            (libc::IFF_RUNNING, address, false),
+            (running | libc::IFF_LOOPBACK, address, false),
+        ] {
+            assert_eq!(reaches_out((flags, address)), expected, "{flags:x} {address:?}");
+        }
+    }
+
+    #[test]
+    fn this_computer_lists_its_own_address() {
+        let own = Some(std::net::Ipv4Addr::LOCALHOST.into());
+        let all = interfaces().unwrap();
+        let (flags, _) = all.iter().find(|(_, address)| *address == own).unwrap();
+        assert_ne!(flags & libc::IFF_LOOPBACK, 0);
     }
 }

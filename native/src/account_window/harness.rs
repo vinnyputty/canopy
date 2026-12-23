@@ -178,6 +178,10 @@ pub fn arrange(
         if state == "command" {
             return true;
         }
+        // The other tabs appear when their first read ends.
+        if desk.tree("TEAM-20").is_none() {
+            return false;
+        }
         assert!(desk.show("TEAM-20", &Goal::Issue(key.into()), None, w, cx));
         if ["draft", "save", "slow save"].contains(&state) {
             desk.allow_live_edits(account("alpha"), s.services.edit);

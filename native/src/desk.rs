@@ -84,6 +84,8 @@ pub struct Desk {
     tabs: Vec<Id>,
     notice: Option<&'static str>,
     body_scroll: ScrollHandle,
+    /// Where the open details were scrolled to, while their text is still to be loaded.
+    body_waits: Option<Point<Pixels>>,
     saved: HashMap<Id, Snapshot>,
     list: ListState,
     rows: Vec<Row>,
@@ -160,7 +162,7 @@ impl Desk {
                 s.cancel_follow();
                 s.notice = None;
                 s.page.search(query);
-                s.body_scroll.set_offset(Point::default());
+                s.scroll_body(Point::default());
                 s.refresh(None);
                 s.reveal_selection();
                 s.reveal_node = true;
@@ -194,6 +196,7 @@ impl Desk {
             tabs,
             notice: None,
             body_scroll: ScrollHandle::new(),
+            body_waits: None,
             saved: HashMap::new(),
             list: ListState::new(rows.len(), ListAlignment::Top, px(250.)),
             pan: ScrollHandle::new(),
@@ -226,9 +229,15 @@ impl Desk {
             page: self.page.clone(),
             top: self.list.logical_scroll_top(),
             pan: self.pan.offset(),
-            body: self.body_scroll.offset(),
+            body: self.body_waits.unwrap_or(self.body_scroll.offset()),
             graph: self.graph,
         }
+    }
+    /// Scrolls the open details. If their text isn't there yet, they go to `offset` once it is.
+    fn scroll_body(&mut self, offset: Point<Pixels>) {
+        let opened = self.page.opened.map(|id| self.page.issue(id).body);
+        self.body_waits = matches!(opened, Some(Description::NotSaved)).then_some(offset);
+        self.body_scroll.set_offset(offset);
     }
     fn navigate(&mut self, action: DeskAction) -> Result<ListOffset, &'static str> {
         use DeskAction::*;
@@ -274,7 +283,7 @@ impl Desk {
         self.page = next.page;
         self.graph = next.graph;
         self.pan.set_offset(next.pan);
-        self.body_scroll.set_offset(next.body);
+        self.scroll_body(next.body);
         Ok(top)
     }
 
@@ -398,7 +407,7 @@ impl Desk {
             }
             Close => self.page.opened = None,
             Move(n) => {
-                self.page.selected = n;
+                self.page.choose(n);
                 reveal = true
             }
             Fold(n) => self.page.fold(n),
@@ -441,7 +450,7 @@ impl Desk {
         }
         if opened != self.page.opened && !matches!(a, Tab(_) | Jump(_) | Back | Forward | CloseTab)
         {
-            self.body_scroll.set_offset(Point::default());
+            self.scroll_body(Point::default());
         }
         if self.input.read(cx).value().as_ref() != self.page.query.as_str() {
             self.input
@@ -1187,6 +1196,7 @@ impl Render for Desk {
         }
         let notice = self
             .notice
+            .or(self.page.lost.as_deref())
             .or(self.trial.stale)
             .or_else(|| match self.page.completeness() {
                 Completeness::Complete => None,

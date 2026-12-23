@@ -87,27 +87,30 @@ test('a rate limit says when the provider allows the next read', async () => {
   const now = Date.parse('2026-12-23T10:00:00Z');
   const date = 'Wed, 23 Dec 2026 10:02:00 GMT';
   const reset = String(now / 1000 + 600);
+  // The provider's own clock, when this computer's is behind or ahead.
+  const later = 'Wed, 23 Dec 2026 10:05:00 GMT';
+  const hourEarlier = 'Wed, 23 Dec 2026 09:00:00 GMT';
+  const spent = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset };
   const github = {
     action: 'github',
     account,
     path: '/repos/owner/repo/issues/1',
   };
   const jira = { action: 'jira', account: jiraAccount, key: 'A-1' };
-  for (const [request, status, headers, body, retryAt] of [
-    [github, 429, { 'retry-after': '90' }, {}, now + 90_000],
-    [jira, 429, { 'retry-after': '90' }, {}, now + 90_000],
-    [jira, 429, { 'retry-after': date }, {}, now + 120_000],
+  for (const [request, status, headers, body, wait] of [
+    [github, 429, { 'retry-after': '90' }, {}, 90_000],
+    [jira, 429, { 'retry-after': '90' }, {}, 90_000],
+    [jira, 429, { 'retry-after': '7200' }, {}, 7_200_000],
+    [jira, 429, { 'retry-after': date }, {}, 120_000],
+    [jira, 429, { 'retry-after': date, date: hourEarlier }, {}, 3_600_000],
+    [github, 403, { ...spent, date: later }, {}, 300_000],
+    [github, 403, { ...spent, date: 'soon' }, {}, 600_000],
+    [github, 403, { ...spent, date: hourEarlier }, {}, 3_600_000],
     [jira, 429, {}, {}, null],
     [jira, 429, { 'retry-after': 'soon' }, {}, null],
     [jira, 429, { 'retry-after': '-5' }, {}, null],
     [jira, 429, { 'retry-after': 'Wed, 23 Dec 2020 10:00:00 GMT' }, {}, null],
-    [
-      github,
-      403,
-      { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset },
-      {},
-      now + 600_000,
-    ],
+    [github, 403, spent, {}, 600_000],
     [github, 403, { 'x-ratelimit-remaining': '0' }, {}, null],
     [
       github,
@@ -124,7 +127,7 @@ test('a rate limit says when the provider allows the next read', async () => {
         new Memory(),
         () => now,
       ),
-      { ok: false, error: 'limited', pause: { retryAt } },
+      { ok: false, error: 'limited', pause: { wait } },
       JSON.stringify([request.action, status, headers]),
     );
   }
@@ -223,7 +226,7 @@ test('a Jira limit during comments keeps the tree and stops asking', async () =>
     return response({}, 429, { 'retry-after': 'soon' });
   });
   assert.equal(asked, 1);
-  assert.deepEqual(result.pause, { retryAt: null });
+  assert.deepEqual(result.pause, { wait: null });
   assert.deepEqual(
     result.data.map((i) => [i.comments.length, i.commentsIncomplete]),
     [

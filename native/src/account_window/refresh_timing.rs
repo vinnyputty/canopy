@@ -16,9 +16,16 @@ use std::{
 static ANSWERS_IN: AtomicU64 = AtomicU64::new(0);
 /// A different number renames one issue.
 static TITLE: AtomicU64 = AtomicU64::new(0);
+/// How long the description of each root is.
+static DESCRIBED: AtomicU64 = AtomicU64::new(0);
 
 fn page(project: &str, account: &Account) -> Page {
-    let first = if project == "TEAM" { 0 } else { 10_000 };
+    let first = match project.strip_prefix('P') {
+        Some(tab) => 10_000 * (tab.parse::<usize>().unwrap() + 2),
+        None if project == "TEAM" => 0,
+        None => 10_000,
+    };
+    let body = "A long line of text. ".repeat(DESCRIBED.load(Relaxed) as usize / 21);
     let rows = (1..=1000).map(|n| {
         let version = if n == 500 { TITLE.load(Relaxed) } else { 0 };
         serde_json::json!({
@@ -27,7 +34,7 @@ fn page(project: &str, account: &Account) -> Page {
             "parent": (n > 1).then(|| format!("{project}-{}", (n - 2) / 10 + 1)),
             "title": format!("Investigate queue saturation in region {n} {version}"),
             "status": "Active", "done": false, "who": "Sam", "priority": "High",
-            "body": null,
+            "body": (n == 1).then_some(&body),
         })
     });
     let rows = serde_json::from_value(rows.collect()).unwrap();
@@ -58,7 +65,7 @@ fn open(account: &Account, root: &str) -> Check<Tree> {
 fn report(name: &str, mut times: Vec<f64>) {
     times.sort_by(f64::total_cmp);
     println!(
-        "{name:<34} {:>7.1} ms  ({:.1}–{:.1}, {} runs)",
+        "{name:<34} {:>7.2} ms  ({:.2}–{:.2}, {} runs)",
         times[times.len() / 2],
         times[0],
         times[times.len() - 1],
@@ -78,6 +85,27 @@ fn draw(v: &mut VisualTestContext) {
         w.refresh();
         w.draw(cx).clear(cx);
     });
+}
+
+/// What the window does every second while nothing is due.
+#[gpui_kit::test]
+#[ignore = "Takes real time. Run it alone"]
+fn tick_timing(cx: &mut TestAppContext) {
+    use super::harness::App;
+    DESCRIBED.store(30_000, Relaxed);
+    let mut app = App::new(cx);
+    let roots: Vec<_> = (0..20).map(|tab| format!("P{tab}-1")).collect();
+    let tabs = roots.iter().map(|root| Position::filtered(root.clone(), String::new()));
+    let saved = Workspace::sample(tabs.collect(), &[]);
+    app.update(|s, w, cx| {
+        s.services = Services { open, connect, ..s.services };
+        s.store.put(&account("alpha"), Some(saved)).unwrap();
+        s.act(Action::Resume, w, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(app.roots(), roots);
+    let times = (0..200).map(|_| milliseconds(|| app.update(|s, w, cx| s.tick(w, cx))));
+    report("a second in which nothing is due", times.collect());
 }
 
 #[gpui_kit::test]

@@ -57,6 +57,9 @@ pub(super) struct Trial {
     /// Kept by the window, by root.
     #[cfg(feature = "pilot")]
     pub(super) freshness: HashMap<Id, freshness::Freshness>,
+    /// The notice about a refresh the person asked for.
+    #[cfg(feature = "pilot")]
+    pub(super) announced: Option<&'static str>,
 }
 
 impl Trial {
@@ -191,7 +194,7 @@ impl Desk {
         self.page = snapshot.page;
         self.graph = snapshot.graph;
         self.pan.set_offset(snapshot.pan);
-        self.body_scroll.set_offset(snapshot.body);
+        self.scroll_body(snapshot.body);
         self.reveal_node = false;
         self.refresh(Some(snapshot.top));
         self.input.update(cx, |input, cx| {
@@ -394,6 +397,10 @@ impl Desk {
             }
             self.trial.stale = None;
             self.apply_trial_page(&page);
+            if self.page.lost.is_some() {
+                self.notice = None;
+                return;
+            }
             self.notice = Some(if self.trial.is_live() {
                 "Live tree refreshed"
             } else if self.trial.jira {
@@ -461,7 +468,7 @@ impl Desk {
         &self,
         compact: bool,
         hint: &str,
-        notice: Option<&'static str>,
+        notice: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         use DeskAction::*;

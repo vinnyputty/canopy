@@ -281,21 +281,20 @@ fn title_guards_refuse_before_transport() {
 }
 
 fn at(seconds: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
 }
 
 #[test]
 fn a_provider_pause_stops_requests_for_that_account_only() {
     let now: fn() -> SystemTime = || at(0);
-    let milliseconds = 1_800_000_090_000_u64;
     for (response, until) in [
-        (json!({"ok": false, "error": "limited", "pause": {"retryAt": milliseconds}}), 90),
-        (json!({"ok": true, "data": 1, "pause": {"retryAt": milliseconds}}), 90),
+        (json!({"ok": false, "error": "limited", "pause": {"wait": 90_000}}), 90),
+        (json!({"ok": true, "data": 1, "pause": {"wait": 90_000}}), 90),
         // Without a usable time from the provider the app picks its own.
-        (json!({"ok": false, "error": "limited", "pause": {"retryAt": null}}), 30),
-        (json!({"ok": false, "error": "limited", "pause": {"retryAt": "soon"}}), 30),
-        (json!({"ok": false, "error": "limited", "pause": {"retryAt": -5}}), 30),
-        (json!({"ok": false, "error": "limited", "pause": {"retryAt": 1e300}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"wait": null}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"wait": "soon"}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"wait": -5}}), 30),
+        (json!({"ok": false, "error": "limited", "pause": {"wait": 1e300}}), 30),
     ] {
         let limit = Limit::default();
         let data = request(&limit, now, &json!({}), |_| Ok(response.clone()));
@@ -331,7 +330,7 @@ fn an_expired_sign_in_is_remembered_until_an_answer_arrives() {
 fn a_title_is_not_sent_during_a_pause() {
     let account = github("one", "owner", false);
     let issue = title_issue();
-    let paused = json!({"ok": false, "error": "unknown", "pause": {"retryAt": null}});
+    let paused = json!({"ok": false, "error": "unknown", "pause": {"wait": null}});
     let sent = account.edit_with(&issue, "Old", "New", false, |_| Ok(paused));
     assert_eq!(sent, Err(Problem::Unknown));
     assert!(account.limit.until(SystemTime::now()).is_some());

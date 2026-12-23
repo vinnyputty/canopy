@@ -401,6 +401,14 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
     )
 }
 
+/// What a defect in the app itself looks like to the person.
+pub(crate) const BROKE: &str = "Something went wrong inside Canopy.";
+
+/// Runs `job`, and turns a panic into an error, so that whoever waits for the result still gets one.
+pub(crate) fn guarded<T>(job: impl FnOnce() -> Check<T>) -> Check<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or(Err(BROKE))
+}
+
 // Account identifiers and project names outlive every snapshot and history entry in this process.
 pub(crate) fn intern_name(value: &str) -> &'static str {
     use std::sync::{LazyLock, Mutex};

@@ -56,16 +56,16 @@ impl Desk {
     }
     pub(crate) fn roots(&self) -> Vec<String> {
         let pages = self.tabs.iter().filter_map(|id| self.root_page(*id));
-        pages.map(|page| page.issue(page.root).key).collect()
+        pages.map(|page| page.root_key().to_owned()).collect()
     }
-    pub(crate) fn active_root(&self) -> String {
-        self.page.issue(self.page.root).key
+    pub(crate) fn active_root(&self) -> &str {
+        self.page.root_key()
     }
     pub(crate) fn tree(&self, root: &str) -> Option<&Page> {
         self.tabs
             .iter()
             .filter_map(|id| self.root_page(*id))
-            .find(|page| page.issue(page.root).key.eq_ignore_ascii_case(root))
+            .find(|page| page.root_key().eq_ignore_ascii_case(root))
     }
 
     pub(crate) fn show_freshness(
@@ -83,18 +83,32 @@ impl Desk {
         }
     }
 
-    /// Says how a refresh the person asked for went.
-    pub(crate) fn announce(&mut self, message: &'static str, cx: &mut Context<Self>) {
-        self.notice = Some(message);
+    /// Says how a refresh of `root` that the person asked for went, if they are still looking at it.
+    pub(crate) fn announce(&mut self, root: &str, message: &'static str, cx: &mut Context<Self>) {
+        if !self.active_root().eq_ignore_ascii_case(root)
+            || ([CHANGED, UNCHANGED].contains(&message) && self.page.lost.is_some())
+        {
+            return;
+        }
+        (self.notice, self.trial.announced) = (Some(message), Some(message));
         cx.notify();
+    }
+
+    /// Takes back what was announced about `root` after another read of it, except
+    /// what is still true.
+    pub(crate) fn retract(&mut self, root: &str, still_true: &[&str], cx: &mut Context<Self>) {
+        if self.active_root().eq_ignore_ascii_case(root)
+            && self.notice == self.trial.announced
+            && self.notice.is_some_and(|said| !still_true.contains(&said))
+        {
+            self.notice = None;
+            cx.notify();
+        }
     }
 
     /// Replaces the data of every view of this root. Selection, folds, search, scroll, focus, open
     /// details and history stay as they are.
     pub(crate) fn receive(&mut self, fresh: &Page, cx: &mut Context<Self>) {
-        if matches!(self.notice, Some(UNCHANGED | CHANGED | FAILED)) {
-            self.notice = None;
-        }
         for view in self
             .history
             .iter_mut()
@@ -117,7 +131,9 @@ impl Desk {
             let before = self.graph.then(|| graph_rows(&self.rows).0);
             let top = keep_place(&mut self.page, fresh, self.list.logical_scroll_top());
             if opened && self.page.opened.is_none() {
-                self.body_scroll.set_offset(Point::default());
+                self.scroll_body(Point::default());
+            } else if let Some(offset) = self.body_waits {
+                self.scroll_body(offset);
             }
             self.refresh(Some(top));
             if let Some(before) = before {
@@ -147,6 +163,15 @@ impl Desk {
         self.tabs.insert(ix, page.root);
         self.saved.insert(page.root, position.apply(page));
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn go_back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.do_it(DeskAction::Back, w, cx);
+    }
+    #[cfg(test)]
+    pub(crate) fn body_offset(&self) -> f32 {
+        self.body_scroll.offset().y.into()
     }
 
     pub(super) fn freshness_strip(&self) -> Option<Stateful<Div>> {

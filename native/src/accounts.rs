@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
@@ -91,10 +91,9 @@ impl Credentials {
 /// Notes what the provider's answer says about when this account may be used again.
 fn note(limit: &Limit, sent: SystemTime, now: SystemTime, response: &Value) {
     if let Some(pause) = response.get("pause") {
-        let retry_at = pause["retryAt"].as_f64().and_then(|milliseconds| {
-            UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(milliseconds / 1000.).ok()?)
-        });
-        limit.refused(now, retry_at);
+        let wait = pause["wait"].as_f64();
+        let wait = wait.and_then(|ms| Duration::try_from_secs_f64(ms / 1000.).ok());
+        limit.refused(now, wait);
     } else if response["ok"] == true {
         limit.answered(sent);
     }

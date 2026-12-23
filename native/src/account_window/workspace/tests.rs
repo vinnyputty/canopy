@@ -315,6 +315,7 @@ fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
     let found = super::tasks(
         vec![(0, a.clone(), vec!["offline".into(), "other".into()])],
         &source,
+        std::time::SystemTime::UNIX_EPOCH,
     );
     assert!(found.unavailable && !found.old);
     assert!(!found.tasks.is_empty());

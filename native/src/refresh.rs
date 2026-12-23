@@ -68,7 +68,7 @@ impl Schedule {
                 }
             }
             // The computer's clock was moved back.
-            if entry.due > now + LONGEST || entry.loaded.is_some_and(|at| at > now) {
+            if entry.due > now + entry.interval || entry.loaded.is_some_and(|at| at > now) {
                 entry.due = now;
                 entry.loaded = None;
             }
@@ -207,13 +207,15 @@ mod tests {
 
     #[test]
     fn a_clock_moved_back_does_not_stop_reads() {
-        let mut schedule = Schedule::default();
-        schedule.sync([("A", None)], Some("A"), at(500_000));
-        schedule.finish("A", at(500_000), true);
-        for earlier in [499_990, 0] {
-            schedule.sync([("A", None)], Some("A"), at(earlier));
-            assert_eq!(schedule.next(at(earlier)).as_deref(), Some("a"));
-            schedule.finish("A", at(earlier), true);
+        for worked in [true, false] {
+            let mut schedule = Schedule::default();
+            schedule.sync([("A", None)], Some("A"), at(500_000));
+            schedule.finish("A", at(500_000), worked);
+            for earlier in [499_990, 0] {
+                schedule.sync([("A", None)], Some("A"), at(earlier));
+                assert_eq!(schedule.next(at(earlier)).as_deref(), Some("a"));
+                schedule.finish("A", at(earlier), worked);
+            }
         }
     }
 }

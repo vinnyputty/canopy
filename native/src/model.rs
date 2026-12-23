@@ -290,8 +290,17 @@ pub struct Page {
     pub folded: BTreeSet<Id>,
     pub query: String,
     pub links: bool,
+    /// What happened to the issue that was selected, if newer data took it away. `selected` only
+    /// stands in for it until the person chooses another one.
+    pub lost: Option<String>,
     data: Arc<Data>,
 }
+/// Says that the issue `key` can't stay selected.
+pub fn lost(key: &str, hidden: bool) -> String {
+    let place = if hidden { "now hidden" } else { "no longer in this tree" };
+    format!("{key} is {place}. Choose another issue.")
+}
+
 impl Page {
     pub fn new(n: Id) -> Self {
         let links = [
@@ -385,6 +394,7 @@ impl Page {
             folded: BTreeSet::new(),
             query: String::new(),
             links: true,
+            lost: None,
             data: Arc::new(data),
         })
     }
@@ -619,12 +629,16 @@ impl Page {
 
     pub fn refresh_from(&mut self, fresh: &Self) {
         let remap = |id| self.moved(id, fresh);
-        let selected = remap(self.selected).unwrap_or(self.root);
+        let (found, key) = (remap(self.selected), self.issue(self.selected).key);
+        let selected = found.unwrap_or(self.root);
         let opened = self.opened.and_then(remap);
         let folded = self.folded.iter().copied().filter_map(remap).collect();
         (self.selected, self.opened, self.folded) = (selected, opened, folded);
         self.data = fresh.data.clone();
         self.reconcile();
+        if self.lost.is_none() && found != Some(self.selected) {
+            self.lost = Some(lost(&key, found.is_some()));
+        }
     }
 
     /// Like `refresh_from`, and returns where row `top` is now. If its issue is gone, that is the
@@ -660,6 +674,10 @@ impl Page {
             .get(target)
             .copied()
             .ok_or("Linked issue unavailable")
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn root_key(&self) -> &str {
+        &self.data.issues[&self.root].key
     }
     pub fn issue(&self, n: Id) -> Issue {
         if let Ok(id) = self.destination(n) {
@@ -706,6 +724,7 @@ impl Page {
             folded: BTreeSet::new(),
             query: String::new(),
             links: self.links,
+            lost: None,
             data: self.data.clone(),
         })
     }
@@ -750,7 +769,7 @@ impl Page {
             self.folded.remove(&parent);
         }
         self.query.clear();
-        self.selected = id;
+        self.choose(id);
         self.opened = Some(id);
         true
     }
@@ -841,8 +860,13 @@ impl Page {
         }
         out
     }
-    pub fn toggle(&mut self, n: Id) {
+    /// Selects the issue the person asked for.
+    pub fn choose(&mut self, n: Id) {
         self.selected = n;
+        self.lost = None;
+    }
+    pub fn toggle(&mut self, n: Id) {
+        self.choose(n);
         self.opened = if self.opened == Some(n) {
             None
         } else {
@@ -856,7 +880,7 @@ impl Page {
         if !self.folded.remove(&n) {
             self.folded.insert(n);
         }
-        self.selected = n;
+        self.choose(n);
         self.reconcile();
     }
     pub fn reconcile(&mut self) {
@@ -874,6 +898,7 @@ impl Page {
     pub fn search(&mut self, q: String) {
         self.query = q;
         self.opened = None;
+        self.lost = None;
         let query = self.query.trim().to_lowercase();
         self.selected = self
             .rows_for(&query)

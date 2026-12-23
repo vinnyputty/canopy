@@ -214,24 +214,38 @@ impl Accounts {
         let fits = move |page: &Page| sought.is_in(page);
         let current = self.tree.clone().filter(|_| self.selected == Some(i));
         if let Some(tree) = current {
-            if tree.read(cx).has_root(&root) {
-                return Some(tree.update(cx, |t, cx| t.show(&root, &goal, None, w, cx)));
+            let open = tree.read(cx).tree(&root).cloned();
+            if open.is_some() && tree.update(cx, |t, cx| t.show(&root, &goal, None, w, cx)) {
+                return Some(true);
             }
-            let read = root.clone();
+            let (read, saves) = (root.clone(), tree.read(cx).saves());
             self.run(
                 w,
                 cx,
-                move || source.find(&account, &read, fits),
+                // The open tree may be from before the issue was there.
+                move || match &open {
+                    Some(open) => source.reread(&account, open),
+                    None => source.find(&account, &read, fits),
+                },
                 move |s, result, w, cx| {
                     if s.postponed(cx) {
                         return;
                     }
+                    // The answer may be older than a title that was just saved.
+                    if tree.read(cx).saves() != saves {
+                        s.commands.postpone();
+                        return;
+                    }
                     let found = s.tree.as_ref() == Some(&tree)
                         && result.is_ok_and(|opened| {
+                            let page = opened.page;
+                            if opened.saved.is_none() {
+                                s.accept(&tree, &root.to_ascii_lowercase(), &page, true, cx);
+                            }
                             if let (Some(r), Some(saved)) = (&mut s.refreshing, opened.saved) {
                                 r.expect_saved(&root, saved);
                             }
-                            tree.update(cx, |t, cx| t.show(&root, &goal, Some(opened.page), w, cx))
+                            tree.update(cx, |t, cx| t.show(&root, &goal, Some(page), w, cx))
                         });
                     s.opened(found, cx);
                 },

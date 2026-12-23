@@ -240,6 +240,12 @@ impl Source {
             session: None,
         })
     }
+    /// What the provider has now, for a tree that is open already.
+    pub(super) fn reread(&self, a: &Account, open: &Page) -> Check<Opened> {
+        let mut opened = self.read(a, open.root_key())?;
+        opened.page = opened.page.keeping_unread_links(open)?;
+        Ok(opened)
+    }
     /// The saved tree if there is one that `fits`, and what the provider has otherwise.
     pub(super) fn find(
         &self,
@@ -261,12 +267,20 @@ struct Found {
     old: bool,
 }
 
-fn tasks(roots: Vec<(usize, Account, Vec<String>)>, source: &Source) -> Found {
+fn tasks(roots: Vec<(usize, Account, Vec<String>)>, source: &Source, now: SystemTime) -> Found {
     let mut found = Found::default();
     for (account, a, keys) in roots {
+        let permit = source.trees.permit(&a);
         for root in keys {
             let page = match source.read(&a, &root) {
-                Ok(opened) => opened.page,
+                Ok(opened) => {
+                    if let Some(permit) = &permit
+                        && opened.page.completeness() == crate::model::Completeness::Complete
+                    {
+                        let _ = source.trees.put(permit, &opened.page, now, true);
+                    }
+                    opened.page
+                }
                 Err(_) => match source.saved(&a, &root) {
                     Some(opened) => {
                         found.old = true;
@@ -530,9 +544,8 @@ impl Accounts {
             s.drive(w, cx);
         })
         .detach();
-        let permit = self.trees.permit(&account);
         let mut refreshing =
-            refreshing::Refreshing::new(&tree, account, loaded.session, permit, w, cx);
+            refreshing::Refreshing::new(&tree, account, loaded.session, &self.trees, w, cx);
         for (root, loaded) in saved {
             refreshing.expect_saved(&root, loaded);
         }
@@ -644,10 +657,10 @@ impl Accounts {
                 roots.push((i, a.clone(), keys))
             }
         }
-        let source = self.source();
+        let (source, now) = (self.source(), self.now(cx));
         self.screen = Screen::Tasks;
         self.focus.focus(w, cx);
-        self.run(w, cx, move || Ok(tasks(roots, &source)), |s, result, _, _| {
+        self.run(w, cx, move || Ok(tasks(roots, &source, now)), |s, result, _, _| {
             if let Ok(found) = result {
                 s.task_selected = s.tasks.get(s.task_selected)
                     .and_then(|old| found.tasks.iter().position(|t| t.account == old.account && t.root == old.root && t.key == old.key))

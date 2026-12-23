@@ -125,7 +125,14 @@ impl Position {
                 page.reveal(*id);
             }
         }
-        if !page.rows().iter().any(|r| r.id == page.selected) {
+        let visible = page.rows().iter().any(|r| r.id == page.selected);
+        if let Some(was) = self.selected.as_ref().filter(|_| !task_requested) {
+            let exists = resolve(was).is_some();
+            if !exists || !visible {
+                page.lost = Some(crate::model::lost(&was.key, exists));
+            }
+        }
+        if !visible {
             page.selected = page.rows().first().map_or(page.root, |r| r.id);
         }
         let top_id = if task_requested {
@@ -186,7 +193,7 @@ impl Goal {
         if !page.rows().iter().any(|row| row.id == id) {
             page.query.clear();
         }
-        page.selected = id;
+        page.choose(id);
         true
     }
 }
@@ -295,7 +302,7 @@ impl Desk {
         self.page = current.page;
         self.graph = current.graph;
         self.pan.set_offset(current.pan);
-        self.body_scroll.set_offset(current.body);
+        self.scroll_body(current.body);
         self.input
             .update(cx, |s, cx| s.set_value(self.page.query.clone(), w, cx));
         self.refresh(Some(current.top));

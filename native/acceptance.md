@@ -142,19 +142,19 @@ We opened the standalone app at the same path on macOS arm64, upgraded from buil
 
 The offscreen keyboard check uses 200 tasks in a 640 × 380 window. It checks selection and scrolling at both ends, page navigation and Escape. The two-account test reorders the list before refresh and opens the retained selection with Enter.
 
-### Automatic refresh and saved trees
-
-These checks use fake accounts, a fake clock and disposable folders. They cover when each tree updates, request limits on one of two accounts, an expired sign-in, lost and restored connections, and answers that arrive late or incomplete. They check that your place survives issues being added, removed, moved and renamed, and that updates wait for an open edit or a save. For saved trees they cover resuming offline, damaged and oversized files, size limits, file permissions, and Disconnect.
-
-- [ ] Leave a live GitHub tree and a live Jira tree open for an hour. Check that both stay current without reaching a request limit.
-- [ ] Turn Wi-Fi off and on with a live tree open. Check the messages and that the tree updates when the network returns.
-- [ ] With VoiceOver on, check that an update with no changes says nothing.
-
 For GitHub, a temporary in-memory pilot account used a fine-grained token for this repository. The pilot account code appended ` [test]` to the title of Canopy #159 and immediately restored the original. Both saves passed readback. A fresh tree read and a separate comparison of the original and final title hashes confirmed restoration. This exercised the provider path outside the window.
 
 In the standalone app, End scrolled the last of 16 Jira tasks into view. Page Up, Page Down, Home and both arrow keys moved the selection. Enter opened the intended child from a row that had started offscreen. The check used the keyboard. Direct accessibility activation of an offscreen row remains unverified.
 
 We enabled edits for the saved Jira account in the pilot window, appended ` [test]` to the approved root’s summary and saved. The provider readback confirmed the temporary value. We reopened the editor, removed the suffix, saved again and verified that the editor showed the original summary. A refresh kept the root selected. Both providers may retain edit history and notifications.
+
+### Automatic refresh and saved trees
+
+These checks use fake accounts, a fake clock and disposable folders. They cover when each tree updates, request limits on one of two accounts, an expired sign-in, lost and restored connections, and answers that arrive late or incomplete. They check that your place survives issues being added, removed, moved and renamed, that updates wait for an open edit or a save, and that editing is off while a save would fail. For saved trees they cover resuming offline, damaged and oversized files, size limits, file permissions, and Disconnect.
+
+- [ ] Leave a live GitHub tree and a live Jira tree open for an hour. Check that both stay current without reaching a request limit.
+- [ ] Turn Wi-Fi off and on with a live tree open. Check the messages and that the tree updates when the network returns.
+- [ ] With VoiceOver on, check that an update with no changes says nothing.
 
 ### Live account persistence
 

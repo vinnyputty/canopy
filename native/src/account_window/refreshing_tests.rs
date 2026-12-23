@@ -2,11 +2,18 @@ use crate::{
     account_window::{
         Account, Action,
         also,
-        harness::{ANSWER, App, ONLINE, OPENED, REPLY, account, clock, issue, view},
+        harness::{
+            ANSWER, App, ONLINE, OPENED, REPLY, WRITTEN, account, clock, issue, open, view,
+        },
+        refreshing::CLOSED,
         workspace::{Store, Workspace},
     },
     accounts::{EXPIRED, OFFLINE},
-    desk::position::{Goal, Position},
+    desk::{
+        edit::Problem,
+        position::{Goal, Position},
+    },
+    limits::Limit,
     live::Check,
 };
 use gpui_kit::TestAppContext;
@@ -68,6 +75,9 @@ impl App {
         self.act(Action::Cancel);
         self.v.run_until_parked();
         OPENED.take();
+    }
+    fn limit(&mut self) -> Limit {
+        self.update(|s, _, _| s.refreshing.as_ref().unwrap().account.limit.clone())
     }
     fn resume(&mut self) -> String {
         self.act(Action::Resume);
@@ -169,7 +179,7 @@ fn a_limited_account_waits_and_another_does_not(cx: &mut TestAppContext) {
         if account.id != "id-alpha" {
             return Ok(());
         }
-        account.limit.refused(clock(), Some(clock() + seconds(200)));
+        account.limit.refused(clock(), Some(seconds(200)));
         Err("Read limit reached. Try again later.")
     });
     assert_eq!(app.reads(200), [(30, "TEAM-10".into())]);
@@ -205,7 +215,7 @@ fn the_tree_on_screen_is_first_after_a_pause(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.pass(59);
     answer(|account, _, _| {
-        account.limit.refused(clock(), Some(clock() + seconds(10)));
+        account.limit.refused(clock(), Some(seconds(10)));
         Err("Read limit reached. Try again later.")
     });
     assert_eq!(app.reads(1), [(1, "TEAM-10".into())]);
@@ -315,9 +325,10 @@ fn an_answer_goes_to_its_own_tab(cx: &mut TestAppContext) {
     let shown = app.shown();
     assert_eq!(app.place().unwrap().0, "TEAM-20");
     assert_eq!(app.title("TEAM-10"), "Quay");
-    // Opening the tab made its own tree due as well.
-    assert_eq!(OPENED.take()[0], "TEAM-10");
-    assert!(shown.contains("Harbor") || app.title("TEAM-20") == "Quay");
+    // So does the news about it.
+    assert!(!shown.contains("Updated with changes.") && !shown.contains("Up to date."));
+    assert_eq!(OPENED.take(), ["TEAM-10"]);
+    assert_eq!(app.title("TEAM-20"), "Harbor");
 }
 
 #[gpui_kit::test]
@@ -391,7 +402,44 @@ fn the_reader_stays_where_they_were(cx: &mut TestAppContext) {
         Ok(())
     });
     app.pass(30);
-    assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-20".into())));
+    // The root only stands in for it until the reader chooses.
+    let lost = "TEAM-22 is no longer in this tree. Choose another issue.";
+    let shown = app.shown();
+    assert!(shown.contains(lost) && !shown.contains("Enable edits"));
+    app.v.simulate_keystrokes("e");
+    assert!(!app.desk(|desk, _, _| desk.editing()));
+    // It is still said after a tab switch and another update.
+    app.v.simulate_keystrokes("cmd-1");
+    assert!(!app.shown().contains(lost));
+    app.v.simulate_keystrokes("cmd-2 cmd-r");
+    assert!(app.shown().contains(lost));
+    app.v.simulate_keystrokes("down");
+    assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-21".into())));
+    let shown = app.shown();
+    assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
+    app.v.simulate_keystrokes("e");
+    assert!(app.desk(|desk, _, _| desk.editing()));
+}
+
+#[gpui_kit::test]
+fn an_issue_that_no_longer_matches_the_search_is_not_replaced(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.desk(|desk, w, cx| {
+        desk.show("TEAM-10", &Goal::Issue("TEAM-11".into()), None, w, cx);
+    });
+    assert!(app.shown().contains("Enable edits"));
+    answer(|_, _, rows| {
+        rows[1]["title"] = json!("Lighthouse");
+        Ok(())
+    });
+    app.v.simulate_keystrokes("cmd-r");
+    let shown = app.shown();
+    assert!(shown.contains("TEAM-11 is now hidden. Choose another issue."));
+    assert!(!shown.contains("Enable edits") && !shown.contains("Updated with changes."));
+    app.v.simulate_keystrokes("/ secondary-a");
+    app.v.simulate_input("lighthouse");
+    let shown = app.shown();
+    assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
 }
 
 #[gpui_kit::test]
@@ -522,7 +570,15 @@ fn a_missing_root_leaves_other_warnings_alone(cx: &mut TestAppContext) {
     let reason = "Canopy can't reach Jira and will keep trying.";
     assert_eq!(app.problem(), format!("{other} TEAM-10 couldn't be opened. {reason}"));
     answer(|_, _, _| Ok(()));
-    app.pass(120);
+    // The next action clears every message, but the root is still missing.
+    app.act(Action::CancelView);
+    assert_eq!(app.problem(), "");
+    fail(OFFLINE);
+    app.pass(30);
+    assert_eq!(app.problem(), format!("TEAM-10 couldn't be opened. {reason}"));
+    app.update(|s, _, _| s.problem = also(s.problem, other));
+    answer(|_, _, _| Ok(()));
+    app.pass(240);
     assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
     assert_eq!(app.problem(), other);
 }
@@ -583,14 +639,425 @@ fn a_command_uses_a_saved_tree_only_if_it_has_the_issue(cx: &mut TestAppContext)
         desk.show("TEAM-10", &Goal::Issue("TEAM-10".into()), None, w, cx);
     });
     fail(OFFLINE);
+    app.desk(|desk, w, cx| {
+        desk.show("TEAM-30", &Goal::Issue("TEAM-30".into()), None, w, cx);
+    });
+    app.v.simulate_keystrokes("cmd-w");
     let kept = app.roots();
+    assert_eq!(kept.len(), 2);
     app.update(|s, _, _| {
         let trees = s.trees.clone();
         assert!(trees.get(&account("alpha"), "TEAM-30").is_some());
     });
     app.command(&issue("alpha", "TEAM-30", "TEAM-32"));
     assert_eq!(app.place(), Some(("TEAM-30".into(), "TEAM-32".into())));
-    assert!(app.roots().len() >= kept.len());
+    let added: Vec<_> = kept.into_iter().chain(["TEAM-30".into()]).collect();
+    assert_eq!(app.roots(), added);
+    assert!(app.shown().contains("Canopy can't reach Jira."));
+    assert!(!app.shown().contains("Enable edits"));
+}
+
+#[gpui_kit::test]
+fn a_command_reads_an_open_tree_again_before_it_gives_up(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    answer(|_, _, rows| {
+        let mut added = rows[1].clone();
+        (added["id"], added["key"]) = (json!("29"), json!("TEAM-29"));
+        rows.push(added);
+        Ok(())
+    });
+    // This read began earlier, so what it finds must not replace what the command finds.
+    app.pass(29);
+    OPENED.take();
+    assert_eq!(app.command(&issue("alpha", "TEAM-20", "TEAM-29")), "shown");
+    assert_eq!(OPENED.take(), ["TEAM-20"]);
+    assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-29".into())));
+    assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
+    let shown = app.shown();
+    assert!(shown.contains("Updated just now") && app.problem().is_empty());
+    let (saved, _) = app
+        .update(|s, _, _| s.trees.clone())
+        .get(&account("alpha"), "TEAM-20")
+        .unwrap();
+    assert!(Goal::Issue("TEAM-29".into()).is_in(&saved));
+    // Links that this read misses are still known.
+    answer(|_, _, rows| {
+        rows[1]["links"] = json!([{"id": "900", "key": "FAR-1", "title": "Elsewhere",
+            "label": "blocks", "direction": "outward", "done": false}]);
+        Ok(())
+    });
+    app.v.simulate_keystrokes("cmd-r");
+    assert!(app.shown().contains("FAR-1"));
+    answer(|_, _, rows| {
+        rows[1]["linksIncomplete"] = json!(true);
+        rows[2]["key"] = json!("TEAM-27");
+        Ok(())
+    });
+    app.command(&issue("alpha", "TEAM-20", "TEAM-27"));
+    assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-27".into())));
+    assert!(app.shown().contains("FAR-1"));
+    app.v.simulate_keystrokes("down up");
+    OPENED.take();
+    // It really isn't there.
+    app.command(&issue("alpha", "TEAM-20", "TEAM-28"));
+    assert_eq!(OPENED.take(), ["TEAM-20"]);
+    assert_eq!(app.place().unwrap().0, "TEAM-20");
+    assert!(!app.problem().is_empty());
+    // An issue that is there needs no read.
+    app.command(&issue("alpha", "TEAM-20", "TEAM-21"));
+    assert_eq!(OPENED.take(), Vec::<String>::new());
+    assert_eq!(app.problem(), "");
+}
+
+#[gpui_kit::test]
+fn an_answer_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.ask();
+    app.update(|s, _, cx| {
+        let tree = s.tree.clone().unwrap();
+        let mut newer = tree.read(cx).tree("TEAM-10").unwrap().clone();
+        newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
+        s.accept(&tree, "team-10", &newer, true, cx);
+    });
+    app.v.run_until_parked();
+    // The older answer was dropped, so it took another read to answer the person.
+    assert_eq!(OPENED.take(), ["TEAM-10", "TEAM-10"]);
+}
+
+/// Closes the tab of `TEAM-20` and brings it back with `then` in between.
+fn reopen(app: &mut App, then: impl FnOnce(&mut App)) {
+    app.v.simulate_keystrokes("cmd-2 cmd-w");
+    assert_eq!(app.roots(), ["TEAM-10"]);
+    then(app);
+    app.v.simulate_keystrokes("cmd-[");
+    assert_eq!(app.place().unwrap().0, "TEAM-20");
+}
+
+#[gpui_kit::test]
+fn a_closed_tab_comes_back_with_its_age(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let saved = |app: &mut App| {
+        let trees = app.update(|s, _, _| s.trees.clone());
+        let (page, _) = trees.get(&account("alpha"), "TEAM-20").unwrap();
+        page.issue(page.root).title
+    };
+    reopen(&mut app, |app| {
+        app.pass(40 * 60);
+        // Something else, such as Next tasks, saved a newer tree in the meantime.
+        app.update(|s, _, cx| {
+            let mut newer = s.trees.get(&account("alpha"), "TEAM-20").unwrap().0;
+            newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
+            let permit = s.trees.permit(&account("alpha")).unwrap();
+            s.trees.put(&permit, &newer, s.now(cx), true).unwrap();
+        });
+        ONLINE.set(false);
+        app.pass(1);
+    });
+    let shown = app.shown();
+    assert!(shown.contains("Updated 40 minutes ago") && !shown.contains("Enable edits"));
+    assert_eq!(saved(&mut app), "Newer");
+    ONLINE.set(true);
+    app.pass(1);
+    let shown = app.shown();
+    assert!(shown.contains("Updated just now") && shown.contains("Enable edits"));
+
+    // It is read at once, however short the tab was closed, and says what it is until then.
+    app.v.simulate_keystrokes("cmd-w");
+    app.desk(|desk, w, cx| desk.go_back(w, cx));
+    let shown = app.drawn();
+    assert!(shown.contains(CLOSED) && shown.contains("Updated just now · Updating…"));
+    OPENED.take();
+    assert!(!app.shown().contains(CLOSED));
+    assert_eq!(OPENED.take(), ["TEAM-20"]);
+}
+
+#[gpui_kit::test]
+fn an_answer_for_a_closed_tab_is_there_when_it_comes_back(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.v.simulate_keystrokes("cmd-2");
+    rename("Quay");
+    app.ask();
+    reopen(&mut app, |app| {
+        app.v.run_until_parked();
+        fail(OFFLINE);
+    });
+    assert_eq!(app.title("TEAM-20"), "Quay");
+}
+
+#[gpui_kit::test]
+fn nothing_is_edited_while_it_could_not_be_saved(cx: &mut TestAppContext) {
+    let states: [(fn(&mut App), fn(&mut App), &str); 3] = [
+        (|_| ONLINE.set(false), |_| ONLINE.set(true), "You're offline."),
+        (
+            |app| app.limit().refused(clock(), Some(seconds(300))),
+            |app| app.pass(300),
+            "Jira asked Canopy to slow down.",
+        ),
+        (
+            |app| app.limit().sign_in_expired(),
+            |app| app.limit().answered(clock()),
+            "Your Jira sign-in expired",
+        ),
+    ];
+    for (start, end, reason) in states {
+        let mut app = App::with_tree(cx);
+        WRITTEN.take();
+        assert!(app.shown().contains("Enable edits"));
+        start(&mut app);
+        app.pass(1);
+        let shown = app.shown();
+        assert!(shown.contains(reason) && !shown.contains("Enable edits"), "{reason}");
+        assert!(shown.contains("Editing is off until this tree updates"));
+        app.v.simulate_keystrokes("e");
+        assert!(!app.desk(|desk, _, _| desk.editing()));
+        end(&mut app);
+        app.pass(1);
+        assert!(app.shown().contains("Enable edits"), "{reason}");
+
+        // An editor that was open already keeps the text and can send it later.
+        app.desk(|desk, w, cx| desk.type_title("Half typed", w, cx));
+        start(&mut app);
+        app.pass(1);
+        app.desk(|desk, w, cx| desk.save_draft(w, cx));
+        let shown = app.shown();
+        let told = format!("Change was not sent. {reason}");
+        assert!(shown.contains(&told) && shown.contains("Half typed") && shown.contains("Retry"));
+        assert_eq!(WRITTEN.take(), Vec::<String>::new());
+        end(&mut app);
+        app.pass(1);
+        app.desk(|desk, w, cx| desk.save_draft(w, cx));
+        app.v.run_until_parked();
+        assert_eq!(WRITTEN.take(), ["Half typed"], "{reason}");
+    }
+}
+
+#[gpui_kit::test]
+fn an_unconfirmed_save_stays_unconfirmed_while_offline(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    REPLY.set(|| Err(Problem::Unknown));
+    app.desk(|desk, w, cx| {
+        desk.type_title("Half typed", w, cx);
+        desk.save_draft(w, cx);
+    });
+    assert!(app.shown().contains("Save unconfirmed."));
+    ONLINE.set(false);
+    app.pass(1);
+    WRITTEN.take();
+    app.v.simulate_keystrokes("enter");
+    assert!(app.shown().contains("Save unconfirmed."));
+    assert_eq!(WRITTEN.take(), Vec::<String>::new());
+    ONLINE.set(true);
+    app.pass(1);
+    REPLY.set(|| Ok(()));
+    app.v.simulate_keystrokes("enter");
+    app.v.run_until_parked();
+    assert_eq!(WRITTEN.take(), ["Half typed"]);
+}
+
+#[gpui_kit::test]
+fn a_saved_title_reaches_the_disk_at_once(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    rename("Half typed");
+    REPLY.set(|| Ok(()));
+    app.desk(|desk, w, cx| {
+        desk.type_title("Half typed", w, cx);
+        desk.save_draft(w, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(OPENED.take(), Vec::<String>::new());
+    let trees = app.update(|s, _, _| s.trees.clone());
+    let (page, _) = trees.get(&account("alpha"), "TEAM-10").unwrap();
+    let page = page.issue(page.selected);
+    assert_eq!(page.title, "Half typed");
+    // An update takes back only what was said about another update.
+    app.pass(30);
+    assert_eq!(OPENED.take(), ["TEAM-10"]);
+    assert!(app.shown().contains("Saved and verified"));
+}
+
+#[gpui_kit::test]
+fn a_waiting_tree_does_not_replace_its_newer_copy_on_disk(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    answer(|_, root, _| if root == "TEAM-20" { Err(OFFLINE) } else { Ok(()) });
+    reopen(&mut app, |app| {
+        app.update(|s, _, cx| {
+            let mut newer = s.trees.get(&account("alpha"), "TEAM-20").unwrap().0;
+            newer.apply_titles(&[(newer.issue(newer.root).identity, "Newer".into())].into());
+            let permit = s.trees.permit(&account("alpha")).unwrap();
+            s.trees.put(&permit, &newer, s.now(cx), true).unwrap();
+        });
+    });
+    app.v.simulate_keystrokes("cmd-1");
+    app.desk(|desk, w, cx| {
+        desk.type_title("Half typed", w, cx);
+        desk.save_draft(w, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(app.title("TEAM-20"), "Harbor");
+    let trees = app.update(|s, _, _| s.trees.clone());
+    let (page, _) = trees.get(&account("alpha"), "TEAM-20").unwrap();
+    assert_eq!(page.issue(page.root).title, "Newer");
+}
+
+#[gpui_kit::test]
+fn an_issue_lost_while_away_is_not_replaced(cx: &mut TestAppContext) {
+    for (query, hidden) in [("", false), ("lantern", true)] {
+        let mut app = App::with_tree(cx);
+        app.desk(|desk, w, cx| {
+            desk.show("TEAM-20", &Goal::Issue("TEAM-21".into()), None, w, cx);
+        });
+        if hidden {
+            app.v.simulate_keystrokes("/");
+            app.v.simulate_input(query);
+            app.v.simulate_keystrokes("escape");
+        }
+        assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-21".into())));
+        app.go_back();
+        std::fs::remove_dir_all(app.profile.trees()).unwrap();
+        answer(move |_, _, rows| {
+            if hidden {
+                rows[1]["title"] = json!("Lighthouse");
+                rows[0]["title"] = json!("Lantern");
+            } else {
+                rows.truncate(1);
+            }
+            Ok(())
+        });
+        let shown = app.resume();
+        app.allow_edits();
+        let place = if hidden { "now hidden" } else { "no longer in this tree" };
+        let lost = format!("TEAM-21 is {place}. Choose another issue.");
+        assert!(shown.contains(&lost), "{lost}");
+        app.v.simulate_keystrokes("e");
+        assert!(!app.desk(|desk, _, _| desk.editing()));
+        // The person's own choice counts, even of the same row.
+        app.v.simulate_keystrokes("home");
+        assert!(!app.shown().contains("Choose another issue."));
+    }
+}
+
+#[gpui_kit::test]
+fn open_details_scroll_back_once_their_text_is_there(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    answer(|_, _, rows| {
+        rows[0]["body"] = json!("A line of text.\n\n".repeat(200));
+        Ok(())
+    });
+    app.v.simulate_keystrokes("cmd-2 cmd-r home enter");
+    app.shown();
+    app.v.simulate_keystrokes("pagedown pagedown pagedown");
+    app.shown();
+    let offset = app.desk(|desk, _, _| desk.body_offset());
+    assert_eq!(offset, -3. * 76.);
+    app.go_back();
+    ONLINE.set(false);
+    for _ in 0..2 {
+        // Leaving again before the text is there must not lose the place either.
+        let shown = app.resume();
+        assert!(shown.contains("This computer keeps no descriptions"));
+        app.shown();
+        app.go_back();
+    }
+    app.resume();
+    app.v.simulate_keystrokes("cmd-1");
+    app.shown();
+    app.v.simulate_keystrokes("cmd-2");
+    app.shown();
+    ONLINE.set(true);
+    app.pass(1);
+    app.shown();
+    app.shown();
+    assert_eq!(app.desk(|desk, _, _| desk.body_offset()), offset);
+}
+
+#[gpui_kit::test]
+fn old_news_goes_away_when_nothing_changed(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    fail(OFFLINE);
+    app.v.simulate_keystrokes("cmd-r");
+    assert!(app.shown().contains("Refresh failed."));
+    // It is as true after another failure, which has nothing new to announce.
+    app.pass(30);
+    assert!(app.shown().contains("Refresh failed."));
+    answer(|_, _, _| Ok(()));
+    app.pass(30);
+    assert!(!app.shown().contains("Refresh failed."));
+    app.v.simulate_keystrokes("cmd-r");
+    assert!(app.shown().contains("Up to date."));
+    app.pass(60);
+    assert!(app.shown().contains("Up to date."));
+
+    app.limit().refused(clock(), Some(seconds(90)));
+    app.v.simulate_keystrokes("cmd-r");
+    assert!(app.shown().contains("Try again in 2 minutes."));
+    app.pass(91);
+    assert!(!app.shown().contains("Try again in"));
+    app.limit().refused(clock(), Some(seconds(90)));
+    app.v.simulate_keystrokes("cmd-r");
+    fail(OFFLINE);
+    app.pass(91);
+    assert!(!app.shown().contains("Try again in"));
+}
+
+#[gpui_kit::test]
+fn a_read_that_breaks_is_reported_and_tried_again(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    answer(|_, _, _| panic!("a defect that this test puts there"));
+    app.v.simulate_keystrokes("cmd-r");
+    let shown = app.shown();
+    assert!(shown.contains("This tree couldn't be updated. Something went wrong inside Canopy."));
+    assert!(shown.contains("Retry") && !shown.contains("Updating…"));
+    rename("Quay");
+    app.pass(30);
+    let shown = app.shown();
+    assert!(shown.contains("Quay") && shown.contains("Updated just now"));
+    assert!(!shown.contains("went wrong"));
+    // The same goes for a tree that is not open yet.
+    app.go_back();
+    std::fs::remove_dir_all(app.profile.trees()).unwrap();
+    answer(|_, _, _| panic!("a defect that this test puts there"));
+    app.resume();
+    assert_eq!(app.problem(), "Something went wrong inside Canopy.");
+    // Nor does a tab that is still missing stop the others, or itself, for good.
+    answer(|_, root, _| if root == "TEAM-20" { Err(OFFLINE) } else { Ok(()) });
+    assert!(app.resume().contains("Harbor"));
+    app.update(|s, _, _| s.services.open = |_, _| panic!("a defect that this test puts there"));
+    app.pass(60);
+    let reason = "Something went wrong inside Canopy. Canopy will keep trying.";
+    assert_eq!(app.problem(), format!("TEAM-20 couldn't be opened. {reason}"));
+    app.update(|s, _, _| s.services.open = open);
+    answer(|_, _, _| Ok(()));
+    app.pass(240);
+    assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
+    // Saving the accounts is no read, but it must not leave the window waiting either.
+    app.go_back();
+    app.update(|s, _, _| s.services.save = |_, _| panic!("a defect that this test puts there"));
+    app.act(Action::Remove(1));
+    app.act(Action::Confirm(1));
+    app.v.run_until_parked();
+    assert_eq!(app.problem(), "Something went wrong inside Canopy.");
+    assert!(!app.update(|s, _, _| s.pending));
+}
+
+#[gpui_kit::test]
+fn next_tasks_saves_what_it_reads(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.go_back();
+    std::fs::remove_dir_all(app.profile.trees()).unwrap();
+    answer(|_, root, rows| {
+        if root == "TEAM-20" {
+            rows[1]["linksIncomplete"] = json!(true);
+        }
+        Ok(())
+    });
+    app.act(Action::Tasks);
+    app.v.run_until_parked();
+    let trees = app.update(|s, _, _| s.trees.clone());
+    let saved = |name: &str, root: &str| trees.get(&account(name), root);
+    assert_eq!(saved("alpha", "TEAM-30").unwrap().1, clock());
+    assert!(saved("alpha", "TEAM-10").is_some() && saved("beta", "OPS-10").is_some());
+    // Links that could not be read would look removed.
+    assert!(saved("alpha", "TEAM-20").is_none());
 }
 
 #[gpui_kit::test]
@@ -620,6 +1087,11 @@ fn a_tree_that_cannot_be_saved_says_so(cx: &mut TestAppContext) {
     assert!(failed.contains("Quay") && failed.contains("Not saved for offline use."));
     app.pass(30);
     assert!(!app.shown().contains("Not saved for offline use."));
+    // A save of a tree that is closed by now says nothing about the one on screen.
+    app.update(|s, _, cx| {
+        s.saved(cx.entity_id(), "team-10", Some("Not saved for offline use."), cx);
+    });
+    assert!(!app.shown().contains("Not saved for offline use."));
 }
 
 #[gpui_kit::test]
@@ -635,6 +1107,19 @@ fn disconnecting_removes_saved_trees(cx: &mut TestAppContext) {
     app.ask();
     app.act(Action::Remove(1));
     assert!(app.shown().contains("the issue trees saved on this computer"));
+    // The trees are gone before the account is, so nothing can stop between the two and leave them.
+    app.update(|s, _, _| {
+        s.services.save = |_, profile| {
+            assert_eq!(profile.trees().read_dir().unwrap().count(), 1);
+            Err("The Keychain said no.")
+        }
+    });
+    app.act(Action::Confirm(1));
+    app.v.run_until_parked();
+    assert_eq!(app.problem(), "The Keychain said no.");
+    app.update(|s, _, _| s.services.save = |book, _| Ok(book));
+    app.act(Action::Cancel);
+    app.act(Action::Remove(1));
     app.act(Action::Confirm(1));
     app.v.run_until_parked();
     assert_eq!(accounts(&app), 1);

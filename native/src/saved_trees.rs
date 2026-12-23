@@ -16,7 +16,7 @@ use std::{
     io::{ErrorKind, Read},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -198,34 +198,44 @@ pub struct Permit {
 
 /// Every copy uses the same files and waits for the others.
 #[derive(Clone)]
-pub struct SavedTrees(Arc<Mutex<Files>>);
+pub struct SavedTrees {
+    /// Locked while the disk is busy, so the window must stay away from it.
+    files: Arc<Mutex<Files>>,
+    /// How often each account has been disconnected since the app started.
+    disconnected: Arc<Mutex<BTreeMap<String, u64>>>,
+}
 
 struct Files {
     profile: Profile,
-    /// How often each account has been disconnected since the app started.
-    disconnected: BTreeMap<String, u64>,
     /// When the tree in each file came from the provider.
     loaded: BTreeMap<PathBuf, SystemTime>,
 }
 
 impl SavedTrees {
     pub fn new(profile: &Profile) -> Self {
-        Self(Arc::new(Mutex::new(Files {
+        let files = Files {
             profile: profile.clone(),
-            disconnected: BTreeMap::new(),
             loaded: BTreeMap::new(),
-        })))
+        };
+        Self {
+            files: Arc::new(Mutex::new(files)),
+            disconnected: Default::default(),
+        }
     }
 
-    fn files(&self) -> std::sync::MutexGuard<'_, Files> {
-        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    fn files(&self) -> MutexGuard<'_, Files> {
+        self.files.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+    fn disconnected(&self) -> MutexGuard<'_, BTreeMap<String, u64>> {
+        let counts = self.disconnected.lock();
+        counts.unwrap_or_else(|broken| broken.into_inner())
     }
 
-    /// Session-only accounts get none.
+    /// Session-only accounts get none. This never waits for the disk.
     pub fn permit(&self, account: &Account) -> Option<Permit> {
         let name = account.name();
         (!account.temporary).then(|| Permit {
-            connection: *self.files().disconnected.get(&name).unwrap_or(&0),
+            connection: *self.disconnected().get(&name).unwrap_or(&0),
             account: name,
         })
     }
@@ -264,12 +274,14 @@ impl SavedTrees {
         changed: bool,
     ) -> Check<()> {
         let mut files = self.files();
-        if files.disconnected.get(&permit.account).unwrap_or(&0) != &permit.connection {
+        if self.disconnected().get(&permit.account).unwrap_or(&0) != &permit.connection {
             return Ok(());
         }
         let path = files.path(&permit.account, &page.issue(page.root).key);
+        // A clock that was moved back makes the last save look later than this one.
         if let Some(saved) = files.loaded.get(&path)
-            && (loaded < *saved || (!changed && loaded < *saved + RENEWED))
+            && !changed
+            && (*saved..*saved + RENEWED).contains(&loaded)
         {
             return Ok(());
         }
@@ -295,8 +307,9 @@ impl SavedTrees {
     /// Deletes the account's trees. Reads that are still under way won't bring them back.
     pub fn disconnect(&self, account: &Account) -> Check<()> {
         let name = account.name();
+        // A save that already has the files ends before they are deleted. A later one sees this.
+        *self.disconnected().entry(name.clone()).or_default() += 1;
         let mut files = self.files();
-        *files.disconnected.entry(name.clone()).or_default() += 1;
         let folder = files.folder(&name);
         files.loaded.retain(|path, _| !path.starts_with(&folder));
         match fs::remove_dir_all(&folder) {

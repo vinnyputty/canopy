@@ -6,7 +6,7 @@
 
 On macOS, [enable edits](README.md#edit-a-live-title-or-summary) for a saved GitHub or Jira account to change a real issue. The pilot checks the issue ID and current value before submitting a title or summary. It reads the issue again before reporting success. If a request times out, **Check** only reads. The pilot never automatically resubmits an uncertain write.
 
-Two people can still overwrite one another if an edit lands between the last read and the write. The check and update are separate requests. The pilot leaves the tree alone while the editor is open. Editing is off while a tree is out of date. Refresh before editing a busy issue. Disconnecting or quitting leaves confirmed provider changes in place.
+Two people can still overwrite one another if an edit lands between the last read and the write. The check and update are separate requests. The pilot leaves the tree alone while the editor is open. Editing is off while a tree is [out of date](README.md#how-trees-stay-current), while you're offline or signed out, and while the provider asks Canopy to slow down. Refresh before editing a busy issue. Disconnecting or quitting leaves confirmed provider changes in place.
 
 ## Saving and recovery
 
@@ -14,14 +14,15 @@ Access to the trial starts read-only. Enabling edits applies to that connection 
 
 The replay exercises both editors. Tests inject permission loss, concurrent changes, timeouts and failed reads. These are the outcomes to check.
 
-| Result                                                | What happens                                                                                                                 |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Empty or multiline value                              | The editor keeps the text and asks for a single nonempty line.                                                               |
-| Permission lost                                       | The editor keeps the text and refuses the save. Cancel and reconnect.                                                        |
-| Current value differs from the original and the draft | The editor shows the current value beside the draft. Review the difference. Cancel and refresh before starting another edit. |
-| Timeout, requested value confirmed                    | The trial accepts the change once. It sends no second write.                                                                 |
-| Timeout, original value confirmed                     | **Retry** lets you submit again. The trial checks the current value first.                                                   |
-| Outcome unknown                                       | **Check** reads again without submitting. Save stays unavailable until the read settles the outcome.                         |
+| Result                                                | What happens                                                                                                                                                                                    |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Empty or multiline value                              | The editor keeps the text and asks for a single nonempty line.                                                                                                                                  |
+| Permission lost                                       | The editor keeps the text and refuses the save. Cancel and reconnect.                                                                                                                           |
+| Offline, signed out or waiting for a request limit    | The editor keeps the text and says that the change was not sent, and why. **Retry** sends it once you're back online or the wait is over. If your sign-in expired, copy the text and reconnect. |
+| Current value differs from the original and the draft | The editor shows the current value beside the draft. Review the difference. Cancel and refresh before starting another edit.                                                                    |
+| Timeout, requested value confirmed                    | The trial accepts the change once. It sends no second write.                                                                                                                                    |
+| Timeout, original value confirmed                     | **Retry** lets you submit again. The trial checks the current value first.                                                                                                                      |
+| Outcome unknown                                       | **Check** reads again without submitting. Save stays unavailable until the read settles the outcome.                                                                                            |
 
 The simulation makes no claims about live write permissions or provider timing. Invalid transitions and partial bulk results remain [Electron acceptance cases](../docs/workspace.md#bulk-triage). The native app offers neither action.
 

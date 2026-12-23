@@ -21,7 +21,8 @@ impl Session {
         self.read_issue(None)
     }
     fn read_issue(&self, target: Option<&Issue>) -> Check<Page> {
-        let page = self.0.lock().map_err(|_| "provider unavailable")?(target)?;
+        let mut load = self.0.lock().map_err(|_| "provider unavailable")?;
+        let page = guarded(|| load(target))?;
         Ok(page.format_text(readable_markdown))
     }
     pub fn read_target(&self, issue: &Issue) -> Check<Page> {

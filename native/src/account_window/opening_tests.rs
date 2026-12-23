@@ -1,7 +1,7 @@
 use super::{LIFETIME, OPENING, REFUSED, handoff};
 use crate::account_window::{
     Accounts, Action,
-    harness::{self, App, OPENED, account, issue, view},
+    harness::{self, ANSWER, App, OPENED, REPLY, account, issue, view},
 };
 use gpui_kit::{Context, TestAppContext, Window};
 
@@ -111,7 +111,7 @@ fn commands_that_match_nothing_known_are_refused(cx: &mut TestAppContext) {
         (issue("session", "TEAM-10", "TEAM-11"), "shown", 0),
         (issue("alpha", "OPS-10", "OPS-11"), "shown", 0),
         (issue("alpha", "TEAM-70", "TEAM-71"), "shown", 0),
-        (issue("alpha", "TEAM-10", "TEAM-21"), "shown", 0),
+        (issue("alpha", "TEAM-10", "TEAM-21"), "shown", 1),
         (known.replace("host=alpha", "host=beta"), "shown", 0),
         (view("missing"), "shown", 0),
         (view("both"), "shown", 0),
@@ -129,6 +129,39 @@ fn commands_that_match_nothing_known_are_refused(cx: &mut TestAppContext) {
     }
     assert_eq!(app.saved(), before);
     assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
+}
+
+#[gpui_kit::test]
+fn a_command_does_not_bring_back_a_title_from_before_a_save(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let reads = std::cell::Cell::new(0);
+    ANSWER.set(Box::new(move |_, _, rows| {
+        reads.set(reads.get() + 1);
+        if reads.get() > 1 {
+            rows[0]["title"] = "Half typed".into();
+        }
+        let mut added = rows[1].clone();
+        (added["id"], added["key"]) = ("19".into(), "TEAM-19".into());
+        rows.push(added);
+        Ok(())
+    }));
+    REPLY.set(|| Ok(()));
+    app.update(|s, w, cx| {
+        let command = [handoff::SWITCH.into(), issue("alpha", "TEAM-10", "TEAM-19")];
+        assert!(s.admit(&command, w, cx).is_ok());
+        s.advance(w, cx);
+    });
+    app.desk(|desk, w, cx| {
+        desk.type_title("Half typed", w, cx);
+        desk.save_draft(w, cx);
+    });
+    app.v.run_until_parked();
+    assert_eq!(OPENED.take().len(), 2);
+    assert_eq!(app.place(), at("TEAM-10", "TEAM-19"));
+    app.desk(|desk, _, _| {
+        let page = desk.tree("TEAM-10").unwrap();
+        assert_eq!(page.issue(page.root).title, "Half typed");
+    });
 }
 
 #[gpui_kit::test]

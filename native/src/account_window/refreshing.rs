@@ -3,11 +3,13 @@
 use super::*;
 use crate::{
     accounts::{EXPIRED, OFFLINE},
-    desk::freshness::{CHANGED, FAILED, Freshness, RefreshAsked, UNCHANGED},
+    desk::{
+        freshness::{CHANGED, FAILED, Freshness, RefreshAsked, UNCHANGED},
+        position::Position,
+    },
     limits::{age, wait, wait_message},
-    live::intern_name,
+    live::{guarded, intern_name},
     refresh::Schedule,
-    saved_trees::Permit,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,16 +19,23 @@ use std::{
 /// How often the app looks at the clock and the network while a tree is open.
 const TICK: Duration = Duration::from_secs(1);
 
+const SAVED: &str = "Showing the tree saved on this computer until it updates.";
+pub(super) const CLOSED: &str = "Showing the tree from before you closed its tab until it updates.";
+
 pub(super) struct Refreshing {
     tree: EntityId,
     account: Account,
     session: Session,
-    permit: Option<Permit>,
+    /// Trees to save, when the provider sent them, and whether they changed. Session-only accounts
+    /// have none.
+    saves: Option<async_channel::Sender<(Page, SystemTime, bool)>>,
+    /// How many title saves had ended when the trees were last saved.
+    titles: u64,
     schedule: Schedule,
-    /// By lowercase issue key, including roots that could not be shown yet.
+    /// By lowercase issue key, including roots that could not be shown yet and roots whose tab is
+    /// closed, because Back can bring those back.
     roots: BTreeMap<String, Root>,
-    /// The root being read, and how many saves had ended when that read began.
-    reading: Option<(String, u64)>,
+    reading: Option<Reading>,
     /// Roots the person asked to refresh.
     asked: BTreeSet<String>,
     online: bool,
@@ -41,9 +50,19 @@ pub(super) struct Refreshing {
 struct Root {
     /// When the provider sent the tree on screen.
     loaded: Option<SystemTime>,
-    from_disk: bool,
+    /// Why the tree was not kept current since then.
+    earlier: Option<&'static str>,
     failed: Option<&'static str>,
     not_saved: Option<&'static str>,
+    /// How many times the provider sent it.
+    version: u64,
+}
+
+/// A read that is under way, and what was true when it began.
+struct Reading {
+    root: String,
+    titles: u64,
+    version: u64,
 }
 
 fn update(session: &Session, page: &Page) -> Check<(Page, bool)> {
@@ -66,15 +85,34 @@ impl Refreshing {
         tree: &Entity<Desk>,
         account: Account,
         session: Session,
-        permit: Option<Permit>,
+        trees: &SavedTrees,
         w: &mut Window,
         cx: &mut Context<Accounts>,
     ) -> Self {
+        let saves = trees.permit(&account).map(|permit| {
+            let (send, saves) = async_channel::unbounded::<(Page, SystemTime, bool)>();
+            let (trees, id) = (trees.clone(), tree.entity_id());
+            // One at a time, so that a tree never replaces a newer one.
+            cx.spawn(async move |this, cx| {
+                while let Ok((page, loaded, changed)) = saves.recv().await {
+                    let root = page.root_key().to_ascii_lowercase();
+                    let (trees, permit) = (trees.clone(), permit.clone());
+                    let save = cx.background_spawn(async move {
+                        guarded(|| trees.put(&permit, &page, loaded, changed))
+                    });
+                    let failed = save.await.err();
+                    let _ = this.update(cx, |s, cx| s.saved(id, &root, failed, cx));
+                }
+            })
+            .detach();
+            send
+        });
         Self {
             tree: tree.entity_id(),
             account,
             session,
-            permit,
+            saves,
+            titles: tree.read(cx).saves(),
             schedule: Schedule::default(),
             roots: BTreeMap::new(),
             reading: None,
@@ -96,13 +134,14 @@ impl Refreshing {
         }
     }
 
-    /// The next tree of `root` that appears was loaded at `saved` and comes from the disk.
+    /// The tree of `root` that is on screen, or appears next, was loaded at `saved` and comes from
+    /// the disk.
     pub(super) fn expect_saved(&mut self, root: &str, saved: SystemTime) {
         self.roots.insert(
             root.to_ascii_lowercase(),
             Root {
                 loaded: Some(saved),
-                from_disk: true,
+                earlier: Some(SAVED),
                 ..Root::default()
             },
         );
@@ -126,7 +165,7 @@ impl Refreshing {
     fn freshness(&self, name: &str, root: &Root, now: SystemTime) -> Freshness {
         let provider = self.account.provider_name();
         let until = self.account.limit.until(now);
-        let reading = self.reading.as_ref().is_some_and(|(root, _)| root == name);
+        let reading = self.reading.as_ref().is_some_and(|reading| reading.root == name);
         let problem = if self.account.limit.signed_out() {
             Some(intern_name(&format!(
                 "Your {provider} sign-in expired or was revoked. Choose Reconnect to update this tree."
@@ -145,23 +184,17 @@ impl Refreshing {
             Some(intern_name(&format!(
                 "This tree couldn't be updated. {reason}"
             )))
-        } else if root.from_disk {
-            Some("Showing the tree saved on this computer until it updates.")
         } else {
-            root.not_saved
+            root.earlier
         };
-        let old = root.from_disk || root.failed.is_some();
         let updating = reading || self.asked.contains(name);
+        let updating = if updating { " · Updating…" } else { "" };
         let then = root.loaded.unwrap_or(now);
         Freshness {
-            age: match (updating, old) {
-                (true, false) => "Updating…".into(),
-                (true, true) => format!("Updated {} · Updating…", age(now, then)),
-                (false, _) => format!("Updated {}", age(now, then)),
-            },
-            problem,
+            age: format!("Updated {}{updating}", age(now, then)),
+            problem: problem.or(root.not_saved),
             next: until.map(|until| format!("Next update in {}.", wait(now, until))),
-            old,
+            old: problem.is_some(),
             failed: root.failed.is_some(),
         }
     }
@@ -211,15 +244,20 @@ impl Accounts {
         let open = desk.roots();
         self.missing
             .retain(|p| !open.iter().any(|root| root.eq_ignore_ascii_case(&p.root)));
-        let mut new = vec![];
+        let mut save = vec![];
+        let retitled = std::mem::replace(&mut r.titles, desk.saves()) != desk.saves();
         for root in &open {
             let state = r.roots.entry(root.to_ascii_lowercase()).or_default();
-            if state.loaded.is_none() {
+            let new = state.loaded.is_none();
+            if new {
                 *state = Root {
                     loaded: Some(now),
                     ..Root::default()
                 };
-                new.extend(desk.tree(root).cloned());
+            }
+            // A tree that waits for an update may be older than its copy on disk.
+            if (new || retitled) && state.earlier.is_none() {
+                save.extend(desk.tree(root).cloned().zip(state.loaded));
             }
         }
         let missing = self.missing.iter().map(|p| p.root.to_ascii_lowercase());
@@ -228,10 +266,14 @@ impl Accounts {
             .map(|root| root.to_ascii_lowercase())
             .chain(missing)
             .collect();
-        r.roots.retain(|root, _| known.contains(root));
+        for (name, root) in &mut r.roots {
+            if !known.contains(name) {
+                root.earlier = root.earlier.or(Some(CLOSED));
+            }
+        }
         r.asked.retain(|root| known.contains(root));
-        for root in known {
-            r.roots.entry(root).or_default();
+        for root in &known {
+            r.roots.entry(root.clone()).or_default();
         }
 
         let limited = r.account.limit.until(now);
@@ -239,19 +281,19 @@ impl Accounts {
             r.schedule.hurry(now);
         }
         r.paused = limited.is_some();
-        let active = desk.active_root();
         r.schedule.sync(
-            r.roots.iter().map(|(name, root)| {
-                (name.as_str(), root.loaded.filter(|_| !root.from_disk))
+            known.iter().map(|name| {
+                let root = &r.roots[name];
+                (name.as_str(), root.loaded.filter(|_| root.earlier.is_none()))
             }),
-            w.is_window_active().then_some(active.as_str()),
+            w.is_window_active().then_some(desk.active_root()),
             now,
         );
         let mut start = None;
         if let Some(until) = limited {
-            if !std::mem::take(&mut r.asked).is_empty() {
+            for root in std::mem::take(&mut r.asked) {
                 let message = wait_message(r.account.provider_name(), now, until);
-                tree.update(cx, |t, cx| t.announce(message, cx));
+                tree.update(cx, |t, cx| t.announce(&root, message, cx));
             }
         } else if r.reading.is_none() && !desk.editing() {
             let automatic = r.online && !r.account.limit.signed_out();
@@ -261,8 +303,8 @@ impl Accounts {
                 .cloned()
                 .or_else(|| automatic.then(|| r.schedule.next(now)).flatten());
         }
-        for page in new {
-            self.save_tree(page, now, true, w, cx);
+        for (page, loaded) in save {
+            self.save_tree(page, loaded, true);
         }
         if let Some(root) = start {
             self.start_reading(root, &tree, w, cx);
@@ -282,16 +324,20 @@ impl Accounts {
             return;
         };
         let desk = tree.read(cx);
-        r.reading = Some((root.clone(), desk.saves()));
+        r.reading = Some(Reading {
+            root: root.clone(),
+            titles: desk.saves(),
+            version: r.roots.get(&root).map_or(0, |state| state.version),
+        });
         let page = desk.tree(&root).cloned();
         let name = self.missing.iter().find(|p| p.root.eq_ignore_ascii_case(&root));
         let name = name.map_or_else(|| root.clone(), |p| p.root.clone());
         let (session, account) = (r.session.clone(), r.account.clone());
         let read = cx.background_spawn(async move {
-            match page {
+            guarded(|| match page {
                 Some(page) => update(&session, &page),
                 None => source.read(&account, &name).map(|opened| (opened.page, true)),
-            }
+            })
         });
         let tree = tree.downgrade();
         cx.spawn_in(w, async move |this, cx| {
@@ -320,57 +366,83 @@ impl Accounts {
         let Some(r) = &mut self.refreshing else {
             return;
         };
-        let Some((_, saves)) = r.reading.take() else {
+        let Some(reading) = r.reading.take() else {
             return;
         };
         let desk = tree.read(cx);
         // The answer may be older than what the person is typing over or has just saved.
-        if desk.editing() || desk.saves() != saves {
+        if desk.editing() || desk.saves() != reading.titles {
             r.schedule.again(&root, now);
             self.drive(w, cx);
             return;
         }
-        let asked = r.asked.remove(&root);
-        r.schedule.finish(&root, now, result.is_ok());
-        let Some(state) = r.roots.get_mut(&root) else {
+        // The provider sent a newer one in the meantime, for a command.
+        if r.roots.get(&root).is_none_or(|state| state.version != reading.version) {
             self.drive(w, cx);
             return;
-        };
+        }
+        let asked = r.asked.remove(&root);
         match result {
             Err(reason) => {
-                state.failed = Some(reason);
-                if asked && desk.tree(&root).is_some() {
-                    tree.update(cx, |t, cx| t.announce(FAILED, cx));
-                }
+                r.schedule.finish(&root, now, false);
+                r.roots.entry(root.clone()).or_default().failed = Some(reason);
+                let shown = desk.tree(&root).is_some();
+                tree.update(cx, |t, cx| {
+                    t.retract(&root, &[FAILED], cx);
+                    if asked && shown {
+                        t.announce(&root, FAILED, cx);
+                    }
+                });
             }
             Ok((page, changed)) => {
-                *state = Root {
-                    loaded: Some(now),
-                    not_saved: state.not_saved,
-                    ..Root::default()
-                };
-                let waiting = self
-                    .missing
-                    .iter()
-                    .position(|p| p.root.eq_ignore_ascii_case(&root));
-                if let Some(ix) = waiting {
-                    let position = self.missing.remove(ix);
-                    let order = self.order.clone();
-                    let page = page.clone();
-                    tree.update(cx, |t, cx| t.add_tab(page, position, &order, cx));
-                } else if changed {
-                    tree.update(cx, |t, cx| t.receive(&page, cx));
-                }
+                self.accept(tree, &root, &page, changed, cx);
                 if asked {
                     let message = if changed { CHANGED } else { UNCHANGED };
-                    tree.update(cx, |t, cx| t.announce(message, cx));
+                    tree.update(cx, |t, cx| t.announce(&root, message, cx));
                 }
-                self.save_tree(page, now, changed, w, cx);
             }
         }
         self.tell_missing();
         self.drive(w, cx);
         cx.notify();
+    }
+
+    /// Takes in a tree of `root` that the provider just sent, and saves it.
+    pub(super) fn accept(
+        &mut self,
+        tree: &Entity<Desk>,
+        root: &str,
+        page: &Page,
+        changed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.now(cx);
+        let Some(r) = &mut self.refreshing else {
+            return;
+        };
+        r.schedule.finish(root, now, true);
+        let state = r.roots.entry(root.to_owned()).or_default();
+        *state = Root {
+            loaded: Some(now),
+            not_saved: state.not_saved,
+            version: state.version + 1,
+            ..Root::default()
+        };
+        let waiting = |p: &Position| p.root.eq_ignore_ascii_case(root);
+        if let Some(ix) = self.missing.iter().position(waiting) {
+            let position = self.missing.remove(ix);
+            let order = self.order.clone();
+            tree.update(cx, |t, cx| t.add_tab(page.clone(), position, &order, cx));
+        } else {
+            tree.update(cx, |t, cx| {
+                if changed {
+                    t.receive(page, cx);
+                }
+                let still_true: &[_] = if changed { &[] } else { &[UNCHANGED, CHANGED] };
+                t.retract(root, still_true, cx);
+            });
+        }
+        self.save_tree(page.clone(), now, changed);
     }
 
     /// Forgets the tree that was kept current, and takes back what was said about its roots.
@@ -408,47 +480,38 @@ impl Accounts {
                 format!("{names} couldn't be opened. {reason} Canopy will keep trying.")
             })
         });
-        if message != r.told {
-            if let Some(told) = r.told {
-                self.problem = without(self.problem, told);
-            }
-            if let Some(message) = message {
-                self.problem = also(self.problem, message);
-            }
-            r.told = message;
+        if let Some(told) = r.told.filter(|told| Some(*told) != message) {
+            self.problem = without(self.problem, told);
+        }
+        if let Some(message) = message {
+            self.problem = also(self.problem, message);
+        }
+        r.told = message;
+    }
+
+    fn save_tree(&self, page: Page, loaded: SystemTime, changed: bool) {
+        if let Some(saves) = self.refreshing.as_ref().and_then(|r| r.saves.as_ref()) {
+            let _ = saves.try_send((page, loaded, changed));
         }
     }
 
-    fn save_tree(
+    /// A save of `root` ended, and why it failed if it did.
+    fn saved(
         &mut self,
-        page: Page,
-        loaded: SystemTime,
-        changed: bool,
-        w: &mut Window,
+        tree: EntityId,
+        root: &str,
+        failed: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(r) = &self.refreshing else { return };
-        let (Some(permit), tree) = (r.permit.clone(), r.tree) else {
-            return;
-        };
-        let trees = self.trees.clone();
-        let root = page.issue(page.root).key.to_ascii_lowercase();
-        let save = cx.background_spawn(async move { trees.put(&permit, &page, loaded, changed) });
-        cx.spawn_in(w, async move |this, cx| {
-            let failed = save.await.err();
-            let _ = this.update_in(cx, |s, _, cx| {
-                let now = s.now(cx);
-                if let Some(r) = s.refreshing.as_mut().filter(|r| r.tree == tree)
-                    && let Some(root) = r.roots.get_mut(&root)
-                {
-                    root.not_saved = failed;
-                    if let Some(tree) = s.tree.clone() {
-                        s.show_freshness(&tree, now, cx);
-                    }
-                }
-            });
-        })
-        .detach();
+        let now = self.now(cx);
+        if let Some(r) = self.refreshing.as_mut().filter(|r| r.tree == tree)
+            && let Some(root) = r.roots.get_mut(root)
+        {
+            root.not_saved = failed;
+            if let Some(tree) = self.tree.clone() {
+                self.show_freshness(&tree, now, cx);
+            }
+        }
     }
 
     fn show_freshness(&self, tree: &Entity<Desk>, now: SystemTime, cx: &mut Context<Self>) {

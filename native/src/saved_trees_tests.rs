@@ -193,9 +193,27 @@ fn unchanged_trees_are_written_again_only_to_keep_their_age_right() {
     assert_eq!(age(), at(300));
     disk.put_titled("TEAM-10", "Lantern", at(301), true).unwrap();
     assert_eq!(age(), at(301));
-    // An answer that was overtaken by a newer one.
-    disk.put_titled("TEAM-10", "Older", at(200), true).unwrap();
-    assert_eq!(age(), at(301));
+}
+
+#[test]
+fn a_clock_that_was_fast_does_not_stop_later_saves() {
+    let disk = Disk::new();
+    for changed in [true, false] {
+        disk.put_titled("TEAM-10", "Harbor", at(90_000), true).unwrap();
+        disk.put_titled("TEAM-10", "Lantern", at(0), changed).unwrap();
+        let (page, loaded) = disk.get("TEAM-10").unwrap();
+        assert_eq!((page.issue(page.root).title.as_str(), loaded), ("Lantern 0", at(0)));
+    }
+}
+
+#[test]
+fn a_permit_does_not_wait_for_the_disk() {
+    let disk = Disk::new();
+    let _busy = disk.trees.files();
+    let (send, permits) = std::sync::mpsc::channel();
+    let (trees, account) = (disk.trees.clone(), disk.account.clone());
+    std::thread::spawn(move || send.send(trees.permit(&account).is_some()));
+    assert_eq!(permits.recv_timeout(Duration::from_secs(5)), Ok(true));
 }
 
 #[test]

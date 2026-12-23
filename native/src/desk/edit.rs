@@ -45,8 +45,21 @@ pub(crate) enum Problem {
     Invalid,
     Denied,
     Conflict(String),
+    /// Nothing was sent, and why.
+    #[cfg(feature = "pilot")]
+    Held(&'static str),
     Retry,
     Unknown,
+}
+
+impl Problem {
+    fn can_retry(&self) -> bool {
+        #[cfg(feature = "pilot")]
+        if matches!(self, Self::Held(_)) {
+            return true;
+        }
+        matches!(self, Self::Retry)
+    }
 }
 
 impl Store {
@@ -320,11 +333,18 @@ impl Desk {
         false
     }
 
+    /// Why the provider can't be asked to change this tree right now.
+    #[cfg(feature = "pilot")]
+    fn held(&self) -> Option<&'static str> {
+        let freshness = self.trial.freshness.get(&self.page.root)?;
+        freshness.problem.filter(|_| self.live_edit_account() && freshness.old)
+    }
     pub(super) fn editable(&self) -> bool {
         (self.trial.can_edit()
             || (self.live_edit_account()
                 && !self.trial.is_old(self.page.root)
                 && self.trial.pending.is_none()))
+            && self.page.lost.is_none()
             && self.page.completeness() == Completeness::Complete
             && self
                 .rows
@@ -337,6 +357,8 @@ impl Desk {
             return;
         }
         let eligible = self.editable();
+        #[cfg(feature = "pilot")]
+        let held = self.held();
         let issue = self.page.issue(self.page.selected);
         match action {
             Open if eligible && self.editor.is_none() => {
@@ -421,6 +443,15 @@ impl Desk {
                     return;
                 }
                 let value = submission(&input.read(cx).value(), original).to_owned();
+                #[cfg(feature = "pilot")]
+                if let Some(reason) = held {
+                    // Whether an earlier save arrived is still unknown.
+                    if matches!(action, Save) {
+                        *problem = Some(Problem::Held(reason));
+                    }
+                    cx.notify();
+                    return;
+                }
                 #[cfg(feature = "pilot")]
                 if eligible && issue.identity == *identity {
                     if let Some((account, edit)) = self.trial.edits.account.clone() {
@@ -600,6 +631,8 @@ impl Desk {
                         Problem::Conflict(current) => {
                             format!("Changed during editing. Current value: {current}")
                         }
+                        #[cfg(feature = "pilot")]
+                        Problem::Held(reason) => format!("Change was not sent. {reason}"),
                         Problem::Retry => "Change was not saved. You can retry.".into(),
                         Problem::Unknown => "Save unconfirmed. Check before retrying.".into(),
                     };
@@ -622,7 +655,7 @@ impl Desk {
                     ),
                     if waiting {
                         ("Check", Check)
-                    } else if matches!(problem, Some(Problem::Retry)) {
+                    } else if problem.as_ref().is_some_and(Problem::can_retry) {
                         ("Retry", Save)
                     } else {
                         ("Save", Save)
