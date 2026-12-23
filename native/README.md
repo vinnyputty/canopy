@@ -88,6 +88,8 @@ Choose **Connect** to verify and save, **Use for this session** to verify withou
 
 Select an account, enter an issue and choose **Open**. Use `team/relay#419` (or just `419` with one selected repository), `TEAM-123`, or the corresponding HTTPS issue URL. Follow links across the repositories you selected for this GitHub account or across projects on this Jira site. Choose **‹ Accounts** to save your place and switch accounts.
 
+Back in the account list, press ↑ or ↓ to move between accounts, then Enter to go to the issue field. Type an issue and press Enter to open it. Changing accounts or pressing Enter on one clears the issue you typed.
+
 **Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs and its saved views. Revoke tokens separately at the provider. Closing the window discards session connections and issues, and for a Bazel launch prints `Live pilot closed` (exit 0). A startup failure names the step and exits nonzero.
 
 On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Pilot/` coordinates changes. The pilot keeps issues in memory and excludes credentials from diagnostics and portable backups. It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.

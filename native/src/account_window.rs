@@ -11,6 +11,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use std::{cell::RefCell, rc::Rc};
 pub type Tree = (Session, Provider, Page);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,6 +80,8 @@ pub struct Accounts {
     token: Entity<InputState>,
     root: Entity<InputState>,
     focus: FocusHandle,
+    scroll: ScrollHandle,
+    account_rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
 
 fn input(
@@ -128,6 +131,8 @@ impl Accounts {
             problem: None,
             scoped: true,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            account_rows: Rc::default(),
             scope: input("", String::new(), false, w, cx),
             email: input("", String::new(), false, w, cx),
             token: input("", String::new(), true, w, cx),
@@ -223,6 +228,35 @@ impl Accounts {
         } else {
             self.focus.focus(w, cx)
         }
+    }
+    fn account_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.pending || self.book.entries.is_empty() || !self.focus.is_focused(w) {
+            return false;
+        }
+        let last = self.book.entries.len() - 1;
+        let next = match (key, self.selected) {
+            ("enter", Some(i)) => {
+                self.act(Action::Select(i), w, cx);
+                return true;
+            }
+            ("up", i) => i.map_or(last, |i| i.saturating_sub(1)),
+            ("down", i) => i.map_or(0, |i| (i + 1).min(last)),
+            _ => return false,
+        };
+        if self.selected != Some(next) {
+            self.select(Some(next), w, cx);
+            self.focus.focus(w, cx);
+            self.problem = None;
+            cx.notify();
+        }
+        if let Some(row) = self.account_rows.borrow().get(next) {
+            let view = self.scroll.bounds();
+            let mut offset = self.scroll.offset();
+            offset.y += (view.top() - row.top()).max(px(0.));
+            offset.y -= (row.bottom() - view.bottom()).max(px(0.));
+            self.scroll.set_offset(offset);
+        }
+        true
     }
     fn edit(&mut self, jira: bool, replace: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
         self.tree = None;
@@ -598,6 +632,16 @@ impl Render for Accounts {
                 .child(div().flex_1().min_h_0().child(tree.clone()))
                 .into_any_element();
         }
+        let heading = match self.screen {
+            Screen::Form {
+                replace: Some(_), ..
+            } => "Reconnect",
+            Screen::Form { jira: true, .. } => "Connect Jira Cloud",
+            Screen::Form { .. } => "Connect GitHub",
+            Screen::Tasks => "Next tasks",
+            Screen::Confirm(_) => "Disconnect account?",
+            _ => "Accounts",
+        };
         let mut content = div()
             .w_full()
             .max_w(px(670.))
@@ -610,16 +654,7 @@ impl Render for Accounts {
                 div()
                     .text_size(px(25.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(match self.screen {
-                        Screen::Form {
-                            replace: Some(_), ..
-                        } => "Reconnect",
-                        Screen::Form { jira: true, .. } => "Connect Jira Cloud",
-                        Screen::Form { .. } => "Connect GitHub",
-                        Screen::Tasks => "Next tasks",
-                        Screen::Confirm(_) => "Disconnect account?",
-                        _ => "Accounts",
-                    }),
+                    .child(heading),
             );
         if let Some(error) = self.problem {
             content = content.child(
@@ -673,15 +708,22 @@ impl Render for Accounts {
                     if self.book.entries.is_empty() {
                         content=content.child(label("Connect an account to open a read-only issue tree. Your Electron connections stay separate."));
                     }
+                    let bounds = self.account_rows.clone();
+                    let mut rows = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .on_children_prepainted(move |rows, _, _| *bounds.borrow_mut() = rows);
                     for (i, a) in self.book.entries.iter().enumerate() {
                         let selected = self.selected == Some(i);
                         let text = account_label(a);
-                        content = content.child(
+                        rows = rows.child(
                             div()
                                 .id(("account", i))
                                 .role(Role::Button)
                                 .aria_label(text.clone())
                                 .aria_selected(selected)
+                                .when(selected, |d| d.aria_active_descendant())
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
@@ -696,6 +738,9 @@ impl Render for Accounts {
                                 .child(div().flex_1().min_w_0().truncate().child(text))
                                 .child(label(if a.temporary { "Session only" } else { STORE })),
                         )
+                    }
+                    if !self.book.entries.is_empty() {
+                        content = content.child(rows);
                     }
                     if let Some(i) = self.selected {
                         let a = &self.book.entries[i];
@@ -765,12 +810,16 @@ impl Render for Accounts {
         }
         panel
             .id("accounts-panel")
+            .role(Role::Group)
+            .aria_label(heading)
             .track_focus(&self.focus)
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .items_center()
             .on_key_down(cx.listener(
                 |s, e: &KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
                     key if s.screen == Screen::Tasks && s.task_key(key, w, cx) => {},
+                    key if s.screen == Screen::List && s.account_key(key, w, cx) => {},
                     "escape" => s.act(Cancel, w, cx),
                     "enter" if s.screen == Screen::List => s.act(Open, w, cx),
                     "enter" if matches!(s.screen,Screen::Form{..}) && s.writable => {

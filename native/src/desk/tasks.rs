@@ -4,34 +4,54 @@ pub(super) struct Tasks {
     pub(super) ids: Vec<Id>,
     pub(super) cursor: Option<usize>,
     list: ListState,
+    focus: FocusHandle,
 }
 
 impl Tasks {
-    pub(super) fn new(page: &Page) -> Self {
+    pub(super) fn new(page: &Page, focus: FocusHandle) -> Self {
         let ids = page.tasks();
         let cursor = ids
             .iter()
             .position(|&id| id == page.selected)
             .or_else(|| (!ids.is_empty()).then_some(0));
         let list = ListState::new(ids.len(), ListAlignment::Top, px(250.));
+        let mut tasks = Self {
+            ids,
+            cursor: None,
+            list,
+            focus,
+        };
         if let Some(ix) = cursor {
-            list.scroll_to_reveal_item(ix)
+            tasks.select(ix)
         }
-        Self { ids, cursor, list }
+        tasks
+    }
+    /// The list keeps rendering an off-screen item that holds the focused handle,
+    /// so the selected row carries the panel's.
+    fn select(&mut self, ix: usize) {
+        self.list.scroll_to_reveal_item(ix);
+        let top = self.list.logical_scroll_top();
+        if let Some(old) = self.cursor.replace(ix) {
+            self.list.splice(old..old + 1, 1);
+        }
+        self.list
+            .splice_focusable(ix..ix + 1, [Some(self.focus.clone())]);
+        self.list.scroll_to(top);
     }
     pub(super) fn reload(&mut self, old: &Page, fresh: &Page) {
         let selected = self.cursor.map(|ix| self.ids[ix]);
         let mut current = fresh.clone();
         current.root = old.root;
         self.ids = current.tasks();
-        self.cursor = selected.and_then(|n| {
+        self.cursor = None;
+        let cursor = selected.and_then(|n| {
             self.ids
                 .iter()
                 .position(|&id| id == n && old.issue(n).identity == current.issue(n).identity)
         });
         self.list.reset(self.ids.len());
-        if let Some(ix) = self.cursor {
-            self.list.scroll_to_reveal_item(ix)
+        if let Some(ix) = cursor {
+            self.select(ix)
         }
     }
 }
@@ -135,6 +155,8 @@ impl Desk {
         let partial = self.page.completeness() != Completeness::Complete;
         let mut panel = div()
             .id("tasks")
+            .role(Role::Group)
+            .aria_label("Next tasks")
             .track_focus(&self.focus)
             .size_full()
             .flex()
@@ -170,8 +192,7 @@ impl Desk {
                             "up" => tasks.cursor.map_or(last, |i| i.saturating_sub(1)),
                             _ => tasks.cursor.map_or(0, |i| (i + 1).min(last)),
                         };
-                        tasks.cursor = Some(ix);
-                        tasks.list.scroll_to_reveal_item(ix);
+                        tasks.select(ix);
                         cx.notify();
                     }
                     _ => {}
@@ -242,7 +263,7 @@ impl Desk {
                     .w_full()
                     .id("task-list")
                     .role(Role::ListBox)
-                    .aria_label("Next tasks")
+                    .aria_label("Unfinished issues")
                     .flex_1()
                     .min_h_0()
                     .child(
@@ -270,11 +291,76 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL, Completeness, Issue, Page, Tasks};
-    #[test]
-    fn refreshing_preserves_only_the_same_task() {
+    use super::{ALL, Completeness, Desk, Issue, Page, Tasks};
+    use gpui_kit::{AppContext, TestAppContext, VisualTestContext, base, px, size};
+    #[gpui_kit::test]
+    fn selected_task_keeps_accessibility_focus_off_screen(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut desk = None;
+        let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
+            let view = cx.new(|cx| Desk::new(w, cx));
+            desk = Some(view.clone());
+            base::Root::new(view, w, cx)
+        });
+        let desk = desk.unwrap();
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        v.simulate_accessibility_activation();
+        let focused = |v: &mut VisualTestContext| {
+            v.run_until_parked();
+            let tree: serde_json::Value = v.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+                serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+            });
+            let id = tree["active_descendant_focus"]
+                .as_str()
+                .expect("the selected task lost focus");
+            tree["nodes"][id]["aria"]["label"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        v.simulate_keystrokes("n home");
+        let first = focused(&mut v);
+        v.simulate_keystrokes("down");
+        let second = focused(&mut v);
+        assert_ne!(first, second);
+        let scroll = |v: &mut VisualTestContext, by: f32| {
+            v.update(|_, cx| {
+                let list = &desk.read(cx).tasks.as_ref().unwrap().list;
+                list.scroll_by(px(by));
+                list.logical_scroll_top()
+            })
+        };
+        let top = scroll(&mut v, 400.);
+        assert!(top.item_ix > 2);
+        assert_eq!(focused(&mut v), second);
+        v.simulate_keystrokes("up");
+        assert_eq!(focused(&mut v), first);
+        v.update(|_, cx| {
+            let top = desk.read(cx).tasks.as_ref().unwrap().list.logical_scroll_top();
+            assert_eq!(top.item_ix, 0);
+        });
+        v.simulate_keystrokes("end");
+        let last = focused(&mut v);
+        assert!(![first, second].contains(&last));
+        scroll(&mut v, -10_000.);
+        assert_eq!(focused(&mut v), last);
+        v.simulate_keystrokes("home down");
+        let selected = focused(&mut v);
+        scroll(&mut v, 78. + 30.);
+        focused(&mut v);
+        let before = scroll(&mut v, 0.);
+        assert_eq!((before.item_ix, before.offset_in_item), (1, px(30.)));
+        v.simulate_keystrokes("down");
+        assert_ne!(focused(&mut v), selected);
+        assert_eq!(scroll(&mut v, 0.), before);
+    }
+    #[gpui_kit::test]
+    fn refreshing_preserves_only_the_same_task(cx: &mut TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
         let page = Page::new(419);
-        let mut tasks = Tasks::new(&page);
+        let mut tasks = Tasks::new(&page, focus.clone());
         let mut issues = ALL.to_vec();
         issues.iter_mut().find(|i| i.id == 417).unwrap().done = Some(false);
         let refreshed =
@@ -290,7 +376,7 @@ mod tests {
             .native_id = "replacement".into();
         tasks.reload(&page, &refreshed(&issues));
         assert_eq!(tasks.cursor, None);
-        let mut tasks = Tasks::new(&page);
+        let mut tasks = Tasks::new(&page, focus);
         issues.retain(|i| i.id != 419);
         tasks.reload(&page, &refreshed(&issues));
         assert_eq!(tasks.cursor, None);

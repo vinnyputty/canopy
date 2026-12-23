@@ -25,6 +25,14 @@ fn inspect(v: &mut VisualTestContext) -> String {
         w.debug_a11y_tree_json().unwrap()
     })
 }
+fn focused(tree: &str) -> String {
+    let tree: serde_json::Value = serde_json::from_str(tree).unwrap();
+    let id = ["active_descendant_focus", "gpui_focus"]
+        .iter()
+        .find_map(|key| tree[key].as_str())
+        .expect("nothing has accessibility focus");
+    tree["nodes"][id]["aria"]["label"].as_str().unwrap().into()
+}
 #[gpui_kit::test]
 fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!(
@@ -69,7 +77,43 @@ fn saved_workspace_lifecycle(cx: &mut TestAppContext) {
             inspect(&mut v)
         }};
     }
-    act!(Action::Select(0));
+    let field = "Issue key or URL";
+    act!(Action::Select(1));
+    v.simulate_keystrokes("7 down up");
+    assert_eq!(focused(&inspect(&mut v)), field);
+    assert!(focused(&act!(Action::Cancel)).contains("Offline beta"));
+    let typed = |v: &mut VisualTestContext| {
+        v.update(|_, cx| view.read(cx).root.read(cx).value().to_string())
+    };
+    v.simulate_keystrokes("down");
+    assert!(focused(&inspect(&mut v)).contains("Offline beta"));
+    assert_eq!(typed(&mut v), "7");
+    v.update(|_, cx| view.update(cx, |s, _| s.pending = true));
+    v.simulate_keystrokes("up enter");
+    v.update(|_, cx| {
+        view.update(cx, |s, _| {
+            assert_eq!(s.selected, Some(1));
+            s.pending = false;
+        })
+    });
+    v.simulate_keystrokes("up up");
+    assert!(focused(&inspect(&mut v)).contains("Offline alpha"));
+    assert_eq!(typed(&mut v), "");
+    v.simulate_keystrokes("down");
+    assert!(focused(&inspect(&mut v)).contains("Offline beta"));
+    v.simulate_keystrokes("enter");
+    assert_eq!(focused(&inspect(&mut v)), field);
+    v.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.tree.is_none() && s.selected == Some(1));
+    });
+    v.simulate_keystrokes("7 enter");
+    assert!(inspect(&mut v).contains("Recover interrupted transfers"));
+    act!(Action::Cancel);
+    v.simulate_keystrokes("up");
+    assert!(focused(&inspect(&mut v)).contains("Offline alpha"));
+    assert_eq!(focused(&act!(Action::Remove(0))), "Disconnect account?");
+    act!(Action::Cancel);
     assert!(act!(Action::Open).contains("Recover interrupted transfers"));
     // Restoring a filtered position uses the same public workspace entry point as a saved view.
     v.update(|w, cx| {
@@ -283,6 +327,71 @@ fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
 }
 
 #[gpui_kit::test]
+fn account_keys_reveal_rows_and_empty_tasks_are_named(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut entity = None;
+    let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
+        let view = cx.new(|cx| {
+            let mut s = Accounts::empty(w, cx);
+            s.book.entries = (0..12).map(|i| account(&format!("team{i}"))).collect();
+            s.focus.focus(w, cx);
+            s
+        });
+        entity = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let mut v = VisualTestContext::from_window(window.into(), cx);
+    v.simulate_accessibility_activation();
+    let view = entity.unwrap();
+    assert_eq!(focused(&inspect(&mut v)), "Accounts");
+    let check = |v: &mut VisualTestContext, index: usize| {
+        assert!(focused(&inspect(v)).contains(&format!("Offline team{index} ")));
+        v.update(|_, cx| {
+            let s = view.read(cx);
+            let row = s.account_rows.borrow()[index];
+            let shown = s.scroll.bounds();
+            assert!(row.top() >= shown.top() && row.bottom() <= shown.bottom());
+        });
+    };
+    v.simulate_keystrokes("up");
+    check(&mut v, 11);
+    for index in (0..11).rev() {
+        v.simulate_keystrokes("up");
+        check(&mut v, index);
+    }
+    for index in 1..12 {
+        v.simulate_keystrokes("down");
+        check(&mut v, index);
+    }
+    v.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.selected = None;
+            cx.notify();
+        })
+    });
+    v.simulate_keystrokes("down");
+    check(&mut v, 0);
+    v.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.selected = None;
+            s.book.entries.clear();
+            cx.notify();
+        })
+    });
+    v.simulate_keystrokes("up down enter");
+    assert_eq!(focused(&inspect(&mut v)), "Accounts");
+    v.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.screen = super::Screen::Tasks;
+            cx.notify();
+        })
+    });
+    let empty: serde_json::Value = serde_json::from_str(&inspect(&mut v)).unwrap();
+    assert!(empty["nodes"].as_object().unwrap().values().any(|n| {
+        n["aria"]["role"] == "Status" && n["aria"]["label"] == "No unfinished issues"
+    }));
+}
+#[gpui_kit::test]
 fn workspace_large_task_keyboard_scroll(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let mut entity = None;
@@ -307,9 +416,11 @@ fn workspace_large_task_keyboard_scroll(cx: &mut TestAppContext) {
     let mut v = VisualTestContext::from_window(window.into(), cx);
     v.simulate_accessibility_activation();
     let view = entity.unwrap();
-    inspect(&mut v);
+    assert_eq!(focused(&inspect(&mut v)), "Task 0");
+    v.simulate_keystrokes("down");
+    assert_eq!(focused(&inspect(&mut v)), "Task 1");
     v.simulate_keystrokes("end");
-    inspect(&mut v);
+    assert_eq!(focused(&inspect(&mut v)), "Task 199");
     v.update(|_, cx| {
         let s = view.read(cx);
         assert_eq!(s.task_selected, 199);

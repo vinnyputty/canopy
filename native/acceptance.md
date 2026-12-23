@@ -78,6 +78,16 @@ In both builds the tree stayed empty for at least 12 seconds while the sample wa
 
 The 18 replay screenshots matched the earlier build pixel for pixel on macOS arm64 and on Ubuntu 22.04 x86-64. Disposable Keychain and GNOME Keyring entries passed write, read, stale-change refusal and deletion. We didn't open a saved account or the Linux window with this version.
 
+### Selected rows in Next tasks and Accounts
+
+On December 23, 2026, we changed both panels to report their selected row as focused. The offscreen tests read GPUI’s accessibility tree and passed for these cases:
+
+- **Next tasks inside a tree.** Focus starts on the selected task and follows Up and Down. With no unfinished issues, it stays on the panel, named “Next tasks”. The selected task keeps focus when you scroll it out of view.
+- **Next tasks from Accounts.** Focus follows Down and End through 200 tasks.
+- **Accounts.** The selected account has focus when you cancel back to the list. Up and Down move between accounts and scroll the selected one into view. Enter moves to that account’s issue field. While you type there, focus stays in the field and Enter opens the issue.
+
+We haven’t confirmed this on the Mac desktop because the screen was locked. Still to check there: `AXFocused` changes from 0 to 1 on the selected row, it follows the arrow keys, and VoiceOver reads each Next tasks row aloud.
+
 ### Contrast
 
 Using the solid sRGB fills, the outline connector has 4.94∶1 contrast on a selected row and 8.12∶1 on the ordinary background. The standard graph border measures 5.00∶1 against the panel and 3.43∶1 against its hover fill. These spot checks cover neither every state nor text rendered under system display overrides.
