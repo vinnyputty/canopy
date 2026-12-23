@@ -313,7 +313,7 @@ impl Desk {
                 if matches!(problem, Some(Problem::Unknown)) != matches!(action, Check) {
                     return;
                 }
-                let value = input.read(cx).value().to_string();
+                let value = input.read(cx).value().trim().to_string();
                 #[cfg(feature = "pilot")]
                 if eligible && issue.identity == *identity {
                     if let Some(account) = self.trial.edits.account.clone() {
@@ -557,7 +557,7 @@ impl Desk {
 mod tests {
     use super::{Action, Desk, DeskAction, Editor, Fault, Problem, Store};
     use crate::model::Page;
-    use gpui_kit::{AppContext, TestAppContext, VisualTestContext, base, px, size};
+    use gpui_kit::{AppContext, ClipboardItem, TestAppContext, VisualTestContext, base, px, size};
 
     #[cfg(feature = "pilot")]
     #[gpui_kit::test]
@@ -821,6 +821,36 @@ mod tests {
                 assert!(s.trial.edits.titles.is_empty() && !s.trial.edits.enabled);
                 assert_eq!(s.page.issue(419).title, "Recover interrupted transfers");
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn pasted_title_saves_without_surrounding_space(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut desk = None;
+        let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
+            let view = cx.new(|cx| Desk::new(w, cx));
+            desk = Some(view.clone());
+            base::Root::new(view, w, cx)
+        });
+        let desk = desk.unwrap();
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        v.simulate_keystrokes("cmd-shift-g enter");
+        v.run_until_parked();
+        v.simulate_keystrokes("e enter e");
+        v.run_until_parked();
+        v.write_to_clipboard(ClipboardItem::new_string("Resume\nuploads\n".into()));
+        v.simulate_keystrokes("secondary-a secondary-v");
+        v.update(|w, cx| {
+            desk.update(cx, |s, cx| {
+                let Some(Editor::Field { input, .. }) = &s.editor else {
+                    panic!("field missing")
+                };
+                assert_eq!(input.read(cx).value().as_ref(), "Resume uploads ");
+                s.edit_action(Action::Save, w, cx);
+                assert!(s.editor.is_none());
+                assert_eq!(s.page.issue(419).title, "Resume uploads");
+            })
         });
     }
 }

@@ -65,6 +65,21 @@ The verified small pair used manifest SHA-256 `5b4e3dfe9dd3c81e4b3ce3bb0cc8f9598
 
 The GPUI tests assert level and expansion. The macOS rows we queried did not return disclosure level, disclosing or expanded values. AccessKit maps list options to static text on macOS. The selected task returned `AXSelected=1` and `AXFocused=0`. Check those gaps with VoiceOver before relying on the announced hierarchy or list navigation. We left system settings alone.
 
+### Recheck with GPUI 0.3.0 on December 23, 2026
+
+We opened the offline sample built with GPUI 0.3.0, then the same sample built with the earlier `gpui-pre` 0.3.16, and read both accessibility trees on macOS arm64. Each window had the same 55 elements, with matching names, roles, selection and focus. #419 was selected and focused in both. Outline rows still omit disclosure level, disclosing and expanded values.
+
+Two things differ, because GPUI 0.3.0 uses an older AccessKit (0.24.1 instead of 0.25.2):
+
+- **Next tasks rows** carry their text in `AXTitle`. The earlier build used `AXValue`. They are still static text with the same wording and selection. Check with VoiceOver that each row is read aloud.
+- **Elements without a subrole**, such as ordinary buttons, now report `AXUnknown`.
+
+In both builds the tree stayed empty for at least 12 seconds while the sample was in the background. It filled in about half a second with the sample in front. We didn't resend the keyboard sequence above to the new window. The offscreen replay covers those keys.
+
+The 18 replay screenshots matched the earlier build pixel for pixel on macOS arm64 and on Ubuntu 22.04 x86-64. Disposable Keychain and GNOME Keyring entries passed write, read, stale-change refusal and deletion. We didn't open a saved account or the Linux window with this version.
+
+### Contrast
+
 Using the solid sRGB fills, the outline connector has 4.94∶1 contrast on a selected row and 8.12∶1 on the ordinary background. The standard graph border measures 5.00∶1 against the panel and 3.43∶1 against its hover fill. These spot checks cover neither every state nor text rendered under system display overrides.
 
 ## Live GitHub read on December 20, 2026
