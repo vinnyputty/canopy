@@ -107,6 +107,7 @@ pub fn open(account: &Account, root: &str) -> Check<super::Tree> {
 
 pub fn services() -> Services {
     Services {
+        tree: || open(&account("alpha"), "TEAM-10"),
         load: |_| {
             let mut book = Book::default();
             book.entries = vec![account("alpha"), account("beta")];
@@ -363,7 +364,6 @@ impl App {
     }
 }
 
-/// What a launch was told, or nothing if it is still waiting.
 /// What assistive technology is told.
 pub struct Screen(pub serde_json::Value);
 
@@ -394,6 +394,7 @@ impl Screen {
     }
 }
 
+/// What a launch was told, or nothing if it is still waiting.
 pub fn said(mut launch: UnixStream) -> String {
     launch.set_nonblocking(true).unwrap();
     let mut answer = [0; 64];

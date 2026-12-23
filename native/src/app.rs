@@ -5,7 +5,6 @@ use crate::{
     desktop,
     handoff::{self, Start},
     instance::{self, Answer, Launch, Listener, PATIENCE},
-    pilot,
     placement::Placement,
     profile::Profile,
     settings::{self, Kept},
@@ -17,7 +16,7 @@ use std::{ffi::OsString, path::Path, process::ExitCode};
 /// `arguments` are the ones after the program name.
 pub(crate) fn open(arguments: Vec<OsString>, services: Services) -> ExitCode {
     match handoff::start(arguments) {
-        Start::Tree => tree(),
+        Start::Tree => tree(services),
         Start::Workspace(arguments) => workspace(arguments, services),
     }
 }
@@ -33,12 +32,12 @@ fn refuse(reason: String) -> ExitCode {
 
 /// Opens the tree the command line describes. It only reads the settings of the profile and writes
 /// nothing there, so it runs beside a copy that has the profile open.
-fn tree() -> ExitCode {
+fn tree(services: Services) -> ExitCode {
     let profile = match profile() {
         Ok(profile) => profile,
         Err(code) => return code,
     };
-    let tree = match pilot::connect() {
+    let tree = match (services.tree)() {
         Ok(tree) => tree,
         Err(e) => {
             eprintln!("Live pilot failed: {e}");
@@ -82,8 +81,6 @@ fn workspace(arguments: Vec<String>, services: Services) -> ExitCode {
                     placement.settle(w);
                     let mut accounts = Accounts::workspace(profile, placement, services, w, cx);
                     accounts.listen(arguments, events, w, cx);
-                    #[cfg(test)]
-                    tests::opened(w, cx);
                     accounts
                 },
             );
@@ -138,7 +135,11 @@ fn run(
                     gpui_kit::open_window(options, cx, move |w, cx| {
                         desktop::take_focus(w);
                         settings::follow(w);
-                        cx.new(|cx| create(w, cx))
+                        cx.new(|cx| {
+                            #[cfg(test)]
+                            tests::opened(w, cx);
+                            create(w, cx)
+                        })
                     })
                 });
                 if open.await.is_err() {

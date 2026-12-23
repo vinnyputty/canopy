@@ -126,6 +126,8 @@ fn tour(see: impl Fn(&mut App, &str)) {
         see(&mut app, "tree-again");
         app.press("home g down enter");
         see(&mut app, "graph");
+        app.press("pagedown pagedown pagedown pagedown");
+        see(&mut app, "graph-end");
         app.press("g h");
         see(&mut app, "help");
         app.press("h n down");
@@ -308,7 +310,9 @@ fn the_sample_stands_out_and_fits_too() {
     });
 }
 
-/// Text that is cut off, runs into other text or leaves the window.
+/// Letters and icons that are cut, run into other text or leave the window.
+///
+/// Text that ends in "…" is whole here, so this can't tell where names are shortened.
 ///
 /// Whole pages scroll up and down, and so do lists, so their first and last lines may be cut there.
 /// The graph and the text of a field scroll sideways, so `sideways` areas may be cut there.
@@ -339,7 +343,7 @@ fn broken(frame: &Frame, page: bool, sideways: impl Fn(Bounds<Pixels>) -> bool) 
 }
 
 #[test]
-fn nothing_is_cut_off_in_any_size() {
+fn no_letter_is_cut_or_covered_in_any_size() {
     let problems = std::cell::RefCell::new(vec![]);
     tour(|app, name| {
         for size in [SMALLEST, USUAL] {
@@ -349,7 +353,7 @@ fn nothing_is_cut_off_in_any_size() {
                 let page = app.update(|s, _, _| s.tree.is_none() || s.leaving.is_some());
                 for problem in broken(&frame, page, |area| match name {
                     "edit" => area.size.height < px(24.),
-                    "graph" => area.right() == size.width || area.left() == px(0.),
+                    "graph" | "graph-end" => area.right() == size.width || area.left() == px(0.),
                     _ => false,
                 }) {
                     problems
@@ -421,22 +425,93 @@ fn a_card_taller_than_the_window_scrolls_to_its_top() {
     });
 }
 
+/// The lines of dashes that are whole in `frame`, by how many dashes they have.
+fn lines(frame: &Frame) -> std::collections::BTreeMap<i32, usize> {
+    let mut lines = std::collections::BTreeMap::new();
+    let dashes = frame.visible().filter(|mark| {
+        let size = mark.whole.size;
+        mark.seen.size.height == size.height && size.height < px(3.) && size.width > px(7.)
+    });
+    for dash in dashes {
+        *lines.entry(f32::from(dash.whole.top()) as i32).or_default() += 1;
+    }
+    lines
+}
+
+#[test]
+fn page_keys_show_every_line_of_a_description() {
+    const LINES: usize = 25;
+    painted::run(|cx| {
+        let mut app = App::new(cx);
+        answer(|rows| {
+            let body = (1..=LINES).map(|n| "— ".repeat(n)).collect::<Vec<_>>();
+            rows[1]["body"] = body.join("\n").into();
+            rows[1]["labels"] = json!([]);
+            Ok(())
+        });
+        app.act(Action::Resume);
+        app.shown();
+        for (size, text) in [
+            (SMALLEST, TextSize::Large),
+            (SMALLEST, TextSize::Small),
+            (USUAL, TextSize::Large),
+        ] {
+            resize(&mut app, size, text);
+            for graph in [false, true] {
+                app.press("r home down enter");
+                if graph {
+                    app.press("g");
+                }
+                for key in ["pagedown", "pageup"] {
+                    let mut seen = std::collections::BTreeSet::new();
+                    let places = |frame: &Frame| -> Vec<_> {
+                        frame.visible().map(|mark| mark.whole).collect()
+                    };
+                    let mut now = paint(&mut app, None);
+                    loop {
+                        seen.extend(lines(&now).into_values());
+                        app.press(key);
+                        let next = paint(&mut app, None);
+                        if places(&next) == places(&now) {
+                            break;
+                        }
+                        now = next;
+                    }
+                    let missing: Vec<_> = (1..=LINES).filter(|n| !seen.contains(n)).collect();
+                    assert!(missing.is_empty(), "{key} {size:?} {text:?} {graph}: {missing:?}");
+                }
+                if graph {
+                    app.press("g");
+                }
+                app.press("escape");
+            }
+        }
+    });
+}
+
 /// Saves pictures of every screen in the folder `CANOPY_PICTURES` names.
 #[test]
 #[ignore = "Saves pictures for people to look at"]
 fn pictures() {
     let folder = std::env::var("CANOPY_PICTURES").expect("CANOPY_PICTURES names a folder");
+    let paint = |app: &mut App, name: &str, picture: String| {
+        // A window of another size keeps how far the details have scrolled, not their end.
+        if name == "graph-end" {
+            app.press(&["pagedown"; 12].join(" "));
+        }
+        paint(app, Some(&format!("{folder}/{name}-{picture}.png")));
+    };
     tour(|app, name| {
         for (size, width) in [(USUAL, "1000"), (SMALLEST, "640")] {
             for (theme, title) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
                 app.v
                     .update(|_, cx| settings::change(cx, |c| c.theme = theme));
                 resize(app, size, TextSize::Medium);
-                paint(app, Some(&format!("{folder}/{name}-{title}-{width}.png")));
+                paint(app, name, format!("{title}-{width}"));
             }
         }
         resize(app, SMALLEST, TextSize::Large);
-        paint(app, Some(&format!("{folder}/{name}-large-640.png")));
+        paint(app, name, "large-640".into());
         resize(app, USUAL, TextSize::Medium);
     });
 }

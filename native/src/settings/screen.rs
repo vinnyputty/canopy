@@ -45,14 +45,58 @@ pub(crate) fn offer(cx: &mut App) {
     });
 }
 
-struct Shown(WeakEntity<Screen>);
+/// Who has the keyboard while Settings lies over the window.
+struct Shown {
+    sheet: FocusHandle,
+    /// What has the focus in Settings.
+    inside: FocusHandle,
+    /// What gets it when Settings closes.
+    back: Option<FocusHandle>,
+}
 
 impl Global for Shown {}
 
 /// Whether Settings lies over the window.
 pub(crate) fn is_open(cx: &App) -> bool {
-    cx.try_global::<Shown>()
-        .is_some_and(|shown| shown.0.upgrade().is_some())
+    cx.has_global::<Shown>()
+}
+
+/// Keeps the focus in Settings while it is open. The view under it calls this before it draws, so
+/// that work which finishes there can ask for the focus as if Settings weren't open. The last to
+/// ask gets it when Settings closes, or `home` if that is gone by then.
+pub(crate) fn hold(home: &FocusHandle, w: &mut Window, cx: &mut App) {
+    if !is_open(cx) {
+        return;
+    }
+    if w.has_active_sheet(cx) {
+        return keep(w, cx);
+    }
+    if let Some(back) = cx.remove_global::<Shown>().back {
+        back.focus(w, cx);
+    }
+    let home = home.clone();
+    w.defer(cx, move |w, cx| {
+        if !w.focused(cx).is_some_and(|now| now.is_rendered(w)) {
+            home.focus(w, cx);
+        }
+    });
+}
+
+fn keep(w: &mut Window, cx: &mut App) {
+    let shown = cx.global::<Shown>();
+    let now = w.focused(cx);
+    let held = now.as_ref().is_some_and(|now| {
+        [&shown.sheet, &shown.inside].contains(&now) || shown.sheet.contains(now, w)
+    });
+    if held {
+        cx.global_mut::<Shown>().inside = now.unwrap();
+        return;
+    }
+    let inside = shown.inside.clone();
+    if now.is_some() {
+        cx.global_mut::<Shown>().back = now;
+    }
+    inside.focus(w, cx);
 }
 
 /// Puts an open menu away while Settings lies over the window. The menu keeps its focus and place,
@@ -76,8 +120,8 @@ fn open(w: &mut Window, cx: &mut App) {
         list.rewind();
         Screen { list }
     });
-    cx.set_global(Shown(screen.downgrade()));
-    let focus = screen.read(cx).list.focus.clone();
+    let inside = screen.read(cx).list.focus.clone();
+    let back = w.focused(cx);
     w.open_sheet(cx, move |sheet, w, _| {
         let size: DefiniteLength = if w.viewport_size().width < BESIDE {
             relative(1.)
@@ -90,14 +134,27 @@ fn open(w: &mut Window, cx: &mut App) {
             .resizable(false)
             .child(screen.clone())
     });
-    focus.focus(w, cx);
+    // The kit gives a new sheet the focus.
+    let sheet = w.focused(cx).unwrap_or_else(|| inside.clone());
+    inside.focus(w, cx);
+    cx.set_global(Shown {
+        sheet,
+        inside,
+        back,
+    });
 }
 
 /// Closes Settings for something that needs an answer or the whole window.
 #[cfg(feature = "pilot")]
 pub(crate) fn close(w: &mut Window, cx: &mut App) {
-    if w.has_active_sheet(cx) {
-        w.close_sheet(cx);
+    if !w.has_active_sheet(cx) {
+        return;
+    }
+    keep(w, cx);
+    w.close_sheet(cx);
+    // Now, so that whoever closes Settings can still move the focus.
+    if let Some(back) = cx.global_mut::<Shown>().back.take() {
+        back.focus(w, cx);
     }
 }
 
@@ -151,7 +208,7 @@ fn choices<T: Choice>(
     let l = look(cx);
     let radios = T::ALL
         .iter()
-        .map(|(_, stored, label)| Radio::new(*stored).label(*label).small());
+        .map(|(_, stored, label)| Radio::new(*stored).label(*label).small().pr(u(3.)));
     div()
         .id(id)
         .role(Role::Group)
@@ -162,7 +219,7 @@ fn choices<T: Choice>(
         .child(div().text_color(rgb(l.soft)).text_size(u(12.)).child(name))
         .child(
             RadioGroup::horizontal(SharedString::from(format!("{id}-values")))
-                .gap(u(18.))
+                .gap(u(15.))
                 .children(radios)
                 .selected_index(T::ALL.iter().position(|(value, ..)| *value == now))
                 .on_change(move |ix: &usize, _, cx| change(cx, |c| set(c, T::ALL[*ix].0))),

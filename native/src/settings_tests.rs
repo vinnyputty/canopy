@@ -4,7 +4,7 @@ use crate::{
     look::look,
     profile::tests::Home,
 };
-use gpui_kit::{TestAppContext, px};
+use gpui_kit::{TestAppContext, px, size};
 use serde_json::json;
 use std::fs;
 
@@ -227,30 +227,16 @@ fn system_follows_the_desktop_and_the_other_themes_do_not(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn an_electron_look_carries_over(cx: &mut TestAppContext) {
+fn a_new_window_keeps_the_theme_it_opened_with(cx: &mut TestAppContext) {
     let mut app = Window_::with_tree(cx);
-    app.v.update(|_, cx| {
-        let theirs = json!({
-            "version": 5, "theme": "dark", "palette": "ocean", "views": [],
-            "reading": {"textSize": "small", "spacing": "comfortable"},
-        });
-        adopt(&theirs, cx)
+    app.v.update(|_, cx| start(Kept::default(), WindowAppearance::Dark, cx));
+    // It reports light at first, like every window here.
+    app.v.cx.open_window(size(px(300.), px(300.)), |w, _| {
+        follow(w);
+        gpui_kit::Empty
     });
-    assert_eq!(
-        on_disk(&app),
-        json!({"theme": "dark", "palette": "ocean", "reading": {"textSize": "small"}})
-    );
-    app.v.update(|_, cx| adopt(&json!({"theme": "light"}), cx));
-    assert_eq!(
-        chosen(&mut app),
-        Choices {
-            theme: Theme::Light,
-            spacing: Spacing::Compact,
-            ..Default::default()
-        }
-    );
-    app.v.update(|_, cx| adopt(&json!([]), cx));
-    assert_eq!(chosen(&mut app).theme, Theme::System);
+    app.v.run_until_parked();
+    assert!(dark(&mut app));
 }
 
 #[gpui_kit::test]

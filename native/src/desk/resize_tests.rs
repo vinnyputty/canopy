@@ -91,6 +91,47 @@ fn the_tree_keeps_its_place(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_page_is_never_more_than_the_tree_shows(cx: &mut TestAppContext) {
+    let mut app = app(cx);
+    app.v.simulate_resize(size(px(640.), px(380.)));
+    app.v.update(|_, cx| settings::change(cx, |c| c.text = TextSize::Large));
+    app.desk(|desk, _, _| {
+        let id = desk.rows[42].id;
+        desk.page.choose(id);
+    });
+    app.press("enter");
+    // Leaves only the top of the issue in view.
+    app.desk(|desk, _, cx| {
+        desk.list.scroll_to(ListOffset {
+            item_ix: 38,
+            offset_in_item: px(28.),
+        });
+        cx.notify();
+    });
+    app.screen();
+    let row = |app: &mut App| app.desk(|desk, _, _| desk.list.bounds_for_item(42).unwrap());
+    let list = app.desk(|desk, _, _| desk.list.viewport_bounds());
+    let before = row(&mut app);
+    assert!(before.bottom() - list.bottom() > list.size.height, "{before:?} {list:?}");
+    app.press("pagedown");
+    let moved = before.top() - row(&mut app).top();
+    assert!(moved > px(0.) && moved < list.size.height, "{moved:?} {list:?}");
+}
+
+#[gpui_kit::test]
+fn details_under_the_graph_keep_their_place(cx: &mut TestAppContext) {
+    let mut app = app(cx);
+    app.press("g enter pagedown pagedown");
+    let fraction = |desk: &mut Desk| desk.body_scroll.offset().y / desk.body_scroll.max_offset().y;
+    let read = app.desk(|desk, _, _| fraction(desk));
+    assert!(read < -0.1, "{read}");
+    every_choice(&mut app, |app, _| {
+        let now = app.desk(|desk, _, _| fraction(desk));
+        assert!((now - read).abs() < 0.01, "{now} instead of {read}");
+    });
+}
+
+#[gpui_kit::test]
 fn other_tabs_and_history_keep_their_place(cx: &mut TestAppContext) {
     let mut app = app(cx);
     app.desk(|desk, _, _| {

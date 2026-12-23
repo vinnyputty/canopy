@@ -128,7 +128,7 @@ impl Desk {
             .child(
                 line.child(
                     text(issue.key, l.accent, 13.)
-                        .w(px(if self.trial.connected() { 160. } else { 52. }))
+                        .w(u(if self.trial.connected() { 160. } else { 52. }))
                         .mr(u(8.))
                         .flex_none()
                         .truncate(),

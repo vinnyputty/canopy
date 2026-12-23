@@ -691,28 +691,17 @@ impl Desk {
             .aria_label(description.clone())
             .aria_description(format!("Owner: {}", i.who))
             .min_w_0()
-            .max_h(u(95.))
-            .overflow_y_scroll()
-            .track_scroll(&self.body_scroll)
+            .when(!self.graph, |body| {
+                body.max_h(u(95.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.body_scroll)
+            })
             .child(
                 text(description, l.ink, 13.)
                     .line_height(u(19.))
                     .w_full(),
             );
-        let (part, scroll) = (self.body_part.clone(), self.body_scroll.clone());
-        // Comes after the description, whose height is known by then.
-        let place = canvas(
-            move |_, w, cx| {
-                if let Some(part) = part.take() {
-                    let end = scroll.max_offset().y;
-                    scroll.set_offset(point(scroll.offset().x, end * part));
-                    w.defer(cx, |w, _| w.refresh());
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0();
+        let place = (!self.graph).then(|| self.body_place());
         let close = self.btn("close", "Close  ×", DeskAction::Close, l.soft, cx);
         if wide {
             return meta
@@ -721,8 +710,9 @@ impl Desk {
                 .border_color(rgb(l.accent))
                 .px(u(16.))
                 .py(u(5.))
+                .when(self.graph, |meta| meta.items_start())
                 .child(body.flex_1())
-                .child(place)
+                .children(place)
                 .child(close);
         }
         div()
@@ -737,7 +727,48 @@ impl Desk {
             .pb(u(10.))
             .child(meta.child(div().flex_1()).child(close))
             .child(body.mt(u(3.)))
-            .child(place)
+            .children(place)
+    }
+    /// Puts the description back where it was read. Goes after the part that scrolls, whose height
+    /// is known by then.
+    fn body_place(&self) -> impl IntoElement + use<> {
+        let (part, scroll) = (self.body_part.clone(), self.body_scroll.clone());
+        canvas(
+            move |_, w, cx| {
+                if let Some(part) = part.take() {
+                    let end = scroll.max_offset().y;
+                    scroll.set_offset(point(scroll.offset().x, end * part));
+                    w.defer(cx, |w, _| w.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+    /// Reads on in the open issue, or back. The description may only be partly in sight itself.
+    fn turn_page(&self, on: bool, w: &Window) {
+        let line = u(19.).to_pixels(w.rem_size());
+        let page = |room: Pixels| (room - line).max(line);
+        let body = &self.body_scroll;
+        let (at, end) = (body.offset().y, -body.max_offset().y);
+        let row = self.rows.iter().position(|row| Some(row.id) == self.page.opened);
+        if let Some(row) = row.filter(|_| !self.graph)
+            && let Some(row) = self.list.bounds_for_item(row)
+        {
+            let list = self.list.viewport_bounds();
+            let hidden = match on {
+                true => row.bottom() - list.bottom(),
+                false => list.top() - row.top(),
+            };
+            if hidden > px(0.5) && (on || at >= px(0.)) {
+                let by = hidden.min(page(list.size.height));
+                return self.list.scroll_by(if on { by } else { -by });
+            }
+        }
+        let by = page(body.bounds().size.height);
+        let to = if on { at - by } else { at + by };
+        body.set_offset(point(px(0.), to.clamp(end, px(0.))));
     }
     fn row(&self, ix: usize, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let l = look(cx);
@@ -1000,9 +1031,15 @@ impl Desk {
         )
     }
 }
+impl Focusable for Desk {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use DeskAction::*;
+        crate::settings::hold(&self.focus, w, cx);
         if self.editor.is_some() {
             return self.editor_panel(cx).into_any_element();
         }
@@ -1268,12 +1305,7 @@ impl Render for Desk {
                         }
                     }
                     ("pageup" | "pagedown", _) if s.page.opened.is_some() => {
-                        let scroll = &s.body_scroll;
-                        let dy = if k == "pageup" { px(76.) } else { px(-76.) };
-                        scroll.set_offset(point(
-                            px(0.),
-                            (scroll.offset().y + dy).clamp(-scroll.max_offset().y, px(0.)),
-                        ));
+                        s.turn_page(k == "pagedown", w);
                         cx.notify();
                         return;
                     }
@@ -1320,8 +1352,10 @@ impl Render for Desk {
                     .flex_none()
                     .max_h(relative(0.5))
                     .overflow_y_scroll()
+                    .track_scroll(&self.body_scroll)
                     .child(self.details(n, wide, cx))
             });
+            let place = details.is_some().then(|| self.body_place());
             panel = panel.child(
                 div()
                     .flex_1()
@@ -1329,7 +1363,8 @@ impl Render for Desk {
                     .flex()
                     .flex_col()
                     .child(graph)
-                    .children(details),
+                    .children(details)
+                    .children(place),
             );
         } else {
             let v = cx.entity();

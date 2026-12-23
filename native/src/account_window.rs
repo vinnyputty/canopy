@@ -2,6 +2,8 @@
 pub(crate) mod harness;
 mod leaving;
 #[cfg(test)]
+mod holding_tests;
+#[cfg(test)]
 mod look_tests;
 mod opening;
 #[cfg(test)]
@@ -79,6 +81,8 @@ enum Action {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Services {
+    /// Reads the tree that the command line describes.
+    pub(crate) tree: fn() -> Check<Tree>,
     pub(crate) load: fn(&Profile) -> Check<Book>,
     pub(crate) save: fn(Book, &Profile) -> Check<Book>,
     pub(crate) verify: fn(Credentials) -> Check<Account>,
@@ -94,6 +98,7 @@ pub(crate) struct Services {
 impl Default for Services {
     fn default() -> Self {
         Self {
+            tree: crate::pilot::connect,
             load: Book::load,
             save: Book::save,
             verify: Account::verify,
@@ -707,9 +712,14 @@ fn field(l: Look, name: &'static str, state: &Entity<InputState>) -> Div {
         .child(Input::new(state).aria_label(name).bg(rgb(l.bg)))
 }
 impl Render for Accounts {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use self::Action::*;
         let l = look(cx);
+        let home = match &self.tree {
+            Some(tree) if self.leaving.is_none() => tree.focus_handle(cx),
+            _ => self.focus.clone(),
+        };
+        settings::hold(&home, w, cx);
         if let Some(leaving) = self.leaving {
             return self.leaving_panel(leaving, cx).into_any_element();
         }

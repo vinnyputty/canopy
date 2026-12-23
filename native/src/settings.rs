@@ -4,7 +4,7 @@ mod screen;
 
 use crate::look::Look;
 use gpui_kit::{App, Global, SharedString, Window, WindowAppearance};
-pub(crate) use screen::{KEYS, above, button, offer};
+pub(crate) use screen::{KEYS, above, button, hold, offer};
 #[cfg(feature = "pilot")]
 pub(crate) use screen::{OpenSettings, close};
 use serde_json::{Map, Value};
@@ -178,8 +178,14 @@ pub(crate) fn start(kept: Kept, system: WindowAppearance, cx: &mut App) {
 
 /// Follows the desktop's own light or dark setting while `w` is open.
 pub(crate) fn follow(w: &mut Window) {
-    w.observe_window_appearance(|w, cx| system_changed(w.appearance(), cx))
-        .detach();
+    // A new window reports a change right away, on Linux before it knows the desktop's setting.
+    let mut last = w.appearance();
+    w.observe_window_appearance(move |w, cx| {
+        if std::mem::replace(&mut last, w.appearance()) != last {
+            system_changed(last, cx)
+        }
+    })
+    .detach();
 }
 
 fn system_changed(appearance: WindowAppearance, cx: &mut App) {
@@ -205,19 +211,6 @@ pub(crate) fn change(cx: &mut App, change: impl FnOnce(&mut Choices)) {
         settings.unsaved = !bytes.is_ok_and(|bytes| save(&bytes));
     }
     apply(cx);
-}
-
-/// Takes over the look of an Electron workspace, given what Electron saves for it: `theme`,
-/// `palette` and `reading`. A workspace from before Electron had a reading setting is compact.
-#[allow(dead_code)]
-pub(crate) fn adopt(workspace: &Value, cx: &mut App) {
-    let empty = Map::new();
-    let stored = workspace.as_object().unwrap_or(&empty);
-    let mut theirs = Choices::read(stored);
-    if !stored.contains_key(READING) {
-        theirs.spacing = Spacing::Compact;
-    }
-    change(cx, |choices| *choices = theirs);
 }
 
 fn apply(cx: &mut App) {
