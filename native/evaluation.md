@@ -7,7 +7,7 @@ Keep Electron installed for regular work. Build the same commit on each machine 
 Use a clean checkout with [Bazelisk](https://github.com/bazelbuild/bazelisk) available as `bazel`. The build scripts need `realpath` on your `PATH`. Run `command -v realpath` to check. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads the locked dependencies on the first build. The tests use synthetic data.
 
 - **Apple Silicon Mac** (`arm64`). Use Apple’s Command Line Tools and a Metal-capable display.
-- **Linux** (`x86_64`). Start with a Wayland session. We tested Sway on Ubuntu 22.04. The same package also supports X11. Use a C/C++ toolchain, pkg-config, Wayland, X11 and xkbcommon development libraries and a working graphics driver. The build links both display backends. To save accounts, run a Secret Service provider such as GNOME Keyring on the session bus and unlock its default collection. You can also connect for one session.
+- **Linux** (`x86_64`). Start with a Wayland session. We tested Sway on Ubuntu 22.04. The same package also supports X11. Use a C/C++ toolchain, pkg-config, fontconfig, Wayland, X11 and xkbcommon development libraries and a working graphics driver. The build links both display backends. To save accounts, run a Secret Service provider such as GNOME Keyring on the session bus and unlock its default collection. You can also connect for one session.
 
 From the repository root, compare the first command’s output across machines and record the platform and Rust version.
 

@@ -12,7 +12,7 @@ For an approved exclusive session, the [live desktop comparison](../docs/gpui-ba
 
 ## Run from the repository root
 
-Use Bazelisk and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The build scripts need `realpath` on your `PATH`. Run `command -v realpath` to check. The offscreen check needs a Metal-capable Mac. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
+Use Bazelisk and the macOS Command Line Tools including the SDK, linker, `plutil` and `codesign`. The build scripts need `realpath` on your `PATH`. Run `command -v realpath` to check. The offscreen check needs a Metal-capable Mac, or the [Linux setup](evaluation.md#build-on-each-machine) with a graphics driver. Software rendering is enough. Bazel downloads Rust 1.100.1 and Cargo. Cargo downloads locked dependencies on first use and writes builds under `native/target/`. Run the commands in sequence.
 
 ```sh
 bazel run //native:check
@@ -24,6 +24,17 @@ The check rehearses profile recovery and disposable macOS bundle replacement, ru
 Both commands exit zero on success. A missing tool or failed step prints a diagnostic and exits nonzero. If a download fails, restore network access and retry. After both builds have populated the caches, set `CARGO_NET_OFFLINE=true` to prevent Cargo network access. Bazel has its own cache. Delete `native/target/` to discard the local builds and generated captures.
 
 Choose **Help** or press H in Outline for offline setup and a diagnostics preview. Use Electron for `--canopy-open`. See [desktop behavior and release support](desktop.md) for the close prompt, bundle rehearsal and platform limits.
+
+### What CI covers
+
+Every pull request runs `//native:check` and then `//native:package-pilot` on an Apple Silicon Mac and on x86-64 Linux. Windows runs no native work. These runs sit in the `native` jobs beside the Electron ones. The three required `check` jobs pass only when every Electron and native job passes, so a native failure blocks the merge and shows red on all three. Open the red `native` job to see what failed. The native jobs run again after each merge to `main`, which gives the next pull request a build cache to start from.
+
+The offscreen replay runs on both systems. Linux draws with software rendering. The replay fails if it cannot find a renderer or if the first window comes out blank. CI does not open the pilot on a real desktop, connect an account or save a token.
+
+Look for two kinds of download on the run’s summary page. The pilot appears once packaging succeeds. Screenshots appear once the replay has saved some, even if it fails later.
+
+- `Canopy-Pilot-macOS` and `Canopy-Pilot-Linux` hold the packaged pilot. Unzip the download, then run `tar -xzf` on the archive inside. The Linux copy needs Ubuntu 26.04 or a system at least as new. On an older one, [build it there](evaluation.md#build-on-each-machine). macOS may block the downloaded app because it is signed only for local use.
+- `native-replay-macOS` and `native-replay-Linux` hold the replay screenshots for 14 days.
 
 Run `bazel run //native:compare` separately for the [offline model comparison](../docs/gpui-baseline.md#paired-offline-comparison). It checks ordered results before timing either model and prints a JSON report path. Neither desktop app opens.
 

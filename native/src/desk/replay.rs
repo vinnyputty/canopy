@@ -36,10 +36,12 @@ pub fn run() {
         })
         .unwrap();
     ctx.run_until_parked();
-    ctx.capture_screenshot(handle.into())
-        .unwrap()
-        .save("outline.png")
-        .unwrap();
+    let outline = ctx.capture_screenshot(handle.into()).unwrap();
+    outline.save("outline.png").unwrap();
+    assert!(
+        outline.pixels().any(|pixel| pixel != outline.get_pixel(0, 0)),
+        "the offscreen renderer drew a blank window"
+    );
     let v = saved.unwrap();
     macro_rules! update {
         ($op:expr) => {{

@@ -1,9 +1,13 @@
 name: Canopy
 on:
   pull_request:
+  # Pull requests can only reuse caches saved on main.
+  push:
+    branches: [main]
   workflow_dispatch:
 jobs:
-  check:
+  electron:
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -50,3 +54,70 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: bazel-contrib/setup-bazel@0.19.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          # The Electron job saves different contents under the same keys.
+          cache-version: native
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            native/target/.rustc_info.json
+            native/target/release
+          key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('MODULE.bazel', 'native/Cargo.toml', 'native/Cargo.lock') }}
+      - name: Install Linux build and rendering packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libwayland-dev libxkbcommon-x11-dev mesa-vulkan-drivers
+      - run: bazel run //native:check
+      - run: bazel run //native:package-pilot
+      - name: Archive Canopy Pilot
+        # Artifact uploads drop the executable permissions the pilot needs.
+        run: tar -czf "$RUNNER_TEMP/canopy-pilot-$RUNNER_OS.tar.gz" -C native/target "$PILOT"
+        env:
+          COPYFILE_DISABLE: 1
+          PILOT: ${{ runner.os == 'macOS' && 'Canopy Pilot.app' || 'canopy-pilot' }}
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Canopy-Pilot-${{ runner.os }}
+          path: ${{ runner.temp }}/canopy-pilot-${{ runner.os }}.tar.gz
+          if-no-files-found: error
+      - name: Upload native replay screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: native-replay-${{ runner.os }}
+          path: native/target/replay.*/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+  # The main ruleset requires these three names. A skipped required check counts
+  # as passing, so this job always runs and fails unless both results succeed.
+  check:
+    needs: [electron, native]
+    if: always() && github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the Electron and native jobs to pass
+        run: |
+          echo "Electron: $ELECTRON"
+          echo "Native: $NATIVE"
+          [[ $ELECTRON == success && $NATIVE == success ]]
+        env:
+          ELECTRON: ${{ needs.electron.result }}
+          NATIVE: ${{ needs.native.result }}
