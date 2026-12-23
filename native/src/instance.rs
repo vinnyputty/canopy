@@ -142,8 +142,8 @@ fn at_socket<T>(directory: &Path, act: impl Fn(&Path) -> io::Result<T>) -> Resul
 
 fn ask(mut stream: UnixStream, arguments: &[String], deadline: Instant) -> Option<Answer> {
     let answer = exchange(&mut stream, arguments, deadline);
-    // A process being launched on another thread can briefly share this connection. Closing our
-    // copy would leave the running copy believing that this launch still waits.
+    // Any process that shares this connection would keep it open after we close our copy, and the
+    // running copy would believe that this launch still waits.
     let _ = stream.shutdown(Shutdown::Both);
     answer
 }
@@ -168,7 +168,12 @@ fn read_line(stream: &mut UnixStream, longest: usize, deadline: Instant) -> Opti
     let mut line = vec![];
     let mut part = [0; 4096];
     loop {
-        stream.set_read_timeout(Some(left(deadline)?)).ok()?;
+        match stream.set_read_timeout(Some(left(deadline)?)) {
+            // macOS refuses once the other end has closed. What it sent can still be read, and
+            // reading no longer waits.
+            Err(error) if error.kind() != ErrorKind::InvalidInput => return None,
+            _ => {}
+        }
         match stream.read(&mut part) {
             Ok(0) => return None,
             Ok(count) => line.extend_from_slice(&part[..count]),
