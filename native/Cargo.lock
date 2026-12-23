@@ -931,6 +931,7 @@ dependencies = [
 name = "canopy"
 version = "0.1.0"
 dependencies = [
+ "accesskit_macos 0.26.3",
  "async-channel",
  "form_urlencoded",
  "futures-lite",
