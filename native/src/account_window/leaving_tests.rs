@@ -1,7 +1,7 @@
-use super::{ACCOUNT, Choice, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, SETTLED, UNFINISHED};
+use super::{ACCOUNT, CONNECTING, Choice, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, SETTLED, UNFINISHED};
 use crate::{
     account_window::{
-        Action,
+        Action, Screen,
         harness::{App, REPLY, WRITTEN, account, issue, said},
     },
     desk::{edit::Problem, position::Goal},
@@ -381,20 +381,78 @@ fn being_told_to_stop_says_what_it_cut_short(cx: &mut TestAppContext) {
     assert_eq!(cut_short(&mut app), Some(ACCOUNT));
 }
 
+/// Starts connecting alpha again while a saved tree is stuck, then quits.
+fn quit_while_connecting(cx: &mut TestAppContext) -> App {
+    let mut app = App::with_tree(cx);
+    app.act(Action::Reconnect(0));
+    app.update(|s, w, cx| {
+        s.services.verify = |_| Ok(account("alpha"));
+        s.services.save = |_, _| panic!("nothing may be saved now");
+        s.saves.waiting += 1;
+        s.act(Action::Connect, w, cx);
+        assert!(s.connecting() && !s.may_leave(w, cx));
+    });
+    app
+}
+
+#[gpui_kit::test]
+fn an_account_is_not_saved_on_the_way_out(cx: &mut TestAppContext) {
+    let mut app = quit_while_connecting(cx);
+    assert!(app.shown().contains(CONNECTING));
+    app.update(|s, _, _| assert!(s.screen != Screen::Saving && s.screen != Screen::SaveFailed));
+    app.v.executor().advance_clock(LAST_TREES);
+    app.v.run_until_parked();
+    assert_eq!((leaving(&mut app), QUITS.get()), (Some(Leaving::Approved), 1));
+}
+
+#[gpui_kit::test]
+fn no_tree_is_opened_on_the_way_out(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.act(Action::Cancel);
+    app.v.run_until_parked();
+    let before = app.saved();
+    app.update(|s, w, cx| {
+        s.saves.waiting += 1;
+        s.act(Action::Select(1), w, cx);
+        s.act(Action::Resume, w, cx);
+        assert!(!s.may_leave(w, cx));
+    });
+    let shown = app.shown();
+    assert!(shown.contains("Saving your issue trees") && !shown.contains(CONNECTING));
+    assert_eq!(app.place(), None);
+    assert_eq!(app.saved(), before);
+}
+
+#[gpui_kit::test]
+fn an_account_change_that_outlasts_its_wait_can_still_finish(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.act(Action::Remove(1));
+    app.update(|s, w, cx| {
+        s.saves.waiting += 1;
+        s.act(Action::Confirm(1), w, cx);
+        // What `stop` does after `LAST_WRITE`.
+        s.stop_now(w, cx);
+    });
+    app.shown();
+    assert_eq!(leaving(&mut app), Some(Leaving::SavingTrees));
+    app.update(|s, _, _| assert_eq!(s.book.entries.len(), 1));
+    assert!(!app.saved().contains("OPS-10"));
+}
+
 /// AppKit asks its own way, which is not one of GPUI's events.
 #[cfg(target_os = "macos")]
 mod appkit {
     use super::*;
-    use crate::system::mac::ask;
+    use crate::system::mac::{Answer, REPLIES, ask};
 
     #[gpui_kit::test]
     fn appkit_asks_the_window(cx: &mut TestAppContext) {
         let mut app = with_draft(cx);
-        assert!(!ask());
+        assert_eq!(ask(), Answer::Cancel);
         assert_eq!(leaving(&mut app), Some(Leaving::Asking));
         app.v.simulate_keystrokes("escape");
         app.desk(|desk, w, cx| desk.stop_typing(w, cx));
-        assert!(ask());
+        assert_eq!(ask(), Answer::Now);
         assert_eq!(leaving(&mut app), Some(Leaving::Approved));
         assert_eq!(QUITS.get(), 0);
     }
@@ -403,7 +461,7 @@ mod appkit {
     fn a_busy_window_is_asked_right_after(cx: &mut TestAppContext) {
         let mut app = App::with_tree(cx);
         move_on(&mut app);
-        assert!(!app.update(|_, _, _| ask()));
+        assert_eq!(app.update(|_, _, _| ask()), Answer::Cancel);
         assert_eq!(QUITS.get(), 0);
         app.shown();
         assert_eq!(leaving(&mut app), Some(Leaving::Approved));
@@ -414,7 +472,7 @@ mod appkit {
     #[gpui_kit::test]
     fn a_busy_window_can_still_refuse(cx: &mut TestAppContext) {
         let mut app = with_draft(cx);
-        assert!(!app.update(|_, _, _| ask()));
+        assert_eq!(app.update(|_, _, _| ask()), Answer::Cancel);
         assert!(app.shown().contains("Save changes before quitting?"));
         assert_eq!(QUITS.get(), 0);
     }
@@ -423,16 +481,83 @@ mod appkit {
     fn an_app_without_its_window_may_quit(cx: &mut TestAppContext) {
         let app = App::new(cx);
         let _left = vanish(app, cx);
-        assert!(ask());
+        assert_eq!(ask(), Answer::Now);
     }
 
     #[gpui_kit::test]
     fn a_window_that_goes_while_it_is_busy_lets_the_app_quit(cx: &mut TestAppContext) {
         let mut app = App::new(cx);
-        assert!(!app.update(|_, _, _| ask()));
+        assert_eq!(app.update(|_, _, _| ask()), Answer::Cancel);
         let _left = vanish(app, cx);
         cx.run_until_parked();
         assert_eq!(QUITS.get(), 1);
+    }
+
+    /// Asks to quit while a title is being saved.
+    fn ask_during_a_save(cx: &mut TestAppContext) -> App {
+        REPLIES.take();
+        QUITS.set(0);
+        let mut app = with_draft(cx);
+        app.desk(|desk, w, cx| desk.save_draft(w, cx));
+        assert_eq!(ask(), Answer::Later);
+        assert!(REPLIES.take().is_empty());
+        app
+    }
+
+    #[gpui_kit::test]
+    fn a_logout_waits_for_saves(cx: &mut TestAppContext) {
+        let mut app = ask_during_a_save(cx);
+        // Another way of quitting in the meantime is no reason to cancel.
+        assert!(!app.v.simulate_close());
+        app.shown();
+        assert_eq!(leaving(&mut app), Some(Leaving::Approved));
+        assert_eq!((QUITS.get(), REPLIES.take()), (1, vec![true]));
+        assert_eq!(title_on_disk(&mut app), DRAFT);
+
+        // Trees that never get saved don't hold it up for long, and asking again changes nothing.
+        let mut app = App::with_tree(cx);
+        app.update(|s, _, _| s.saves.waiting += 1);
+        assert_eq!((ask(), ask()), (Answer::Later, Answer::Later));
+        app.v.executor().advance_clock(LAST_TREES);
+        app.v.run_until_parked();
+        assert_eq!((QUITS.get(), REPLIES.take()), (2, vec![true]));
+    }
+
+    #[gpui_kit::test]
+    fn a_question_cancels_a_logout_that_waits(cx: &mut TestAppContext) {
+        // The save fails.
+        REPLY.set(|| Err(Problem::Retry));
+        let mut app = ask_during_a_save(cx);
+        app.shown();
+        assert_eq!(leaving(&mut app), None);
+        assert_eq!((QUITS.get(), REPLIES.take()), (0, vec![false]));
+        REPLY.set(|| Ok(()));
+
+        // The person chooses Keep open.
+        let mut app = ask_during_a_save(cx);
+        app.update(|s, w, cx| s.decide(Choice::Stay, w, cx));
+        app.shown();
+        assert_eq!((QUITS.get(), REPLIES.take()), (0, vec![false]));
+
+        // The tabs can't be saved.
+        let mut app = ask_during_a_save(cx);
+        move_on_quietly(&mut app);
+        let lock = app.profile.workspaces().with_extension("lock");
+        let _held = app.profile.lock(&lock).unwrap();
+        assert!(app.shown().contains("Your tabs aren't saved"));
+        assert_eq!((QUITS.get(), REPLIES.take()), (0, vec![false]));
+        // By now nothing waits for an answer.
+        app.update(|s, w, cx| s.decide(Choice::SkipSaving, w, cx));
+        app.shown();
+        assert_eq!((QUITS.get(), REPLIES.take()), (1, vec![]));
+    }
+
+    #[gpui_kit::test]
+    fn a_window_that_vanishes_lets_a_logout_go_on(cx: &mut TestAppContext) {
+        let app = ask_during_a_save(cx);
+        let _left = vanish(app, cx);
+        cx.run_until_parked();
+        assert_eq!(REPLIES.take(), [true]);
     }
 }
 

@@ -201,19 +201,20 @@ Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl-Q on 
 
 `Your tabs aren't saved` gives the reason, which stays on screen if you keep the pilot open. **Try again** is missing when the workspace file changed after the pilot read it, because the pilot won't overwrite those changes. You can quit without saving, or keep the pilot open and note which issues you had open.
 
-Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished title or summary without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. When something is lost or unconfirmed, it says so in the terminal:
+Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished title or summary without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. An account that you were still connecting is not saved, however you quit. When something is lost or unconfirmed, it says so in the terminal:
 
 ```text
 Canopy Pilot was told to quit. Your unsaved title or summary was lost.
 Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.
 Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.
+Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.
 ```
 
 If you don't want to wait, press Ctrl-C again or send another `kill`. The pilot then stops at once and prints nothing. Your saved files stay whole, because the pilot replaces each one in a single step, but you lose any changes it hadn't saved yet. A save on its way to GitHub or Jira may or may not arrive, so check the issue.
 
 How logging out and the Dock behave:
 
-- **Quit from the Dock, or log out, on macOS:** macOS asks the pilot first, so you get the same prompts, and an unfinished edit cancels the logout. Automated tests cover the question macOS asks. Nobody has tried a real Dock quit or logout yet.
+- **Quit from the Dock, or log out, on macOS:** macOS asks the pilot first, so you get the same prompts. A prompt cancels the logout, so answer it and log out again. If the pilot only has to finish a save, macOS waits and then goes on by itself. Automated tests cover the question macOS asks and the wait. Nobody has tried a real Dock quit or logout yet.
 - **Log out on Linux:** untested. The pilot treats the signals a session normally sends as a request to stop, like Ctrl-C. Save your edits before you log out.
 
 ### Window size and position
