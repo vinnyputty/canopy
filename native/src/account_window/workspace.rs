@@ -454,7 +454,7 @@ fn tasks(roots: Vec<Roots>, source: &Source, now: SystemTime) -> Found {
 
 pub(super) struct Tab {
     pub(super) opened: Opened,
-    position: Option<Position>,
+    pub(super) position: Option<Position>,
 }
 
 pub(super) struct Loaded {

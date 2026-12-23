@@ -495,6 +495,47 @@ fn showing_every_issue_again_unfolds_the_way_to_the_selected_one() {
 }
 
 #[test]
+fn reset_shows_an_issue_that_moved_under_a_fold() {
+    // An update moves the selected issue. Whether finished issues are hidden makes no difference.
+    for hide_done in [false, true] {
+        let mut page = load(&issues());
+        page.fold(2);
+        page.fold(5);
+        page.arrange(|a| a.hide_done = hide_done);
+        let mut next = issues();
+        next[5].parent = 1;
+        page.refresh_from(&load(&next));
+        page.choose(6);
+        page.refresh_from(&load(&issues()));
+        assert!(page.lost().unwrap().contains("TEAM-6 is now hidden."));
+        page.reset();
+        assert_eq!((page.selected, page.lost()), (6, None));
+        // The other fold is still there.
+        assert_eq!(ids(&page), [1, 2, 5, 6, 7]);
+    }
+
+    // It left the tree while a filter was on, and came back after the filter was gone.
+    let blocked = |page: &mut Page| {
+        page.arrange(|a| a.filters.toggle(Facet::Status, name("Blocked")));
+    };
+    let mut page = load(&issues());
+    page.fold(5);
+    blocked(&mut page);
+    page.choose(4);
+    let mut without = issues();
+    without.remove(3);
+    page.refresh_from(&load(&without));
+    assert!(page.lost().unwrap().contains("TEAM-4 is no longer in this tree."));
+    blocked(&mut page);
+    let mut back = issues();
+    back[3].parent = 5;
+    page.refresh_from(&load(&back));
+    assert!(page.lost().unwrap().contains("TEAM-4 is now hidden."));
+    page.reset();
+    assert_eq!((page.selected, page.lost()), (4, None));
+}
+
+#[test]
 fn opening_another_issue_keeps_hide_done_and_the_sort_but_no_filter() {
     let mut page = filtered(&[(Facet::Status, name("Blocked"))]);
     page.arrange(|a| {

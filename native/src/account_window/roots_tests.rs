@@ -651,6 +651,43 @@ fn a_tab_that_was_missing_returns_to_its_place(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_missing_tab_whose_tree_is_on_disk_by_now_opens_as_it_was_left(cx: &mut TestAppContext) {
+    for by_command in [false, true] {
+        let mut app = App::with_tree(cx);
+        app.type_keys("r home down left");
+        app.arrange(arranged());
+        app.type_keys("/ x y z escape");
+        let before = kept(&mut app, "TEAM-10");
+        assert_eq!((before.0.as_str(), before.2.len()), ("xyz", 1));
+        app.type_keys("cmd-2");
+        app.go(Action::Cancel);
+        // Its tree isn't written yet when the workspace opens.
+        let (trees, later) = (app.profile.trees(), app.home.path().join("later"));
+        std::fs::rename(&trees, &later).unwrap();
+        ANSWER.set(Box::new(|_, root, _| match root {
+            "TEAM-10" => Err(OFFLINE),
+            _ => Ok(()),
+        }));
+        app.go(Action::Resume);
+        assert_eq!(app.roots(), ["TEAM-20"]);
+        std::fs::remove_dir_all(&trees).unwrap();
+        std::fs::rename(&later, &trees).unwrap();
+        if by_command {
+            app.command(&issue("alpha", "TEAM-10", "TEAM-11"));
+        } else {
+            app.go(Action::Recent(0));
+        }
+        assert_eq!(app.place().unwrap().0, "TEAM-10");
+        assert_eq!(kept(&mut app, "TEAM-10"), before, "{by_command}");
+        assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
+        // It is saved like that too.
+        app.restarted();
+        app.go(Action::Resume);
+        assert_eq!(kept(&mut app, "TEAM-10"), before, "{by_command}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_closed_tab_says_when_its_issue_is_hidden_now(cx: &mut TestAppContext) {
     for searched in [true, false] {
         let mut app = App::with_tree(cx);
@@ -697,4 +734,17 @@ fn commands_know_the_roots_that_are_only_pinned_or_recent(cx: &mut TestAppContex
     });
     app.command(&command);
     assert_eq!(app.place().unwrap(), ("TEAM-40".into(), "TEAM-41".into()));
+}
+
+#[gpui_kit::test]
+fn a_command_opens_no_details_even_without_other_tabs(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.update(|s, _, _| {
+        let mut workspace = Workspace::default();
+        workspace.pinned.push("TEAM-40".into());
+        s.store.put(&account("alpha"), Some(workspace)).unwrap();
+    });
+    app.command(&issue("alpha", "TEAM-40", "TEAM-41"));
+    assert_eq!(app.place().unwrap(), ("TEAM-40".into(), "TEAM-41".into()));
+    assert_eq!(app.desk(|desk, _, _| desk.tree("TEAM-40").unwrap().opened), None);
 }

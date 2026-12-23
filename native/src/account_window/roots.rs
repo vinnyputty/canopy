@@ -180,8 +180,8 @@ impl Accounts {
                     Ok(opened) => {
                         if opened.saved.is_none() {
                             s.accept(&tree, &root, &opened.page, opened.turn, true, cx);
-                        } else if let Some(r) = &mut s.refreshing {
-                            r.expect(&root, opened.saved, opened.turn);
+                        } else {
+                            s.accept_saved(&tree, &root, &opened, cx);
                         }
                         tree.update(cx, |t, cx| {
                             if t.has_root(&root) {

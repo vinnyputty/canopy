@@ -27,19 +27,25 @@ async function priorityOrder(reader, issues, known, now) {
   const ids = [...examples.keys()].sort();
   const last = known.get(ids.join());
   if (last && now < last.until && now >= last.since) return last.order;
-  let order = last?.order ?? [];
+  // Without an answer, the newest order read before still holds if it ranks them all.
+  let { order, read } = [...known.values()]
+    .filter(({ order }) => ids.every((id) => order.includes(id)))
+    .reduce((a, b) => (b.read > a.read ? b : a), {
+      order: [],
+      read: -Infinity,
+    });
   let lasts = ORDER_RETRY;
   try {
-    const read = await reader.priorityOrder([...examples.values()]);
+    const answer = await reader.priorityOrder([...examples.values()]);
     // An example can get another priority between the two reads.
-    if (ids.every((id) => read.includes(id))) {
-      order = read;
+    if (ids.every((id) => answer.includes(id))) {
+      [order, read] = [answer, now];
       lasts = ORDER_LASTS;
     }
   } catch {
-    /* The order read before still holds. */
+    /* Asked again after a while. */
   }
-  known.set(ids.join(), { order, since: now, until: now + lasts });
+  known.set(ids.join(), { order, read, since: now, until: now + lasts });
   return order;
 }
 

@@ -1029,7 +1029,9 @@ impl Page {
     }
     /// Clears everything that hides rows, except the folds that don't hide the selected one.
     pub fn reset(&mut self) {
-        let linked = self.wanted().is_some_and(|lost| lost.place.is_link());
+        let wanted = self.wanted();
+        let linked = wanted.as_ref().is_some_and(|lost| lost.place.is_link());
+        self.unfold_to(wanted.as_ref());
         self.change(|view| {
             view.query.clear();
             view.arrangement.filters = Filters::default();
@@ -1043,12 +1045,15 @@ impl Page {
         change(&mut self.view);
         // Folds count again once nothing narrows the tree.
         if before.is_narrowed() && !self.is_narrowed() {
-            let row = wanted.as_ref().and_then(|lost| self.data.find(&lost.place));
-            for parent in row.and_then(|row| self.data.parents(row)).unwrap_or_default() {
-                self.view.folded.remove(&parent);
-            }
+            self.unfold_to(wanted.as_ref());
         }
         self.settle(wanted, Some(&before));
+    }
+    fn unfold_to(&mut self, wanted: Option<&Lost>) {
+        let row = wanted.and_then(|lost| self.data.find(&lost.place));
+        for parent in row.and_then(|row| self.data.parents(row)).unwrap_or_default() {
+            self.view.folded.remove(&parent);
+        }
     }
     /// Shows rows the way they were left earlier, perhaps with older data. `selected` and its key
     /// are what the person had selected.
