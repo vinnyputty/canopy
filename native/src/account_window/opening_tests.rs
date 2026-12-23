@@ -37,15 +37,16 @@ fn a_command_moves_within_the_open_tabs_without_reading(cx: &mut TestAppContext)
     assert_eq!(app.place(), at("TEAM-20", "TEAM-22"));
     assert_eq!(app.command(&view("meadow")), "shown");
     assert_eq!(app.place().unwrap().0, "TEAM-10");
-    // The search stays while it still shows the issue, and is cleared when it hides it.
+    // The search stays, and an issue that it hides shows anyway.
     let query = |app: &mut App| app.desk(|desk, _, _| desk.capture().0[0].query.clone());
     app.command(&issue("alpha", "TEAM-10", "TEAM-12"));
     assert_eq!(query(&mut app), "meadow");
     app.command(&view("top"));
     assert_eq!(query(&mut app), "harbor");
     app.command(&issue("alpha", "TEAM-10", "TEAM-11"));
-    assert_eq!(query(&mut app), "");
+    assert_eq!(query(&mut app), "harbor");
     assert_eq!(app.place(), at("TEAM-10", "TEAM-11"));
+    assert!(app.shown().contains("TEAM-11 Lantern"));
     assert_eq!(app.problem(), "");
     assert_eq!(OPENED.take(), Vec::<String>::new());
     assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);

@@ -1,5 +1,40 @@
 use super::*;
 
+/// What the person asked the window around the tree for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Ask {
+    /// Pins the root on screen, or unpins it.
+    Pin,
+    /// The menu of pinned, recent and closed roots.
+    Roots,
+    /// Opens the tab closed last.
+    Reopen,
+}
+impl EventEmitter<Ask> for Desk {}
+
+impl Ask {
+    pub(super) fn from_key(key: &Keystroke, cx: &App) -> Option<Self> {
+        let modifiers = key.modifiers;
+        match key.key.as_str() {
+            "t" if modifiers.secondary(cx) && modifiers.shift => Some(Self::Reopen),
+            _ if modifiers.modified() => None,
+            "p" => Some(Self::Pin),
+            "b" => Some(Self::Roots),
+            _ => None,
+        }
+    }
+}
+
+const MOST_CLOSED: usize = 20;
+const MOST_RECENT: usize = 20;
+
+/// Puts `root` in front of the roots shown before it.
+pub(crate) fn visit(recent: &mut Vec<String>, root: String) {
+    recent.retain(|known| !known.eq_ignore_ascii_case(&root));
+    recent.insert(0, root);
+    recent.truncate(MOST_RECENT);
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct Occurrence {
     key: String,
@@ -37,6 +72,11 @@ pub(crate) struct Position {
     graph: bool,
     links: bool,
     task: Option<String>,
+    #[serde(default)]
+    pub(crate) arrangement: Arrangement,
+    /// The row shown whatever hides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revealed: Option<Occurrence>,
 }
 
 fn occurrences(page: &Page) -> Vec<(Id, Occurrence)> {
@@ -73,12 +113,33 @@ impl Position {
             graph: false,
             links: true,
             task: None,
+            arrangement: Arrangement::default(),
+            revealed: None,
+        }
+    }
+    pub(crate) fn arranged(self, arrangement: Arrangement) -> Self {
+        Self {
+            arrangement,
+            ..self
         }
     }
     pub(crate) fn task(root: String, key: String) -> Self {
         Self {
             task: Some(key),
             ..Self::filtered(root, String::new())
+        }
+    }
+    /// The place the person `left` this root in. A task is shown there, in the outline.
+    pub(crate) fn after(self, left: Option<Self>) -> Self {
+        match left {
+            Some(left) if self.task.is_some() => Self {
+                task: self.task,
+                graph: false,
+                offset: 0.,
+                body: [0.; 2],
+                ..left
+            },
+            _ => self,
         }
     }
     /// Whether `page` contains the issue this position leads to.
@@ -100,21 +161,31 @@ impl Position {
             root: page.issue(page.root).key.clone(),
             query: page.query.clone(),
             selected: page.wanted_place().and_then(|(place, key)| {
-                // Its row is gone, but Resume must not take the one that stands in for it.
-                let gone = |id| Occurrence {
+                if page.lost().is_none() {
+                    return get(page.selected);
+                }
+                // Resume must not take the row that stands in for the one that is hidden or gone.
+                let (id, link) = match place {
+                    Place::Issue(_, issue) => (Some(issue.native_id), None),
+                    Place::Named {
+                        native_id, link, ..
+                    } => (native_id, link),
+                    Place::Link {
+                        source,
+                        label,
+                        target,
+                    } => (
+                        target.ok().map(|issue| issue.native_id),
+                        Some((page.issue(source).key, label.to_owned())),
+                    ),
+                };
+                let (parent, relation) = link.unzip();
+                Some(Occurrence {
                     key,
                     id,
-                    parent: String::new(),
-                    relation: None,
-                };
-                match (page.lost(), place) {
-                    (None, _) => get(page.selected),
-                    (_, Place::Issue(_, issue) | Place::Link { target: Ok(issue), .. }) => {
-                        Some(gone(Some(issue.native_id)))
-                    }
-                    (_, Place::Named { native_id, .. }) => Some(gone(native_id)),
-                    (_, Place::Link { target: Err(_), .. }) => Some(gone(None)),
-                }
+                    parent: parent.unwrap_or_default(),
+                    relation,
+                })
             }),
             opened: page.opened.and_then(get),
             folded: page.folded.iter().filter_map(|id| get(*id)).collect(),
@@ -128,6 +199,8 @@ impl Position {
             graph: snapshot.graph,
             links: page.links,
             task: None,
+            arrangement: page.arrangement.clone(),
+            revealed: page.revealed.and_then(get),
         }
     }
     pub(super) fn apply(self, mut page: Page) -> Snapshot {
@@ -143,6 +216,7 @@ impl Position {
             let place = Place::Named {
                 key: was.key.clone(),
                 native_id: was.id,
+                link: was.relation.map(|label| (was.parent, label)),
             };
             (place, was.key)
         });
@@ -151,6 +225,8 @@ impl Position {
             folded: self.folded.iter().filter_map(resolve).collect(),
             query: self.query,
             links: self.links,
+            arrangement: self.arrangement,
+            revealed: self.revealed.as_ref().and_then(resolve),
         };
         page.restore(view, self.opened.as_ref().and_then(resolve), gone);
         let task_requested = self.task.is_some();
@@ -159,7 +235,7 @@ impl Position {
                 .iter()
                 .find(|(_, i)| i.key == key && i.relation.is_none())
             {
-                page.reveal(*id);
+                page.show(*id);
             }
         }
         let top_id = if task_requested {
@@ -189,7 +265,7 @@ impl Position {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Goal {
     Issue(String),
-    Search(String),
+    View(String, Arrangement),
 }
 
 impl Goal {
@@ -205,31 +281,73 @@ impl Goal {
             .find(|(_, found)| found.relation.is_none() && found.key.eq_ignore_ascii_case(key))
             .map(|(id, _)| id)
     }
-    /// Keeps the tab's search unless it hides the issue.
+    /// Keeps the tab's search, filters and Hide done. The issue shows even if they hide it.
     fn apply(&self, page: &mut Page) -> bool {
         let Some(id) = self.find(page) else {
             return false;
         };
-        if let Self::Search(query) = self {
+        if let Self::View(query, arrangement) = self {
+            page.arrange(|a| a.clone_from(arrangement));
             page.search(query.clone());
             return true;
         }
-        page.bring_up(id);
-        true
+        page.bring_up(id)
     }
 }
 
 impl Desk {
+    pub(super) fn remember_closed(&mut self, tab: &Snapshot) {
+        let tab = Position::capture(tab);
+        self.closed
+            .retain(|closed| !closed.root.eq_ignore_ascii_case(&tab.root));
+        self.closed.insert(0, tab);
+        self.closed.truncate(MOST_CLOSED);
+    }
+    /// The place a closed tab was left in.
+    fn left(&self, root: &str) -> Option<Position> {
+        let mut closed = self.closed.iter();
+        closed.find(|tab| tab.root.eq_ignore_ascii_case(root)).cloned()
+    }
+    /// Opens a root that has no tab, the way its tab was if it had one.
+    pub(crate) fn reopen(
+        &mut self,
+        root: &str,
+        page: Page,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let left = self.left(root);
+        self.closed.retain(|closed| !closed.root.eq_ignore_ascii_case(root));
+        let position = left.unwrap_or_else(|| Position::filtered(root.into(), String::new()));
+        let view = position.apply(page);
+        self.cancel_follow();
+        self.tasks = None;
+        self.help = false;
+        self.menu = None;
+        self.open_link(view.page.selected, view, w, cx);
+    }
+    #[cfg(test)]
+    pub(crate) fn rearrange(&mut self, arrangement: Arrangement, cx: &mut Context<Self>) {
+        self.arrange(|a| *a = arrangement, cx);
+    }
     #[cfg(test)]
     pub(crate) fn place(&self) -> (String, String) {
         let key = |id| self.page.issue(id).key;
         (key(self.page.root), key(self.page.selected))
     }
+    /// Shows the tab of an open root as it was left.
+    pub(crate) fn switch_to(&mut self, root: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.tree(root).map(|page| page.root) {
+            self.tasks = None;
+            self.help = false;
+            self.do_it(DeskAction::Tab(id), w, cx);
+        }
+    }
     pub(crate) fn has_root(&self, root: &str) -> bool {
         self.tree(root).is_some()
     }
-    /// Shows `goal` in the tab of `root`, or in a new tab with the `loaded` tree. Changes nothing
-    /// and returns false when the tree does not contain it.
+    /// Shows `goal` in the tab of `root`, or in a new tab with the `loaded` tree at the place it was
+    /// left. Changes nothing and returns false when the tree does not contain it.
     pub(crate) fn show(
         &mut self,
         root: &str,
@@ -247,12 +365,15 @@ impl Desk {
             .find(|tab| tab.page.issue(tab.page.root).key.eq_ignore_ascii_case(root));
         let added = loaded
             .filter(|page| !self.tabs.contains(&page.root))
-            .map(|page| Snapshot {
-                page,
-                top: ListOffset::default(),
-                pan: Point::default(),
-                body: Point::default(),
-                graph: self.graph,
+            .map(|page| match self.left(root) {
+                Some(left) => left.apply(page),
+                None => Snapshot {
+                    page,
+                    top: ListOffset::default(),
+                    pan: Point::default(),
+                    body: Point::default(),
+                    graph: self.graph,
+                },
             });
         let Some(mut view) = open.or(added) else {
             return false;
@@ -270,6 +391,7 @@ impl Desk {
                 .unwrap_or(0),
             offset_in_item: px(0.),
         };
+        self.closed.retain(|closed| !closed.root.eq_ignore_ascii_case(root));
         self.cancel_follow();
         self.tasks = None;
         self.help = false;
@@ -333,7 +455,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Desk, Occurrence, Page, Position, base, px, size};
+    use super::{Desk, Occurrence, Page, Position, base, px, size, visit};
     use gpui_kit::{AppContext, TestAppContext};
 
     #[test]
@@ -391,6 +513,42 @@ mod tests {
                 assert!(desk.rows.iter().any(|r| r.id == target));
                 let restored = desk.snapshot();
                 assert_eq!(desk.rows[restored.top.item_ix].id, target);
+                desk
+            });
+            base::Root::new(view, w, cx)
+        });
+    }
+
+    #[test]
+    fn recent_roots_are_kept_once_and_only_the_newest() {
+        let mut recent = vec![];
+        for n in 0..25 {
+            visit(&mut recent, format!("TEAM-{n}"));
+        }
+        visit(&mut recent, "team-20".into());
+        assert_eq!(recent.len(), 20);
+        assert_eq!(recent[..3], ["team-20", "TEAM-24", "TEAM-23"]);
+        assert_eq!(recent[19], "TEAM-5");
+        assert!(!recent.contains(&"TEAM-20".into()));
+    }
+
+    #[gpui_kit::test]
+    fn closed_tabs_are_kept_once_and_only_the_newest(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+            let view = cx.new(|cx| {
+                let mut desk = Desk::new(w, cx);
+                let mut tab = desk.snapshot();
+                desk.remember_closed(&tab);
+                tab.page.search("later".into());
+                desk.remember_closed(&tab);
+                assert_eq!(desk.closed.len(), 1);
+                assert_eq!(desk.closed[0].query, "later");
+                let others = (0..25).map(|n| Position::filtered(format!("x#{n}"), String::new()));
+                desk.closed = others.collect();
+                desk.remember_closed(&tab);
+                assert_eq!(desk.closed.len(), 20);
+                assert_eq!(desk.closed[0].query, "later");
                 desk
             });
             base::Root::new(view, w, cx)

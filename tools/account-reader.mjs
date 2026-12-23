@@ -12,6 +12,7 @@ export class Memory {
     this.bytes = 0;
     this.pages = new Map();
     this.comments = new Map();
+    this.priorities = new Map();
   }
   serve(account) {
     const owner = JSON.stringify(account);
@@ -86,12 +87,15 @@ export async function handle(
       failure = 'offline';
       // GitHub doesn't count an unchanged answer against the account's limit.
       const known = action === 'github' ? memory.pages.get(url) : undefined;
+      // GitHub answers with a redirect if the root was moved. It isn't followed, so the token only
+      // goes to the address that was asked.
+      const root = action === 'github' && /\/issues\/\d+$/.test(url);
       const response = await transport(url, {
         ...init,
         ...(known
           ? { headers: { ...init.headers, 'If-None-Match': known.etag } }
           : {}),
-        redirect: 'error',
+        redirect: root ? 'manual' : 'error',
         signal,
       });
       if (known && response.status === 304)
@@ -109,7 +113,7 @@ export async function handle(
           ? 'limited'
           : response.status === 401
             ? 'expired'
-            : response.status === 403 || response.status === 404
+            : [301, 302, 307, 308, 403, 404, 410].includes(response.status)
               ? 'denied'
               : 'offline';
         throw Error();
@@ -323,7 +327,13 @@ export async function handle(
           ['jira', a.site, key, ...(a.scoped ? ['--scoped'] : [])],
           () => a.email + '\n' + a.token,
           fetch,
-          { single: true, descriptions: true, known: memory.comments },
+          {
+            single: true,
+            descriptions: true,
+            known: memory.comments,
+            priorities: memory.priorities,
+            now,
+          },
         );
         data = result[0];
       }

@@ -130,6 +130,11 @@ mod live_tests {
             comments_incomplete: false,
             links: vec![],
             links_incomplete: false,
+            labels: vec![],
+            who_id: None,
+            status_id: None,
+            priority_id: None,
+            priority_rank: None,
         };
         let first = jira_for("site:first", vec![row(1, None)]).unwrap();
         let second = jira_for("site:second", vec![row(1, None)]).unwrap();

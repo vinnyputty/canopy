@@ -156,11 +156,11 @@ impl Accounts {
         match target {
             Target::View(name) => {
                 let mut found = saved.filter_map(|(i, a)| Some((i, self.store.view(a, name)?)));
-                let (i, (root, query)) = found.next()?;
+                let (i, view) = found.next()?;
                 found
                     .next()
                     .is_none()
-                    .then(|| (i, root.clone(), Goal::Search(query.clone())))
+                    .then(|| (i, view.root.clone(), view.goal()))
             }
             Target::Issue {
                 connection,
@@ -238,13 +238,12 @@ impl Accounts {
                     }
                     let found = s.tree.as_ref() == Some(&tree)
                         && result.is_ok_and(|opened| {
-                            let page = opened.page;
                             if opened.saved.is_none() {
-                                s.accept(&tree, &root, &page, opened.turn, true, cx);
-                            } else if let Some(r) = &mut s.refreshing {
-                                r.expect(&root, opened.saved, opened.turn);
+                                s.accept(&tree, &root, &opened.page, opened.turn, true, cx);
+                            } else {
+                                s.accept_saved(&tree, &root, &opened, cx);
                             }
-                            tree.update(cx, |t, cx| t.show(&root, &goal, Some(page), w, cx))
+                            tree.update(cx, |t, cx| t.show(&root, &goal, Some(opened.page), w, cx))
                         });
                     s.opened(found, cx);
                 },
@@ -252,14 +251,10 @@ impl Accounts {
             return None;
         }
         let workspace = self.store.get(&account).cloned().unwrap_or_default();
-        let position = workspace
-            .tab(&root)
-            .cloned()
-            .unwrap_or_else(|| Position::filtered(root.clone(), String::new()));
         self.run(
             w,
             cx,
-            move || load(account, workspace, Some((root, Some(position))), fits, &source),
+            move || load(account, workspace, Some((root, None)), fits, &source),
             move |s, result, w, cx| {
                 if s.postponed(cx) {
                     return;
@@ -274,16 +269,21 @@ impl Accounts {
     fn replace_tree(
         &mut self,
         i: usize,
-        loaded: workspace::Loaded,
+        mut loaded: workspace::Loaded,
         goal: &Goal,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let page = &loaded.tabs[0].opened.page;
+        let first = &mut loaded.tabs[0];
+        let page = &first.opened.page;
         if !goal.is_in(page) {
             return false;
         }
         let root = page.issue(page.root).key;
+        // A tree without a position opens with the details of its root.
+        first
+            .position
+            .get_or_insert_with(|| Position::filtered(root.clone(), String::new()));
         // The tree on screen goes away, so its tabs have to be saved first.
         if let Err(e) = self.checkpoint(cx) {
             self.problem = also(self.problem, e);

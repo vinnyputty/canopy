@@ -1,5 +1,7 @@
 //! Strict issue references scoped to the selected account.
 
+pub const NOT_SELECTED: &str = "Issue repository is not selected";
+
 fn positive(value: &str) -> Result<u64, &'static str> {
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return Err("Expected a positive issue number");
@@ -48,7 +50,7 @@ pub fn github(repositories: &[String], input: &str) -> Result<(String, u64), &'s
     let selected = repositories
         .iter()
         .find(|selected| repository(selected) && selected.eq_ignore_ascii_case(&repo))
-        .ok_or("Issue repository is not selected")?;
+        .ok_or(NOT_SELECTED)?;
     Ok((selected.clone(), number))
 }
 

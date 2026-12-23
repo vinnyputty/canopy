@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { handle, Memory } from './account-reader.mjs';
 const account = {
   provider: 'github',
@@ -243,6 +244,133 @@ const jiraAccount = {
   token: 'secret',
   scoped: false,
 };
+test('Jira issues carry who, which status and how urgent, and the order is asked for now and then', async () => {
+  const issues = [
+    ['A-1', '10', 'Low', null],
+    ['A-2', '20', 'High', { accountId: '557:mira', displayName: 'Mira' }],
+    ['A-3', '10', 'Low', null],
+    ['A-4', null, null, null],
+  ].map(([key, id, name, assignee], i) => ({
+    id: String(i + 1),
+    key,
+    fields: {
+      summary: key,
+      status: { id: '3', name: 'Open', statusCategory: { key: 'new' } },
+      parent: i ? { key: 'A-1' } : null,
+      issuetype: { name: 'Task' },
+      issuelinks: [],
+      assignee,
+      priority: id && { id, name },
+      ...(i ? { labels: ['backend'] } : {}),
+    },
+  }));
+  let asked = [];
+  let answer = () => response({}, 400);
+  let time = 1_800_000_000_000;
+  const memory = new Memory();
+  const read = async () => {
+    asked = [];
+    const result = await handle(
+      { action: 'jira', account: jiraAccount, key: 'A-1' },
+      async (url) => {
+        const { pathname, searchParams } = new URL(url);
+        if (pathname.endsWith('/comment'))
+          return response({ comments: [], startAt: 0, total: 0 });
+        if (pathname.endsWith('/issue/A-1')) return response(issues[0]);
+        const jql = searchParams.get('jql');
+        if (jql.includes('priority')) {
+          asked.push(jql);
+          return answer();
+        }
+        return response({
+          issues: jql.includes('"A-1"') ? issues.slice(1) : [],
+          isLast: true,
+        });
+      },
+      memory,
+      () => time,
+    );
+    assert.equal(result.ok, true);
+    return result.data;
+  };
+  const ranks = async () => (await read()).map((i) => i.priorityRank);
+  const inOrder =
+    (...found) =>
+    () =>
+      response({ issues: found, isLast: true });
+  const minutes = (count) => (time += count * 60_000);
+  const none = [null, null, null, null];
+  const query = ['key in ("A-1", "A-2") ORDER BY priority DESC'];
+
+  // Jira is asked again after a while, not with every refresh.
+  assert.deepEqual(await ranks(), none);
+  assert.deepEqual(asked, query);
+  answer = inOrder(issues[1], issues[0]);
+  assert.deepEqual(await ranks(), none);
+  assert.deepEqual(asked, []);
+  // An order that leaves out a priority of the tree is no order.
+  minutes(5);
+  answer = inOrder(issues[1], {
+    ...issues[0],
+    fields: { ...issues[0].fields, priority: null },
+  });
+  assert.deepEqual(await ranks(), none);
+  assert.deepEqual(asked, query);
+
+  minutes(5);
+  answer = inOrder(issues[1], issues[0]);
+  const rows = await read();
+  assert.deepEqual(asked, query);
+  assert.deepEqual(
+    rows.map((i) => [i.priorityId, i.priorityRank, i.whoId, i.labels]),
+    [
+      ['10', 1, null, []],
+      ['20', 0, '557:mira', ['backend']],
+      ['10', 1, null, ['backend']],
+      [null, null, null, ['backend']],
+    ],
+  );
+  assert.ok(rows.every((i) => i.statusId === '3'));
+
+  // An administrator turns the order around. It shows within the hour.
+  answer = inOrder(issues[0], issues[1]);
+  minutes(59);
+  assert.deepEqual(await ranks(), [1, 0, 1, null]);
+  assert.deepEqual(asked, []);
+  minutes(1);
+  assert.deepEqual(await ranks(), [0, 1, 0, null]);
+  assert.deepEqual(asked, query);
+
+  // When Jira can't say, the last known order stays.
+  answer = () => response({}, 400);
+  minutes(60);
+  assert.deepEqual(await ranks(), [0, 1, 0, null]);
+  assert.deepEqual(asked, query);
+  assert.deepEqual(await ranks(), [0, 1, 0, null]);
+  assert.deepEqual(asked, []);
+  // It also stays when issues with another priority come and go. The newest one counts.
+  const [, second] = issues;
+  const { priority } = second.fields;
+  const third = { id: '30', name: 'Medium' };
+  issues[2].fields.priority = third;
+  answer = inOrder(second, issues[2], issues[0]);
+  assert.deepEqual(await ranks(), [2, 0, 1, null]);
+  issues[2].fields.priority = issues[0].fields.priority;
+  answer = () => response({}, 400);
+  minutes(5);
+  assert.deepEqual(await ranks(), [2, 0, 2, null]);
+  assert.deepEqual(asked, query);
+  second.fields.priority = third;
+  assert.deepEqual(await ranks(), [2, 1, 2, null]);
+  // An order that doesn't rank every priority of the tree is no order.
+  second.fields.priority = { id: '40', name: 'Lowest' };
+  assert.deepEqual(await ranks(), none);
+  second.fields.priority = priority;
+  // A clock that was set back doesn't keep an old order for longer.
+  answer = inOrder(issues[1], issues[0]);
+  minutes(-600);
+  assert.deepEqual(await ranks(), [1, 0, 1, null]);
+});
 test('Jira verification rejects unavailable projects and malformed searches', async () => {
   for (const [projects, issues, error] of [
     [{ values: [] }, {}, 'denied'],
@@ -311,13 +439,57 @@ test('scoped Jira validates tenant and site before authenticated access', async 
   assert.equal(called, false);
 });
 test('GitHub reads sanitize access errors', async () => {
-  assert.deepEqual(
-    await handle(
-      { action: 'github', account, path: '/repos/owner/repo/issues/1' },
-      async () => response({}, 403),
-    ),
-    { ok: false, error: 'denied' },
+  for (const [status, error] of [
+    [403, 'denied'],
+    [404, 'denied'],
+    [410, 'denied'],
+    [500, 'offline'],
+  ])
+    assert.deepEqual(
+      await handle(
+        { action: 'github', account, path: '/repos/owner/repo/issues/1' },
+        async () => response({}, status),
+      ),
+      { ok: false, error },
+    );
+});
+test('a moved GitHub root is refused and its new address gets no request', async () => {
+  const seen = [];
+  const listen = async (answer) => {
+    const server = createServer((request, reply) => {
+      seen.push([server === from ? 'from' : 'to', request.url]);
+      answer(reply);
+    });
+    await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+    return server;
+  };
+  const address = (server) => 'http://127.0.0.1:' + server.address().port;
+  let status;
+  let from;
+  const to = await listen((reply) => reply.end('{}'));
+  from = await listen((reply) =>
+    reply.writeHead(status, { Location: address(to) + '/moved' }).end('{}'),
   );
+  const root = '/repos/owner/repo/issues/1';
+  const read = (path) =>
+    handle({ action: 'github', account, path }, (url, init) =>
+      fetch(url.replace('https://api.github.com', address(from)), init),
+    );
+  try {
+    for (status of [301, 302, 307, 308]) {
+      assert.deepEqual(await read(root), { ok: false, error: 'denied' });
+      assert.deepEqual(seen.splice(0), [['from', root]]);
+    }
+    // Only the root's own address says that the root was moved.
+    const children = root + '/sub_issues?per_page=100&page=1';
+    assert.deepEqual(await read(children), { ok: false, error: 'offline' });
+    assert.deepEqual(seen.splice(0), [['from', children]]);
+  } finally {
+    to.close();
+    from.close();
+  }
+  // No answer at all says nothing about the root.
+  assert.deepEqual(await read(root), { ok: false, error: 'offline' });
 });
 test('Jira tree preserves Rank fallback and sanitizes denied reads', async () => {
   let fallback = false;

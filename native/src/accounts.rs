@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime};
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
-const LIMITED: &str = "Read limit reached. Try again later.";
+pub const DENIED: &str = "Access denied. Check the selected repositories or Jira permissions.";
+pub const LIMITED: &str = "Read limit reached. Try again later.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -120,7 +121,7 @@ fn request(
     }
     Err(match response["error"].as_str() {
         Some("expired") => EXPIRED,
-        Some("denied") => "Access denied. Check the selected repositories or Jira permissions.",
+        Some("denied") => DENIED,
         Some("limited") => LIMITED,
         Some("offline") => OFFLINE,
         _ => "Check your connection details and token type.",
@@ -338,7 +339,7 @@ impl Account {
                         if issue.identity.project.connection.provider != Provider::Github
                             || issue.identity.project.connection.account != identity
                         {
-                            return Err("Issue repository is not selected");
+                            return Err(account_roots::NOT_SELECTED);
                         }
                         let (repo, n) = account_roots::github(&c.repositories, &issue.key)?;
                         (live::intern_name(&repo), n)

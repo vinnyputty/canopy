@@ -937,6 +937,7 @@ dependencies = [
  "futures-lite",
  "gpui-kit",
  "gpui_platform_apple",
+ "icu_normalizer",
  "libc",
  "markdown",
  "objc2 0.6.5",

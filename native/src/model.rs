@@ -1,5 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+#[path = "narrow.rs"]
+mod narrow;
+pub use narrow::*;
+
 /// An occurrence in one snapshot. Parent handles encode its path through the outline.
 pub type Id = usize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +87,7 @@ pub struct Issue {
     pub body: Description,
     pub labels: Vec<String>,
     pub comments: Vec<String>,
+    pub facts: Facts,
 }
 impl Issue {
     fn search_text(&self) -> String {
@@ -105,7 +111,7 @@ macro_rules! issues {
             title: $title.into(),
             status: $status.into(), done: Some($status == "Done"), priority: None, children_unknown: false,
             who: $who.into(),
-            body: Description::Text($body.into()), labels: vec![], comments: vec![],
+            body: Description::Text($body.into()), labels: vec![], comments: vec![], facts: Facts::default(),
         }),*]);
     }
 }
@@ -277,7 +283,24 @@ impl Data {
                 let same = |now: &&Issue| now.identity.is_same_issue(identity);
                 self.issues.get(id).filter(same).map(|_| *id)
             }
-            Place::Named { key, native_id } => {
+            Place::Named {
+                key,
+                native_id,
+                link: Some((source, label)),
+            } => {
+                let source = self.issues.values().find(|issue| issue.key == *source)?;
+                let same = |target: &Identity| match native_id {
+                    Some(id) => target.native_id == *id,
+                    None => self.key_of(target) == Some(key),
+                };
+                let mut edges = self.links.get(&source.id)?.iter();
+                edges
+                    .find(|(row, now)| {
+                        now == label && self.targets[row].as_ref().is_ok_and(same)
+                    })
+                    .map(|(row, _)| *row)
+            }
+            Place::Named { key, native_id, .. } => {
                 let same = |issue: &&Issue| match native_id {
                     Some(id) => issue.identity.native_id == *id,
                     None => issue.key == *key,
@@ -295,6 +318,25 @@ impl Data {
                     .map(|(row, _)| *row)
             }
         }
+    }
+    fn key_of(&self, target: &Identity) -> Option<&String> {
+        let issue = self.identities.get(target).map(|id| &self.issues[id]);
+        Some(&issue.or_else(|| self.previews.get(target))?.key)
+    }
+    /// The issues above a row. For the row of a link, that includes the one it belongs to.
+    fn parents(&self, row: Id) -> Option<BTreeSet<Id>> {
+        let mut parents = BTreeSet::new();
+        let mut above = match self.place(row)? {
+            Place::Link { source, .. } => source,
+            _ => self.issues.get(&row)?.parent,
+        };
+        while let Some(issue) = self.issues.get(&above) {
+            if !parents.insert(above) {
+                break;
+            }
+            above = issue.parent;
+        }
+        Some(parents)
     }
     fn root(&self, n: Id) -> Id {
         let mut current = n;
@@ -320,6 +362,8 @@ pub struct Row {
     pub parent: Id,
     pub relation: Option<&'static str>,
     pub branch: bool,
+    /// Whether the search and filters found this row, rather than something below it.
+    pub matched: bool,
 }
 #[derive(Clone)]
 pub struct Page {
@@ -338,6 +382,9 @@ pub struct View {
     pub folded: BTreeSet<Id>,
     pub query: String,
     pub links: bool,
+    pub arrangement: Arrangement,
+    /// The row shown whatever hides it, until another one is selected.
+    pub revealed: Option<Id>,
 }
 impl std::ops::Deref for Page {
     type Target = View;
@@ -353,6 +400,8 @@ pub enum Place {
     Named {
         key: String,
         native_id: Option<String>,
+        /// For the row of a link, the key of the issue it belongs to and the link's label.
+        link: Option<(String, String)>,
     },
     /// Row IDs of links are local to one traversal, so the link itself is matched.
     Link {
@@ -360,6 +409,11 @@ pub enum Place {
         label: &'static str,
         target: Result<Identity, &'static str>,
     },
+}
+impl Place {
+    pub fn is_link(&self) -> bool {
+        matches!(self, Self::Link { .. } | Self::Named { link: Some(_), .. })
+    }
 }
 #[derive(Clone)]
 struct Lost {
@@ -462,6 +516,8 @@ impl Page {
                 folded: BTreeSet::new(),
                 query: String::new(),
                 links: true,
+                arrangement: Arrangement::default(),
+                revealed: None,
             },
             lost: None,
             data: Arc::new(data),
@@ -673,14 +729,16 @@ impl Page {
         fresh.data.find(&self.data.place(id)?)
     }
 
+    /// Replaces the issues. A selected row that is hidden now gives way to the closest one left.
     pub fn refresh_from(&mut self, fresh: &Self) {
-        let remap = |id| self.moved(id, fresh);
-        let opened = self.opened.and_then(remap);
-        let folded = self.folded.iter().copied().filter_map(remap).collect();
+        let before = self.clone();
+        let remap = |id| before.moved(id, fresh);
         let wanted = self.wanted();
-        (self.opened, self.view.folded) = (opened, folded);
+        self.opened = self.opened.and_then(remap);
+        self.view.revealed = self.revealed.and_then(remap);
+        self.view.folded = self.folded.iter().copied().filter_map(remap).collect();
         self.data = fresh.data.clone();
-        self.settle(wanted);
+        self.settle(wanted, Some(&before));
     }
 
     /// Like `refresh_from`, and returns where row `top` is now. If its issue is gone, that is the
@@ -751,6 +809,7 @@ impl Page {
             body: Description::Unavailable,
             labels: vec![],
             comments: vec![],
+            facts: Facts::default(),
         }
     }
     pub fn links_for(&self, n: Id) -> Vec<(Id, &'static str)> {
@@ -767,16 +826,24 @@ impl Page {
                 folded: BTreeSet::new(),
                 query: String::new(),
                 links: self.links,
+                arrangement: Arrangement {
+                    filters: Filters::default(),
+                    ..self.arrangement.clone()
+                },
+                revealed: Some(id),
             },
             lost: None,
             data: self.data.clone(),
         })
     }
-    /// The same tree without the folds and the search.
+    /// The same tree with every row in the provider's order.
     pub fn whole(&self) -> Self {
         let mut whole = self.clone();
         whole.view.folded.clear();
-        whole.clear_search();
+        whole.view.query.clear();
+        whole.view.arrangement = Arrangement::default();
+        whole.view.revealed = None;
+        whole.reconcile();
         whole
     }
     pub fn tasks(&self) -> Vec<Id> {
@@ -810,27 +877,36 @@ impl Page {
             && self.reveal(id)
     }
 
+    /// Clears the search and shows an issue.
     pub fn reveal(&mut self, id: Id) -> bool {
+        self.show(id) && {
+            self.view.query.clear();
+            true
+        }
+    }
+
+    /// Selects and opens an issue. It stays visible, even if the search, the filters or Hide done
+    /// would hide it, until another row is selected or one of them changes.
+    pub fn show(&mut self, id: Id) -> bool {
         let Some(path) = self.ancestors(id) else {
             return false;
         };
         for parent in path {
             self.view.folded.remove(&parent);
         }
-        self.view.query.clear();
+        self.view.revealed = Some(id);
         self.choose(id);
         self.opened = Some(id);
         true
     }
-    /// Selects the issue `id`, and clears the search only if that hides it.
-    pub fn bring_up(&mut self, id: Id) {
-        for parent in self.ancestors(id).unwrap_or_default() {
-            self.view.folded.remove(&parent);
+    /// Like `show`, but leaves the open details as they are.
+    pub fn bring_up(&mut self, id: Id) -> bool {
+        let opened = self.opened;
+        self.show(id) && {
+            self.opened = opened;
+            self.reconcile();
+            true
         }
-        if !self.rows().iter().any(|row| row.id == id) {
-            self.view.query.clear();
-        }
-        self.choose(id);
     }
 
     pub fn blockers(&self, id: Id) -> String {
@@ -872,50 +948,43 @@ impl Page {
     }
 
     fn rows_for(&self, query: &str) -> Vec<Row> {
+        let shown = self.shown(query);
+        let visible = |id: &Id| shown.as_ref().is_none_or(|shown| shown.has(*id));
+        let matched = |id| shown.as_ref().is_some_and(|shown| shown.matches(id));
+        let expanded = self.is_narrowed();
         let mut out: Vec<Row> = Vec::new();
-        let mut stack = vec![(self.root, 0, 0, None)];
         let mut seen = BTreeSet::new();
+        let mut stack = vec![(self.root, 0, 0, None)];
+        if !visible(&self.root) {
+            return out;
+        }
         while let Some((id, parent, depth, relation)) = stack.pop() {
             if relation.is_none() && !seen.insert(id) {
                 continue;
             }
-            let children = self
-                .data
-                .children
-                .get(&id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let links = if self.links {
-                self.links_for(id)
-            } else {
-                Vec::new()
-            };
-            let branch = relation.is_none() && (!children.is_empty() || !links.is_empty());
-            out.push(Row {
+            let mut row = Row {
                 id,
                 parent,
                 depth,
                 relation,
-                branch,
-            });
-            if branch && (!self.query.is_empty() || !self.folded.contains(&id)) {
-                for (target, label) in links.into_iter().rev() {
-                    stack.push((target, id, depth + 1, Some(label)));
-                }
-                for child in children.iter().rev() {
-                    stack.push((*child, id, depth + 1, None));
-                }
-            }
-        }
-        if !query.is_empty() {
-            let mut keep = BTreeSet::new();
-            for row in out.iter().rev() {
-                if self.matches_query(row.id, query) || keep.contains(&row.id) {
-                    keep.insert(row.id);
-                    keep.insert(row.parent);
+                branch: false,
+                matched: matched(id),
+            };
+            // Link occurrences are terminal, including when their target has links.
+            if relation.is_none() {
+                let children = self.data.children_of(id);
+                let links = if self.links { self.data.links_of(id) } else { &[] };
+                row.branch = children.iter().any(visible) || links.iter().any(|(id, _)| visible(id));
+                if row.branch && (expanded || !self.folded.contains(&id)) {
+                    for (target, label) in links.iter().rev().filter(|(id, _)| visible(id)) {
+                        stack.push((*target, id, depth + 1, Some(*label)));
+                    }
+                    for child in self.sorted(children).into_iter().rev().filter(visible) {
+                        stack.push((child, id, depth + 1, None));
+                    }
                 }
             }
-            out.retain(|r| keep.contains(&r.id));
+            out.push(row);
         }
         out
     }
@@ -923,6 +992,15 @@ impl Page {
     pub fn choose(&mut self, n: Id) {
         self.view.selected = n;
         self.lost = None;
+        if self.revealed.is_none_or(|row| row == n) {
+            return;
+        }
+        // The parents of a revealed row may be shown only because of it.
+        let revealed = self.view.revealed.take();
+        if !self.rows().iter().any(|row| row.id == n) {
+            self.view.revealed = revealed;
+        }
+        self.reconcile();
     }
     pub fn toggle(&mut self, n: Id) {
         self.choose(n);
@@ -933,7 +1011,7 @@ impl Page {
         };
     }
     pub fn fold(&mut self, n: Id) {
-        if !self.query.is_empty() {
+        if self.is_narrowed() {
             return;
         }
         if !self.view.folded.remove(&n) {
@@ -944,12 +1022,38 @@ impl Page {
     }
     /// Shows or hides the rows of linked issues.
     pub fn show_links(&mut self, links: bool) {
-        self.view.links = links;
-        self.reconcile();
+        self.change(|view| view.links = links);
     }
     pub fn clear_search(&mut self) {
-        self.view.query.clear();
-        self.reconcile();
+        self.change(|view| view.query.clear());
+    }
+    /// Clears everything that hides rows, except the folds that don't hide the selected one.
+    pub fn reset(&mut self) {
+        let wanted = self.wanted();
+        let linked = wanted.as_ref().is_some_and(|lost| lost.place.is_link());
+        self.unfold_to(wanted.as_ref());
+        self.change(|view| {
+            view.query.clear();
+            view.arrangement.filters = Filters::default();
+            view.arrangement.hide_done = false;
+            view.links |= linked;
+        });
+    }
+    fn change(&mut self, change: impl FnOnce(&mut View)) {
+        let before = self.clone();
+        let wanted = self.wanted();
+        change(&mut self.view);
+        // Folds count again once nothing narrows the tree.
+        if before.is_narrowed() && !self.is_narrowed() {
+            self.unfold_to(wanted.as_ref());
+        }
+        self.settle(wanted, Some(&before));
+    }
+    fn unfold_to(&mut self, wanted: Option<&Lost>) {
+        let row = wanted.and_then(|lost| self.data.find(&lost.place));
+        for parent in row.and_then(|row| self.data.parents(row)).unwrap_or_default() {
+            self.view.folded.remove(&parent);
+        }
     }
     /// Shows rows the way they were left earlier, perhaps with older data. `selected` and its key
     /// are what the person had selected.
@@ -960,7 +1064,7 @@ impl Page {
             key,
             hidden: false,
         });
-        self.settle(wanted.or_else(|| self.wanted()));
+        self.settle(wanted.or_else(|| self.wanted()), None);
     }
     /// Says why the issue the person selected isn't selected now, if so. Until they choose another
     /// one, `selected` only stands in for it.
@@ -986,14 +1090,20 @@ impl Page {
     /// Keeps the selection and the open details on rows that are shown. An issue that comes back is
     /// selected again unless the person has chosen another one.
     pub fn reconcile(&mut self) {
-        self.settle(self.wanted());
+        self.settle(self.wanted(), None);
     }
-    fn settle(&mut self, wanted: Option<Lost>) {
+    /// If the selected row is hidden now, the closest one that was shown `before` stands in for it.
+    fn settle(&mut self, wanted: Option<Lost>, before: Option<&Self>) {
         let rows = self.rows();
         let shown = |id: &Id| rows.iter().any(|row| row.id == *id);
         let found = wanted.as_ref().and_then(|lost| self.data.find(&lost.place));
-        let stand_in = rows.first().map_or(self.root, |row| row.id);
-        let selected = found.filter(shown).unwrap_or(stand_in);
+        let selected = found.filter(shown).unwrap_or_else(|| {
+            before
+                .filter(|before| found.is_some() || before.lost.is_some())
+                .and_then(|before| self.closest(before, shown))
+                .or(rows.first().map(|row| row.id))
+                .unwrap_or(self.root)
+        });
         self.opened = self.opened.filter(shown);
         self.view.selected = selected;
         self.lost = wanted.filter(|_| found != Some(selected)).map(|lost| Lost {
@@ -1001,15 +1111,28 @@ impl Page {
             ..lost
         });
     }
+    /// The row closest to the one selected `before`, looking below it first.
+    fn closest(&self, before: &Self, shown: impl Fn(&Id) -> bool) -> Option<Id> {
+        let rows = before.rows();
+        let at = rows.iter().position(|row| row.id == before.selected)?;
+        let (above, below) = rows.split_at(at);
+        below
+            .iter()
+            .chain(above.iter().rev())
+            .filter_map(|row| before.moved(row.id, self))
+            .find(shown)
+    }
     pub fn search(&mut self, q: String) {
         self.view.query = q;
         self.opened = None;
         self.lost = None;
+        self.view.revealed = None;
         let query = self.query.trim().to_lowercase();
-        self.view.selected = self
-            .rows_for(&query)
+        let rows = self.rows_for(&query);
+        self.view.selected = rows
             .iter()
-            .find(|r| self.matches_query(r.id, &query))
+            .find(|r| r.matched)
+            .or(rows.first())
             .map_or(self.root, |r| r.id);
     }
 }
@@ -1160,7 +1283,7 @@ mod tests {
         p.toggle(linked);
         p.show_links(false);
         assert_eq!(p.opened, None);
-        assert_eq!(p.selected, 400);
+        assert_eq!(p.selected, 421);
         assert_eq!(p.rows().len(), 9);
         let formal = p.navigate(linked).unwrap();
         assert_eq!(formal.selected, 514);

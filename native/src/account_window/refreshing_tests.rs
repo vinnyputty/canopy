@@ -429,6 +429,9 @@ fn an_issue_that_no_longer_matches_the_search_is_not_replaced(cx: &mut TestAppCo
     app.desk(|desk, w, cx| {
         desk.show("TEAM-10", &Goal::Issue("TEAM-11".into()), None, w, cx);
     });
+    // A handoff's issue would stay. The reader's own choice doesn't.
+    app.v.simulate_keystrokes("up down");
+    assert_eq!(app.place(), Some(("TEAM-10".into(), "TEAM-11".into())));
     assert!(app.shown().contains("Enable edits"));
     answer(|_, _, rows| {
         rows[1]["title"] = json!("Lighthouse");
@@ -450,6 +453,7 @@ fn resetting_the_filters_brings_a_hidden_issue_back(cx: &mut TestAppContext) {
     app.desk(|desk, w, cx| {
         desk.show("TEAM-10", &Goal::Issue("TEAM-11".into()), None, w, cx);
     });
+    app.v.simulate_keystrokes("up down");
     answer(|_, _, rows| {
         rows[1]["title"] = json!("Lighthouse");
         Ok(())
@@ -527,6 +531,9 @@ fn a_saved_title_that_hides_its_issue_keeps_the_next_edit_away_from_others(
     let mut app = App::with_tree(cx);
     app.desk(|desk, w, cx| {
         desk.show("TEAM-10", &Goal::Issue("TEAM-11".into()), None, w, cx);
+    });
+    app.v.simulate_keystrokes("up down");
+    app.desk(|desk, w, cx| {
         desk.type_title("Lighthouse", w, cx);
         desk.save_draft(w, cx);
     });

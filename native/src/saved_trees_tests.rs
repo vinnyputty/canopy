@@ -326,3 +326,40 @@ fn a_tree_that_cannot_be_deleted_is_reported_with_its_place() {
     assert!(message.contains("were not removed"));
     assert!(message.contains(folder.to_str().unwrap()));
 }
+
+#[test]
+fn what_filters_need_is_saved_and_older_files_open_without_it() {
+    let disk = Disk::new();
+    let rows = json!([{
+        "id": "1", "key": "TEAM-1", "parent": null, "title": "Root", "status": "Active",
+        "done": false, "who": "Sam", "body": null, "priority": "High",
+        "whoId": "557:sam", "statusId": "3", "priorityId": "2", "priorityRank": 1,
+        "labels": ["backend"],
+    }]);
+    let rows = serde_json::from_value(rows).unwrap();
+    let page = jira_for(disk.account.connection().account, rows).unwrap();
+    let permit = disk.trees.permit(&disk.account).unwrap();
+    disk.trees.put(&permit, &page, Turn::next(), at(0), true).unwrap();
+    let facts = |disk: &Disk| {
+        let (page, _) = disk.get("TEAM-1").unwrap();
+        let root = page.issue(page.root);
+        assert_eq!(root.labels, ["backend"]);
+        root.facts
+    };
+    assert_eq!(facts(&disk), page.issue(page.root).facts);
+    assert_eq!(facts(&disk).assignees.unwrap()[0].id, "557:sam");
+    disk.change(|file| {
+        fn forget(node: &mut Value) {
+            match node {
+                Value::Object(fields) => {
+                    fields.remove("facts");
+                    fields.values_mut().for_each(forget);
+                }
+                Value::Array(items) => items.iter_mut().for_each(forget),
+                _ => {}
+            }
+        }
+        forget(file)
+    });
+    assert_eq!(facts(&disk), Facts::default());
+}

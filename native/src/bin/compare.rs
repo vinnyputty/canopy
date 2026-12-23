@@ -62,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             children_unknown: false,
             labels: vec![],
             comments: vec![],
+            facts: Default::default(),
         })
         .collect();
     let links: Vec<_> = data

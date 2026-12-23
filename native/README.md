@@ -53,7 +53,7 @@ The [reference images](screenshots/) show the December 13 study. The current bui
 
 Choose **Next tasks** or press N from Outline or Graph. The list includes unfinished parents and descendants in tree order, even inside folded branches or outside the current search. Linked issues supply blocker evidence. To see a linked issue as a task, open its own root.
 
-Use Up and Down to select a task. Enter or a click opens its details in Outline, clears the current root’s filter and expands the path to that issue. Escape returns to your previous view with its search, folds, selection and scroll position intact. **Reset filters** or R clears just the current root’s search or status filter and keeps its folds.
+Use Up and Down to select a task. Enter or a click opens its details in Outline, clears the current root’s search and expands the path to that issue. The issue shows even if a filter or **Hide done** would hide it. Escape returns to your previous view with its search, folds, selection and scroll position intact. **Reset filters** or R clears just the current root’s search, filters and **Hide done**. It keeps the sort and the folds, except folds that hide the selected issue.
 
 “No unfinished issues” means the loaded root has no remaining tasks. An incomplete read shows a warning and omits issues with unknown completion. “Blockers unknown” means the available data can’t establish whether a blocker is active. A failed refresh keeps the previous list and shows a warning. If a refresh removes the selected task, use the arrow keys to choose another.
 
@@ -90,7 +90,7 @@ Select an account, enter an issue and choose **Open**. Use `team/relay#419` (or 
 
 Back in the account list, press ↑ or ↓ to move between accounts, then Enter to go to the issue field. Type an issue and press Enter to open it. Changing accounts or pressing Enter on one clears the issue you typed.
 
-**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs, its saved views and the [issue trees saved on this computer](#issue-trees-saved-on-this-computer). Revoke tokens separately at the provider. Closing the window ends session connections. The [trees saved on this computer](#issue-trees-saved-on-this-computer) stay. A Bazel launch then exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
+**Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs, its saved views, its pinned and recent roots, and the [issue trees saved on this computer](#issue-trees-saved-on-this-computer). Revoke tokens separately at the provider. Closing the window ends session connections. The [trees saved on this computer](#issue-trees-saved-on-this-computer) stay. A Bazel launch then exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
 On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot excludes credentials from diagnostics, portable backups and [saved issue trees](#issue-trees-saved-on-this-computer). It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
 
@@ -100,11 +100,38 @@ The [live account check](acceptance.md#live-account-persistence) verified sign-i
 
 Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 
-- Select a saved account and choose **Resume workspace**. The pilot shows the [trees saved on this computer](#issue-trees-saved-on-this-computer) at once, restores the active tab, search, folds, selection, details and scroll position, then updates each tree. A root with no saved tree appears when its first read finishes. If a root can't be read, a message names it and the pilot keeps trying while you use the others.
-- Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root and filter. Choose the name under Accounts to apply the filter again. **Remove view** deletes the shortcut.
-- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree. A warning means some results may be missing. If a root can't be read, the list uses its saved tree and says so. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
+- Select a saved account and choose **Resume workspace**. The pilot shows the [trees saved on this computer](#issue-trees-saved-on-this-computer) at once, restores the active tab, search, [filters and sort](#narrow-and-sort-a-tree), folds, selection, details and scroll position, then updates each tree. A root with no saved tree appears when its first read finishes. If a root can't be read, a message names it and the pilot keeps trying while you use the others.
+- Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root with its search, filters, **Hide done** and sort. Choose the name under Accounts to apply them again. **Remove view** deletes the shortcut.
+- Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree, which keeps its search, filters and folds. A warning means some results may be missing. If a root can't be read, the list uses its saved tree and says so. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
 
-When you return to Accounts or quit normally, the pilot saves issue references, positions, queries and view names in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Queries and names are plain text. Keep secrets out of both. This file excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+When you return to Accounts or quit normally, the pilot saves issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins and views are saved as soon as you make them. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+
+This version opens workspace files from earlier versions. An earlier version can't open a file that this one saved. It says the file is damaged, leaves it unchanged, and saves no new tabs or views. You can still open issues there, but you can't disconnect an account. Your tabs and views come back when you open this version again.
+
+### Narrow and sort a tree
+
+Each tab has its own search, filters, **Hide done** and sort. They stay when the tree updates, when you close and reopen the tab, and when you restart the pilot.
+
+- **Filters** lists the assignees, statuses, priorities and labels in the tree. Type in **Find a filter** to shorten the list. Two choices of the same kind show issues that match either one. Choices of different kinds, and the search, must all match. Choose `Blocked`, `To Do` and `Me` to see your issues that are either blocked or to do.
+- **Me** means the account you're signed in with, not anyone with the same name. If the tree doesn't identify some assignees, a note above it says how many issues can't be checked and asks you to refresh.
+- **Hide done** hides finished issues. A finished parent stays if it has unfinished issues under it. GitHub trees call it **Hide closed**.
+- **Sort** orders the issues under each parent by issue key, title, priority, assignee or status. Issues that tie keep the provider's order, and issues without a value go last. Your sort changes nothing on GitHub or Jira. GitHub trees have no priority filter or sort. The pilot asks Jira for its order of priorities about once an hour. If Jira doesn't give one, the button reads **Sort: Priority (off)** and issues stay in Jira's order until it does.
+
+Matches appear with their parents, so you can see where they belong. The line above the tree says how many issues match and lists each filter. An issue counts once, whether it matches itself or one of its linked issues matches your search. With only **Hide done** on, the line says how many issues are left. Folded issues count too. Choose a filter there to remove it, or **Reset filters** to clear the search, the filters and **Hide done** together.
+
+If nothing matches, the pilot says whether the search, the filters or **Hide done** is the reason and offers **Reset filters and show the tree**. A filter stays in the list as `(not in this tree)` when no issue has that value any more, so you can still remove it.
+
+If a filter or **Hide done** hides the issue you selected, the pilot says so and turns editing off until you select another one. Take the filter away and the issue is selected again.
+
+### Return to a root
+
+Choose **Roots** above a tree, or press B.
+
+- **Pin** keeps a root in the list for that account until you choose **Unpin**.
+- **Recent** lists up to 20 roots you had on screen, newest first.
+- **Reopen** brings back the tab you closed last, with its place, filters and sort. Press ⇧⌘T, or Ctrl+Shift+T on Linux. Press it again for the one before. If the root was deleted or moved to another repository, or your account can't see it any more, the next press tries the one before. If you're offline, signed out or asked to wait, the same tab stays next. The pilot remembers up to 20 closed tabs for each account.
+
+Pinned and recent roots also appear under the account in Accounts. If a root can't be opened, the pilot says why and keeps it in the list.
 
 ### How trees stay current
 
@@ -113,7 +140,7 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 - The tree you're looking at updates every 30 seconds while the pilot is in front. It also updates when you come back to the pilot and when the network returns.
 - Other open tabs update after a minute, then less and less often, down to once an hour. The same applies to every tab while another app is in front.
 - Choose **Refresh** at any time. If the tree is already updating, Refresh uses that update and doesn't start another.
-- An update keeps your selection, folds, search, scroll position, focus, open details and history. If the selected issue is gone from the tree or your search now hides it, a message says so. Editing is off until you choose another issue. If the first one comes back before that, the pilot selects it again.
+- An update keeps your selection, folds, search, scroll position, focus, open details and history. If the selected issue is gone from the tree, or your search, filters, **Hide done** or a folded parent now hides it, a message says so. Editing is off until you choose another issue. If the first one comes back before that, the pilot selects it again.
 - Updates wait while you edit a title or summary or while a save is running.
 
 | What you see                                                                                                 | What it means                                                                                                         | What to do                                                                                                                                     |
@@ -126,7 +153,7 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 | `Canopy can't reach GitHub. This tree may be out of date.`                                                   | The network is up but the provider didn't answer.                                                                     | Choose **Retry**, or wait for the next try.                                                                                                    |
 | `This tree couldn't be updated.` and a reason                                                                | The provider answered, but the pilot couldn't use the answer. The tree is from the time shown.                        | Choose **Retry**, or wait for the next try. If it keeps failing, open the issue on the provider's website to check that you still have access. |
 | `TEAM-10 couldn't be opened.` and a reason                                                                   | A tab from your workspace has no saved tree and couldn't be read.                                                     | Use the other tabs. The tab appears when a later try works. If your sign-in expired, choose **Reconnect**.                                     |
-| `TEAM-12 is no longer in this tree. Choose another issue.` or `TEAM-12 is now hidden. Choose another issue.` | The issue you selected left the tree, or your search doesn't match it, for example after you saved a new title.       | Select another issue, or choose **Reset filters** to clear the search and get this one back.                                                   |
+| `TEAM-12 is no longer in this tree. Choose another issue.` or `TEAM-12 is now hidden. Choose another issue.` | The issue you selected left the tree, or your search, filters, **Hide done** or a folded parent hides it.             | Select another issue. If this one is only hidden, press R or choose **Reset filters** to get it back.                                          |
 | `GitHub asked Canopy to slow down.` `Next update in 4 minutes.`                                              | This account reached the provider's request limit. Other accounts aren't affected.                                    | Wait. Refresh tells you when to try again.                                                                                                     |
 | `Your GitHub sign-in expired or was revoked. Choose Reconnect to update this tree.`                          | The pilot stopped updating this account.                                                                              | Choose **Reconnect** above the tree.                                                                                                           |
 | `Not saved for offline use.` or `Too large to save for offline use.`                                         | The tree on screen is current, but this computer couldn't keep a copy of it. Offline you'd see an older copy or none. | For the first message, check disk space and the folder's permissions.                                                                          |
@@ -139,7 +166,7 @@ Trees that you open with a command, such as `bazel run //native:pilot -- github 
 
 After each successful read the pilot saves the tree, so that it's there the next time you open it, even offline. A title or summary you save is in the saved tree right away. **Next tasks** saves the trees it reads too, except one whose links it couldn't read in full.
 
-**What is saved.** Each issue's key, provider ID, title, status, priority, assignee, labels, parent and linked issues, plus the account it belongs to and when the tree was read. Descriptions, comments, tokens and unfinished edits are never saved. Until a saved tree updates, the details say that its descriptions and comments aren't saved.
+**What is saved.** Each issue's key, provider ID, title, status, priority, assignee, labels, parent and linked issues, plus the provider's IDs for the status, priority and assignee, the account the tree belongs to and when the tree was read. Descriptions, comments, tokens and unfinished edits are never saved. Until a saved tree updates, the details say that its descriptions and comments aren't saved.
 
 **Where.** In a `trees-v1` folder beside the workspace file: `~/Library/Application Support/Canopy Native/trees-v1` on macOS and `$XDG_STATE_HOME/canopy-native/trees-v1` on Linux (default `~/.local/state/canopy-native/trees-v1`). A [separate profile](#use-a-separate-profile) keeps its own. The files are plain text that only your user account can read. They aren't encrypted.
 
@@ -382,14 +409,20 @@ The packaged app starts with the same two sample roots on every launch. Returnin
 
 ## Keyboard and history
 
-Press `/` to search by key, title, status or person. Search shows the paths to matches, including folded branches. Clear the field to restore the folds. Escape returns focus to the tree. While you edit the query, the tree’s navigation shortcuts stay inactive.
+Press `/` to search by key, title, status or person. Search shows the paths to matches, including folded branches. Clear the field to restore the folds. In the Filters, Sort and Roots menus, use Up, Down and Tab to move, Space to choose and Escape to close. Escape returns focus to the tree. While you edit the query, the tree’s navigation shortcuts stay inactive.
 
 | Action                                         | Keys                          |
 | ---------------------------------------------- | ----------------------------- |
 | Open or close Next tasks                       | N                             |
 | Show the selected task in Outline              | Enter                         |
 | Leave Next tasks without changing the tree     | Escape                        |
-| Reset the current root’s filters               | R                             |
+| Clear the search, filters and Hide done        | R                             |
+| Open the filters                               | F                             |
+| Show or hide done issues                       | D                             |
+| Open the sort choices                          | T                             |
+| Pin or unpin the current root                  | P                             |
+| Open the list of roots                         | B                             |
+| Reopen the last closed tab                     | ⇧⌘T, Ctrl+Shift+T on Linux    |
 | Move the selection                             | Up, Down, Home, End           |
 | Collapse or go to the parent                   | Left                          |
 | Expand or go to the first child                | Right                         |

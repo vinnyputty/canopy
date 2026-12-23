@@ -4,7 +4,7 @@ use crate::{
     accounts::Account,
     live::{Check, intern_name},
     model::{
-        Completeness, Connection, Description, Identity, Issue, Link, Page, Project,
+        Completeness, Connection, Description, Facts, Identity, Issue, Link, Page, Project,
     },
     profile::Profile,
 };
@@ -47,6 +47,8 @@ struct SavedIssue {
     children_unknown: bool,
     who: String,
     labels: Vec<String>,
+    #[serde(default)]
+    facts: Facts,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,6 +87,7 @@ impl SavedIssue {
             children_unknown: issue.children_unknown,
             who: issue.who.clone(),
             labels: issue.labels.clone(),
+            facts: issue.facts.clone(),
         }
     }
     fn restore(self, connection: Connection) -> Issue {
@@ -102,6 +105,7 @@ impl SavedIssue {
             body: Description::NotSaved,
             labels: self.labels,
             comments: vec![],
+            facts: self.facts,
         }
     }
 }

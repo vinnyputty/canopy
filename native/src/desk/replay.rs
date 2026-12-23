@@ -62,8 +62,11 @@ pub fn run() {
         };
     }
     macro_rules! click {
-        ($x:expr,$y:expr) => {{
-            ctx.update_window(handle.into(), |_, w, cx| {
+        ($x:expr,$y:expr) => {
+            click!($x, $y, handle)
+        };
+        ($x:expr,$y:expr,$window:expr) => {{
+            ctx.update_window($window.into(), |_, w, cx| {
                 let position = point(px($x), px($y));
                 w.dispatch_event(
                     PlatformInput::MouseDown(MouseDownEvent {
@@ -86,7 +89,7 @@ pub fn run() {
             })
             .unwrap();
             ctx.run_until_parked();
-            ctx.capture_screenshot(handle.into()).unwrap();
+            ctx.capture_screenshot($window.into()).unwrap();
         }};
     }
     macro_rules! key {
@@ -245,8 +248,9 @@ pub fn run() {
     click!(937., 74.);
     assert_eq!(state!().4, 11);
     click!(942., 215.);
-    assert_eq!(state!(), (400, 419, None, false, 3));
-    click!(944., 182.);
+    // The open details stay, and the line that names the filter moves the rows down.
+    assert_eq!(state!(), (400, 419, Some(419), false, 4));
+    click!(944., 212.);
     assert_eq!(state!().4, 11);
     click!(820., 24.);
     update!(|s: &mut Desk, w: &mut Window, cx: &mut Context<Desk>| s
@@ -341,9 +345,21 @@ pub fn run() {
     });
     ctx.run_until_parked();
     assert_eq!(state!(), (400, 428, None, false, 3));
+    // The status filter joins the search, and the same key takes it away.
     key!("s");
-    assert_eq!(update!(|s: &mut Desk, _, _| s.page.query.clone()), "Done");
+    assert_eq!(update!(|s: &mut Desk, _, _| s.page.query.clone()), "Ben Wu");
+    assert!(update!(|s: &mut Desk, _, _| s
+        .page
+        .arrangement
+        .filters
+        .has(Facet::Status, &Choice::Name("Done".into()))));
     key!("s");
+    assert!(update!(|s: &mut Desk, _, _| s
+        .page
+        .arrangement
+        .filters
+        .is_empty()));
+    key!("r");
     assert_eq!(state!().4, 11);
     key!("end");
     key!("enter");
@@ -510,6 +526,11 @@ pub fn run() {
         .save("compact.png")
         .unwrap();
     let nv = narrow.unwrap();
+    // The switch for linked issues ends at the right margin. This is near its left end.
+    click!(530., 73., small);
+    assert!(!ctx.update(|cx| nv.read(cx).page.links));
+    click!(530., 73., small);
+    assert!(ctx.update(|cx| nv.read(cx).page.links));
     let mut pan = point(px(0.), px(0.));
     for action in [
         DeskAction::Toggle(linked),
@@ -1288,15 +1309,17 @@ mod tests {
             v.update(|_, cx| {
                 let s = desk.read(cx);
                 assert!(s.graph && s.page.folded.contains(&419));
-                assert_eq!(s.page.query, "Blocked");
+                assert!(s.page.query.is_empty());
+                let blocked = crate::model::Choice::Name("Blocked".into());
+                assert!(s.page.arrangement.filters.has(crate::model::Facet::Status, &blocked));
                 assert_eq!(s.page.selected, 419);
             });
             v.simulate_keystrokes("cmd-2 s cmd-1 r");
             tree(&mut v);
             v.update(|_, cx| {
                 let s = desk.read(cx);
-                assert!(s.page.query.is_empty() && s.page.folded.contains(&419));
-                assert!(!s.saved[&500].page.query.is_empty());
+                assert!(!s.page.is_narrowed() && s.page.folded.contains(&419));
+                assert!(s.saved[&500].page.is_narrowed());
                 assert!(s.input.read(cx).value().is_empty());
             });
             v.simulate_keystrokes("s n down enter");

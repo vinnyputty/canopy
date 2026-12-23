@@ -44,8 +44,8 @@ impl Desk {
         let retry = "If setup fails, choose the trial again and retry. Trial edits last until disconnect or quit.";
         let (setup, retry) = if self.trial.is_live() {
             (
-                "Press / to search. Escape returns to the tree. Enter toggles details. O follows a link or reveals a search result. Alt+Left goes back.",
-                "Refresh reads the active tree. Return to Accounts to switch accounts. Only saved accounts can resume a workspace.",
+                "Press / to search, F to filter, T to sort and D to hide done issues. R clears all but the sort. Escape returns to the tree. Enter toggles details. O follows a link or reveals a search result. Alt+Left goes back.",
+                "P pins or unpins this root. B lists pinned and recent roots and the last closed tab. Refresh reads the active tree. Return to Accounts to switch accounts. Only saved accounts can resume a workspace.",
             )
         } else if self.trial.review && option_env!("CANOPY_LARGE_TREE").is_some() {
             (

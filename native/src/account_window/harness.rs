@@ -245,7 +245,12 @@ impl App {
     }
     /// Opens alpha's saved tabs, with editing allowed on every system.
     pub fn with_tree(cx: &mut TestAppContext) -> Self {
+        Self::answered(cx, Box::new(|_, _, _| Ok(())))
+    }
+    /// The same, with trees that `answer` changes.
+    pub fn answered(cx: &mut TestAppContext, answer: Answer) -> Self {
         let mut app = Self::new(cx);
+        ANSWER.set(answer);
         app.act(super::Action::Resume);
         app.shown();
         app.allow_edits();
@@ -276,6 +281,13 @@ impl App {
     }
     pub(super) fn act(&mut self, action: super::Action) {
         self.update(|s, w, cx| s.act(action, w, cx));
+    }
+    /// Leaves the tree for the list of accounts and comes back.
+    pub fn back_and_resume(&mut self) {
+        for action in [super::Action::Cancel, super::Action::Resume] {
+            self.act(action);
+            self.shown();
+        }
     }
     /// Lets everything that can finish do so, and returns what the window says.
     pub fn shown(&mut self) -> String {

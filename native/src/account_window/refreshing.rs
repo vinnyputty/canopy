@@ -1,6 +1,6 @@
 //! Keeps the open trees of one account current.
 
-use super::*;
+use super::{workspace::Opened, *};
 use crate::{
     accounts::{EXPIRED, OFFLINE},
     desk::{
@@ -480,12 +480,7 @@ impl Accounts {
             turn,
             ..Root::default()
         };
-        let waiting = |p: &Position| p.root.eq_ignore_ascii_case(root);
-        if let Some(ix) = self.missing.iter().position(waiting) {
-            let position = self.missing.remove(ix);
-            let order = self.order.clone();
-            tree.update(cx, |t, cx| t.add_tab(page.clone(), position, &order, cx));
-        } else {
+        if !self.return_missing(tree, root, page, cx) {
             tree.update(cx, |t, cx| {
                 if changed {
                     t.receive(page, cx);
@@ -495,6 +490,39 @@ impl Accounts {
             });
         }
         self.save_tree(page.clone(), turn, now, changed);
+    }
+
+    /// Takes in a saved tree of `root` that was found after the first ones.
+    pub(super) fn accept_saved(
+        &mut self,
+        tree: &Entity<Desk>,
+        root: &str,
+        opened: &Opened,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(r) = &mut self.refreshing {
+            r.expect(root, opened.saved, opened.turn);
+        }
+        self.return_missing(tree, root, &opened.page, cx);
+    }
+
+    /// Gives a tab that had no tree until now its place back. Returns false if `root` has no such
+    /// tab.
+    fn return_missing(
+        &mut self,
+        tree: &Entity<Desk>,
+        root: &str,
+        page: &Page,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let waiting = |p: &Position| p.root.eq_ignore_ascii_case(root);
+        let Some(ix) = self.missing.iter().position(waiting) else {
+            return false;
+        };
+        let position = self.missing.remove(ix);
+        let order = self.order.clone();
+        tree.update(cx, |t, cx| t.add_tab(page.clone(), position, &order, cx));
+        true
     }
 
     /// Forgets the tree that was kept current, and takes back what was said about its roots.
