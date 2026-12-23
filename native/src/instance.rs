@@ -4,6 +4,7 @@ use crate::profile::{Claim, Lock, Profile};
 use std::{
     fs::{self, DirBuilder, Permissions},
     io::{self, ErrorKind, Read, Write},
+    net::Shutdown,
     os::fd::AsRawFd,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
@@ -140,11 +141,19 @@ fn at_socket<T>(directory: &Path, act: impl Fn(&Path) -> io::Result<T>) -> Resul
 }
 
 fn ask(mut stream: UnixStream, arguments: &[String], deadline: Instant) -> Option<Answer> {
+    let answer = exchange(&mut stream, arguments, deadline);
+    // A process being launched on another thread can briefly share this connection. Closing our
+    // copy would leave the running copy believing that this launch still waits.
+    let _ = stream.shutdown(Shutdown::Both);
+    answer
+}
+
+fn exchange(stream: &mut UnixStream, arguments: &[String], deadline: Instant) -> Option<Answer> {
     let mut request = serde_json::to_vec(arguments).ok()?;
     request.push(b'\n');
     stream.set_write_timeout(Some(left(deadline)?)).ok()?;
     stream.write_all(&request).ok()?;
-    let line = read_line(&mut stream, 64, deadline)?;
+    let line = read_line(stream, 64, deadline)?;
     ANSWERS
         .iter()
         .find(|(_, word)| word.as_bytes() == line)

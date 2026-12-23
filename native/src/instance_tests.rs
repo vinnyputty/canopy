@@ -261,9 +261,14 @@ fn a_stopped_copy_is_reported_and_ignores_the_late_request() {
 
 #[test]
 fn a_request_knows_when_its_launch_gave_up() {
-    let (mut request, launch) = Request::pair(&[]);
+    let (mut request, _launch) = Request::pair(&[]);
     assert!(request.waiting());
-    drop(launch);
+
+    let (running, launch) = UnixStream::pair().unwrap();
+    // Another process may still hold the connection.
+    let _shared = launch.try_clone().unwrap();
+    assert_eq!(ask(launch, &launched(&["late"]), Instant::now() + SHORT), None);
+    let mut request = Request::read(running).unwrap();
     assert!(!request.waiting());
     request.answer(Answer::Shown);
 }

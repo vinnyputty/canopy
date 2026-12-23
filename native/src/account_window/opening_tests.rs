@@ -326,7 +326,8 @@ fn a_seventeenth_waiting_command_is_refused(cx: &mut TestAppContext) {
 fn a_launch_that_gave_up_changes_nothing(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     let payload = issue("alpha", "TEAM-20", "TEAM-21");
-    drop(app.launch(&[handoff::SWITCH, &payload]));
+    let late = app.launch(&[handoff::SWITCH, &payload]);
+    late.shutdown(std::net::Shutdown::Both).unwrap();
     app.shown();
     assert_eq!(app.place(), at("TEAM-10", "TEAM-10"));
     let launch = app.launch(&[]);
