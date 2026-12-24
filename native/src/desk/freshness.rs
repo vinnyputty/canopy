@@ -35,18 +35,6 @@ pub(crate) struct Freshness {
     pub(crate) failed: bool,
 }
 
-/// Where the row that was at `top` is after `page` took in `fresh`.
-fn keep_place(page: &mut Page, fresh: &Page, top: ListOffset) -> ListOffset {
-    match page.refresh_keeping(fresh, top.item_ix) {
-        Some((item_ix, true)) => ListOffset { item_ix, ..top },
-        Some((item_ix, false)) => ListOffset {
-            item_ix,
-            offset_in_item: px(0.),
-        },
-        None => ListOffset::default(),
-    }
-}
-
 /// Where the tab of `root` belongs among `tabs`, given the order they were saved in.
 pub(crate) fn slot(order: &[String], tabs: &[String], root: &str) -> usize {
     let rank = |root: &str| order.iter().position(|o| o.eq_ignore_ascii_case(root));
@@ -119,46 +107,9 @@ impl Desk {
         }
     }
 
-    /// Replaces the data of every view of this root. Selection, folds, search, scroll, focus, open
-    /// details and history stay as they are.
+    /// Replaces the data of every view of this root.
     pub(crate) fn receive(&mut self, fresh: &Page, cx: &mut Context<Self>) {
-        for view in self
-            .history
-            .iter_mut()
-            .chain(&mut self.forward)
-            .chain(self.saved.values_mut())
-            .filter(|view| view.page.root == fresh.root)
-        {
-            let opened = view.page.opened.is_some();
-            view.top = keep_place(&mut view.page, fresh, view.top);
-            if opened && view.page.opened.is_none() {
-                view.body = Point::default();
-            }
-        }
-        if self.page.root == fresh.root {
-            if let Some(tasks) = &mut self.tasks {
-                tasks.reload(&self.page, fresh);
-            }
-            let opened = self.page.opened.is_some();
-            let selected = self.page.selected;
-            let before = self.graph.then(|| graph_rows(&self.rows).0);
-            let top = keep_place(&mut self.page, fresh, self.list.logical_scroll_top());
-            if opened && self.page.opened.is_none() {
-                self.scroll_body(Point::default());
-            } else if let Some(offset) = self.body_waits {
-                self.scroll_body(offset);
-            }
-            self.refresh(Some(top));
-            if let Some(before) = before {
-                let after = graph_rows(&self.rows).0;
-                if let (Some(old), Some(new)) = (before.get(&selected), after.get(&selected)) {
-                    let mut pan = self.pan.offset();
-                    pan.y = (pan.y + px((old - new) * self.look.scale())).min(px(0.));
-                    self.pan.set_offset(pan);
-                }
-            }
-        }
-        cx.notify();
+        self.renew(|page| (page.root == fresh.root).then(|| fresh.clone()), cx);
     }
 
     /// Adds the tab of a root that could not be shown until now. The tab on screen stays.

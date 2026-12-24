@@ -472,7 +472,7 @@ fn it_goes_away_when_something_else_needs_the_window(cx: &mut TestAppContext) {
     // A question before quitting.
     app.desk(|desk, w, cx| desk.type_title("Half typed", w, cx));
     app.choose("Quit Canopy Pilot");
-    assert!(app.screen().named("Alert", "You changed a title or summary and haven't saved it.").is_some());
+    assert!(app.screen().named("Alert", "You changed an issue and haven't saved it.").is_some());
     // The question has to be answered first.
     app.press("secondary-k");
     assert!(!app.v.update(|_, cx| is_open(cx)));
@@ -481,7 +481,7 @@ fn it_goes_away_when_something_else_needs_the_window(cx: &mut TestAppContext) {
     app.open_list();
     app.press("secondary-q");
     assert!(!app.v.update(|_, cx| is_open(cx)));
-    assert!(app.screen().named("Alert", "You changed a title or summary and haven't saved it.").is_some());
+    assert!(app.screen().named("Alert", "You changed an issue and haven't saved it.").is_some());
     app.press("escape");
     // Another launch asks for the window.
     app.open_list();

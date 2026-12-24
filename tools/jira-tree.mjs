@@ -4,7 +4,7 @@ if (!import.meta.bundled) await import('tsx/cjs');
 const { documentMarkdown } = import.meta.bundled
   ? await import('../src/main/adf.ts')
   : createRequire(import.meta.url)('../src/main/adf.ts');
-const { JiraProvider } = import.meta.bundled
+export const { JiraProvider } = import.meta.bundled
   ? await import('../src/main/jira.ts')
   : createRequire(import.meta.url)('../src/main/jira.ts');
 export const { retryAfterTime } = import.meta.bundled

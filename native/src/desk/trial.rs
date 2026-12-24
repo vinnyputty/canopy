@@ -143,7 +143,7 @@ impl Trial {
         }
         let mut page = self.fixture()?;
         page.apply_titles(&self.edits.titles);
-        Ok(page)
+        Ok(self.edits.apply_fields(page))
     }
     fn fixture(&self) -> Result<Page, Failure> {
         if self.jira {

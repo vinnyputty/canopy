@@ -1,6 +1,6 @@
 use super::*;
 
-fn github(id: &str, owner: &str, temporary: bool) -> Account {
+pub(super) fn github(id: &str, owner: &str, temporary: bool) -> Account {
     Account {
         credentials: Credentials {
             provider: "github".into(),
@@ -15,7 +15,7 @@ fn github(id: &str, owner: &str, temporary: bool) -> Account {
     }
 }
 
-fn jira(id: &str, site: &str) -> Account {
+pub(super) fn jira(id: &str, site: &str) -> Account {
     Account {
         credentials: Credentials {
             provider: "jira".into(),
@@ -202,7 +202,7 @@ fn credentials_validate_tokens_repositories_and_jira_site() {
     assert!(c.validate().is_err());
 }
 
-fn title_issue() -> crate::model::Issue {
+pub(super) fn title_issue() -> crate::model::Issue {
     let mut issue = crate::model::ALL[0].clone();
     issue.key = "owner/repository#1".into();
     issue.identity.native_id = "42".into();
@@ -221,6 +221,13 @@ fn title_reply_classification_and_read_only_retry_contract() {
     let account = github("one", "owner", false);
     let issue = title_issue();
     for check_only in [false, true] {
+        let refused = || {
+            Err(if check_only {
+                Problem::Unknown
+            } else {
+                Problem::Denied
+            })
+        };
         for (reply, expected) in [
             (json!({"ok":true,"data":"New"}), Ok(())),
             (json!({"ok":true,"data":"Old"}), Err(Problem::Retry)),
@@ -229,8 +236,8 @@ fn title_reply_classification_and_read_only_retry_contract() {
                 Err(Problem::Conflict("Other".into())),
             ),
             (json!({"ok":true,"data":null}), Err(Problem::Unknown)),
-            (json!({"ok":false,"error":"denied"}), Err(Problem::Denied)),
-            (json!({"ok":false,"error":"expired"}), Err(Problem::Denied)),
+            (json!({"ok":false,"error":"denied"}), refused()),
+            (json!({"ok":false,"error":"expired"}), refused()),
             (json!({"ok":false,"error":"invalid"}), Err(Problem::Invalid)),
             (json!({"ok":false,"error":"unknown"}), Err(Problem::Unknown)),
         ] {
@@ -335,7 +342,8 @@ fn a_title_is_not_sent_during_a_pause() {
     let sent = account.edit_with(&issue, "Old", "New", false, |_| Ok(paused));
     assert_eq!(sent, Err(Problem::Unknown));
     assert!(account.limit.until(SystemTime::now()).is_some());
-    for (check_only, expected) in [(false, Problem::Retry), (true, Problem::Unknown)] {
+    let told = "GitHub asked Canopy to slow down. Try again in less than a minute.";
+    for (check_only, expected) in [(false, Problem::Held(told)), (true, Problem::Unknown)] {
         let refused =
             account.edit_with(&issue, "Old", "New", check_only, |_| panic!("sent during a pause"));
         assert_eq!(refused, Err(expected));

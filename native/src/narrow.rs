@@ -229,6 +229,12 @@ impl Page {
         issues.all(|issue| issue.priority.is_none() || issue.facts.priority_rank.is_some())
     }
 
+    /// How urgent the provider says this priority is, if the tree has an issue with it.
+    pub fn priority_rank(&self, id: &str) -> Option<u32> {
+        let mut issues = self.data.issues.values();
+        issues.find(|issue| issue.facts.priority_id.as_deref() == Some(id))?.facts.priority_rank
+    }
+
     pub fn provider(&self) -> Provider {
         self.data.issues[&self.root]
             .identity

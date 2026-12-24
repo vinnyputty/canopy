@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { parseTask, runTask } from './issue-fields.mjs';
 import { readJira, jiraConnection, retryAfterTime } from './jira-tree.mjs';
 
+const MAX_CALLS = 128;
 const MAX_KNOWN_BYTES = 32 * 1024 * 1024;
 /** Both providers count requests by the hour at most. */
 const LONGEST_WAIT_UNTIL = 60 * 60 * 1000;
@@ -71,7 +73,7 @@ export async function handle(
     if (
       !a ||
       !['github', 'jira'].includes(a.provider) ||
-      !['verify', a.provider, 'title'].includes(action) ||
+      !['verify', a.provider, 'title', 'choices', 'save'].includes(action) ||
       typeof a.token !== 'string' ||
       !a.token ||
       /[\r\n\x00]/.test(a.token)
@@ -81,7 +83,7 @@ export async function handle(
     let signal = AbortSignal.timeout(60000);
     let calls = 0;
     const fetch = async (url, init = {}) => {
-      if (pause || ++calls > 128) {
+      if (pause || ++calls > MAX_CALLS) {
         failure = 'limited';
         throw Error();
       }
@@ -118,8 +120,12 @@ export async function handle(
               ? 'gone'
               : [403, 404, 410].includes(response.status)
                 ? 'denied'
-                : 'offline';
-        throw Error();
+                : action === 'save' &&
+                    init.method &&
+                    [400, 409, 422].includes(response.status)
+                  ? 'refused'
+                  : 'offline';
+        throw Object.assign(Error(), { status: response.status });
       }
       failure = 'invalid';
       const body = await response.text();
@@ -137,6 +143,37 @@ export async function handle(
         text: async () => body,
       };
     };
+    async function readIssue(url, headers, github, field) {
+      const issue = await (
+        await fetch(url + (github ? '' : '?fields=' + field), { headers })
+      ).json();
+      if (
+        String(issue?.id) !== request.id ||
+        (github
+          ? issue.pull_request ||
+            issue.html_url?.toLowerCase() !==
+              url.replace('api.github.com/repos/', 'github.com/').toLowerCase()
+          : issue.key !== key)
+      ) {
+        failure = 'denied';
+        throw Error();
+      }
+      return issue;
+    }
+    const editField = (task, issue) =>
+      runTask(task, {
+        ...issue,
+        key,
+        fetch,
+        readIssue,
+        fail: (reason) => {
+          failure = reason;
+          throw Error();
+        },
+        reason: () => failure,
+        hasRoomFor: (count) => calls + count <= MAX_CALLS,
+        renew: () => (signal = AbortSignal.timeout(60000)),
+      });
     async function editTitle(url, headers, github) {
       const { id, original, value, checkOnly } = request;
       if (
@@ -151,22 +188,7 @@ export async function handle(
       )
         throw Error();
       const read = async () => {
-        const issue = await (
-          await fetch(url + (github ? '' : '?fields=summary'), { headers })
-        ).json();
-        if (
-          String(issue?.id) !== id ||
-          (github
-            ? issue.pull_request ||
-              issue.html_url?.toLowerCase() !==
-                url
-                  .replace('api.github.com/repos/', 'github.com/')
-                  .toLowerCase()
-            : issue.key !== key)
-        ) {
-          failure = 'denied';
-          throw Error();
-        }
+        const issue = await readIssue(url, headers, github, 'summary');
         const title = github ? issue.title : issue.fields?.summary;
         if (typeof title !== 'string') throw Error();
         return title;
@@ -218,7 +240,7 @@ export async function handle(
             },
           })
         ).json();
-      if (action === 'title') {
+      if (['title', 'choices', 'save'].includes(action)) {
         const match =
           typeof key === 'string' &&
           /^([a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+)#([1-9]\d*)$/.exec(key);
@@ -229,14 +251,22 @@ export async function handle(
           )
         )
           throw Error();
-        data = await editTitle(
-          'https://api.github.com/repos/' + match[1] + '/issues/' + match[2],
-          {
-            Authorization: 'Bearer ' + a.token,
-            Accept: 'application/vnd.github+json',
-          },
-          true,
-        );
+        const root = 'https://api.github.com';
+        const url = root + '/repos/' + match[1] + '/issues/' + match[2];
+        const headers = {
+          Authorization: 'Bearer ' + a.token,
+          Accept: 'application/vnd.github+json',
+        };
+        data =
+          action === 'title'
+            ? await editTitle(url, headers, true)
+            : await editField(parseTask(request, true), {
+                github: true,
+                repository: match[1],
+                url,
+                root,
+                headers,
+              });
       } else if (action === 'verify') {
         const user = await get('/user');
         if (
@@ -278,15 +308,15 @@ export async function handle(
         typeof a.scoped !== 'boolean'
       )
         throw Error();
-      if (action === 'title') {
+      if (['title', 'choices', 'save'].includes(action)) {
         if (typeof key !== 'string' || !/^[A-Z][A-Z0-9_]*-[1-9]\d*$/.test(key))
           throw Error();
+        const task = action === 'title' ? null : parseTask(request, false);
         const { base, headers } = await jiraConnection(a, fetch);
-        data = await editTitle(
-          base + '/rest/api/3/issue/' + key,
-          headers,
-          false,
-        );
+        const url = base + '/rest/api/3/issue/' + key;
+        data = task
+          ? await editField(task, { github: false, url, root: base, headers })
+          : await editTitle(url, headers, false);
       } else if (action === 'verify') {
         const { base, options, headers } = await jiraConnection(a, fetch);
         const user = await (

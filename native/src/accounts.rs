@@ -1,7 +1,7 @@
 use crate::desk::edit::Problem;
 use crate::{
     account_roots, account_store,
-    limits::Limit,
+    limits::{Limit, wait_message},
     live::{self, Check},
     model::{Connection, Page, Provider},
     pilot::{Reader, Session},
@@ -11,11 +11,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 
+mod fields;
+
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
 pub const DENIED: &str = "Access denied. Check the selected repositories or Jira permissions.";
 pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
+pub const UNAVAILABLE: &str = "This can't be changed on this issue.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -43,6 +46,22 @@ pub struct Account {
 /// Sends a new title to the provider, or only checks whether one arrived.
 pub(crate) type EditTitle =
     fn(&Account, &crate::model::Issue, &str, &str, bool) -> Result<(), Problem>;
+
+/// How a tree sends what a person changes in an issue.
+#[derive(Clone, Copy)]
+pub(crate) struct Edits {
+    pub(crate) title: EditTitle,
+    pub(crate) list: fields::ListChoices,
+    pub(crate) field: fields::SaveField,
+}
+
+impl Edits {
+    pub(crate) const LIVE: Self = Self {
+        title: Account::edit_title,
+        list: Account::list_choices,
+        field: Account::save_field,
+    };
+}
 
 impl Credentials {
     pub fn scope(&self) -> &str {
@@ -126,6 +145,7 @@ fn request(
         Some("gone") => GONE,
         Some("limited") => LIMITED,
         Some("offline") => OFFLINE,
+        Some("unavailable") => UNAVAILABLE,
         _ => "Check your connection details and token type.",
     })
 }
@@ -260,6 +280,28 @@ impl Account {
         })
     }
 
+    fn may_edit(&self, issue: &crate::model::Issue) -> bool {
+        let c = &self.credentials;
+        !self.temporary
+            && c.validate().is_ok()
+            && issue.identity.project.connection.account == format!("{}:{}", c.scope(), self.id)
+    }
+
+    /// Whether the issue is in one of the selected repositories, or on the Jira site.
+    fn reaches(&self, issue: &crate::model::Issue) -> bool {
+        let c = &self.credentials;
+        let project = issue.identity.project;
+        match (c.provider.as_str(), project.connection.provider) {
+            ("github", Provider::Github) => account_roots::github(&c.repositories, &issue.key)
+                .is_ok_and(|(repo, _)| repo.eq_ignore_ascii_case(project.name)),
+            ("jira", Provider::Jira) => {
+                account_roots::jira(&c.site, &issue.key).as_ref() == Ok(&issue.key)
+                    && issue.key.starts_with(&format!("{}-", project.name))
+            }
+            _ => false,
+        }
+    }
+
     fn edit_with(
         &self,
         issue: &crate::model::Issue,
@@ -269,11 +311,7 @@ impl Account {
         send: impl FnOnce(Value) -> Check<Value>,
     ) -> Result<(), Problem> {
         let c = &self.credentials;
-        let project = issue.identity.project;
-        if self.temporary
-            || c.validate().is_err()
-            || project.connection.account != format!("{}:{}", c.scope(), self.id)
-        {
+        if !self.may_edit(issue) {
             return Err(Problem::Denied);
         }
         if value.trim().is_empty()
@@ -282,36 +320,22 @@ impl Account {
         {
             return Err(Problem::Invalid);
         }
-        match (c.provider.as_str(), project.connection.provider) {
-            ("github", Provider::Github) => {
-                let (repo, _) = account_roots::github(&c.repositories, &issue.key)
-                    .map_err(|_| Problem::Denied)?;
-                if !repo.eq_ignore_ascii_case(project.name) {
-                    return Err(Problem::Denied);
-                }
-            }
-            ("jira", Provider::Jira) => {
-                if account_roots::jira(&c.site, &issue.key).as_ref() != Ok(&issue.key)
-                    || !issue.key.starts_with(&format!("{}-", project.name))
-                {
-                    return Err(Problem::Denied);
-                }
-            }
-            _ => return Err(Problem::Denied),
+        if !self.reaches(issue) {
+            return Err(Problem::Denied);
         }
         let sent = SystemTime::now();
-        if self.limit.until(sent).is_some() {
+        if let Some(until) = self.limit.until(sent) {
             return Err(if check_only {
                 Problem::Unknown
             } else {
-                Problem::Retry
+                Problem::Held(wait_message(self.provider_name(), sent, until))
             });
         }
         let reply=send(json!({"action":"title","account":c,"key":issue.key,"id":issue.identity.native_id,"original":original,"value":value,"checkOnly":check_only})).map_err(|_|Problem::Unknown)?;
         note(&self.limit, sent, SystemTime::now(), &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
-                Some("expired" | "denied") => Problem::Denied,
+                Some("expired" | "denied") if !check_only => Problem::Denied,
                 Some("invalid") => Problem::Invalid,
                 _ => Problem::Unknown,
             });

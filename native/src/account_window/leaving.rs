@@ -34,9 +34,9 @@ const SETTLED: Duration = Duration::from_millis(500);
 const BUSY: Duration = Duration::from_millis(50);
 
 #[cfg(target_os = "macos")]
-const UNASKED: &str = "Quitting Canopy Pilot from the Dock won't ask about an unsaved title or summary this time. Close its window or press ⌘Q instead.";
+const UNASKED: &str = "Quitting Canopy Pilot from the Dock won't ask about an unsaved change to an issue this time. Close its window or press ⌘Q instead.";
 
-const LOST: &str = "Canopy Pilot was told to quit. Your unsaved title or summary was lost.";
+const LOST: &str = "Canopy Pilot was told to quit. Your unsaved change to an issue was lost.";
 const UNFINISHED: &str = "Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.";
 const ACCOUNT: &str = "Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.";
 const CONNECTING: &str = "Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.";
@@ -430,7 +430,7 @@ impl Accounts {
         let (heading, message, choices): (_, _, &[(&'static str, Choice)]) = match leaving {
             Leaving::Asking if can_save => (
                 "Save changes before quitting?",
-                "You changed a title or summary and haven't saved it.",
+                "You changed an issue and haven't saved it.",
                 &[
                     ("Keep editing", Choice::Stay),
                     ("Discard and quit", Choice::Discard),
@@ -442,7 +442,7 @@ impl Accounts {
                 if draft == Some(Draft::Unconfirmed) {
                     "Canopy couldn't confirm your last save, so it may or may not have arrived. Keep editing to check it."
                 } else {
-                    "You changed a title or summary, and it can't be saved right now."
+                    "You changed an issue, and it can't be saved right now."
                 },
                 &[
                     ("Keep editing", Choice::Stay),

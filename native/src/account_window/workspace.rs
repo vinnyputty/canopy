@@ -850,7 +850,7 @@ impl Accounts {
         self.order = loaded.order;
         self.stop_refreshing();
         let account = self.book.entries[i].clone();
-        let edit = self.services.edit;
+        let edits = self.services.edits;
         let saved_roots = self.store.get(&account).cloned().unwrap_or_default();
         let active = loaded.tabs[loaded.active].opened.page.clone();
         let root = active.issue(active.root).key;
@@ -870,9 +870,7 @@ impl Accounts {
             desk.closed = saved_roots.closed;
             desk.recent = saved_roots.recent;
             if !account.temporary {
-                if cfg!(target_os = "macos") {
-                    desk.allow_live_edits(account.clone(), edit);
-                }
+                desk.allow_live_edits(account.clone(), edits);
                 if loaded.tabs.len() > 1 || loaded.tabs[0].position.is_some() {
                     let tabs = loaded.tabs.into_iter();
                     let tabs = tabs.map(|tab| (tab.opened.page, tab.position)).collect();

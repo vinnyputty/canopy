@@ -8,7 +8,7 @@ use crate::{
 
 const EDITING: &str = "Finish editing first.";
 const SAVING: &str = "Wait until the save has finished.";
-const NO_ISSUE: &str = "Select an issue first.";
+pub(super) const NO_ISSUE: &str = "Select an issue first.";
 
 impl Desk {
     /// What `command` would do now, or nothing if this screen doesn't have it.
@@ -89,13 +89,15 @@ impl Desk {
                 if self.trial.review && !self.live_edit_account() {
                     return None;
                 }
-                let old = self.trial.is_old(page.root);
-                Plan::to(Edit(edit::Action::Open))
-                    .named(self.edit_name())
-                    .unless(row.is_none(), NO_ISSUE)
-                    .unless(old, "Editing is off until this tree updates.")
-                    .unless(!self.editable(), "The selected issue can’t be edited here.")
+                self.edit_plan(edit::Action::Open).named(self.edit_name())
             }
+            Command::ChangeStatus
+            | Command::ChangePriority
+            | Command::ChangeAssignee
+            | Command::AssignToMe
+            | Command::ChangeLabels
+            | Command::CloseIssue
+            | Command::ReopenIssue => return self.field_plan(command),
             Command::ShowTask => {
                 let tasks = self.tasks.as_ref()?;
                 Plan::to(RevealTask(tasks.ids[tasks.cursor?]))
@@ -122,8 +124,8 @@ impl Desk {
             Command::ConnectTrial if self.trial.confirming() => Plan::to(Connect),
             Command::CancelTrial if self.trial.confirming() => Plan::to(CancelTrial),
             Command::MainAnswer | Command::OtherAnswer => {
-                let [main, other] = self.answers()?;
-                let (name, action) = if command == Command::MainAnswer { main } else { other };
+                let (main, other) = self.answers()?;
+                let (name, action) = if command == Command::MainAnswer { main? } else { other };
                 Plan::to(Edit(action))
                     .named(name)
                     .unless(self.trial.edits.is_busy(), SAVING)

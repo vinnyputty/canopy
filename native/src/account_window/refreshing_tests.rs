@@ -8,7 +8,7 @@ use crate::{
         refreshing::CLOSED,
         workspace::{Store, Workspace},
     },
-    accounts::{EXPIRED, OFFLINE},
+    accounts::{EXPIRED, Edits, OFFLINE},
     desk::{
         edit::Problem,
         position::{Goal, Position},
@@ -43,14 +43,14 @@ fn seconds(count: u64) -> Duration {
 }
 
 impl App {
-    fn pass(&mut self, count: u64) {
+    pub(crate) fn pass(&mut self, count: u64) {
         for _ in 0..count {
             self.v.executor().advance_clock(seconds(1));
             self.v.run_until_parked();
         }
     }
     /// What was read during the next `count` seconds, and after how many of them.
-    fn reads(&mut self, count: u64) -> Vec<(u64, String)> {
+    pub(crate) fn reads(&mut self, count: u64) -> Vec<(u64, String)> {
         OPENED.take();
         let mut reads = vec![];
         for second in 1..=count {
@@ -60,7 +60,7 @@ impl App {
         reads
     }
     /// Starts reading the tree on screen. The answer arrives when the test lets it.
-    fn ask(&mut self) {
+    pub(crate) fn ask(&mut self) {
         OPENED.take();
         self.update(|s, w, cx| s.refresh_asked(w, cx));
         assert!(OPENED.with_borrow(|opened| opened.is_empty()));
@@ -77,7 +77,7 @@ impl App {
         self.v.run_until_parked();
         OPENED.take();
     }
-    fn limit(&mut self) -> Limit {
+    pub(crate) fn limit(&mut self) -> Limit {
         self.update(|s, _, _| s.refreshing.as_ref().unwrap().account.limit.clone())
     }
     fn resume(&mut self) -> String {
@@ -1464,7 +1464,8 @@ fn a_late_answer_for_next_tasks_does_not_undo_a_saved_title(cx: &mut TestAppCont
             let desk = v.update(|_, cx| view.read(cx).tree.clone().unwrap());
             v.update(|w, cx| {
                 desk.update(cx, |desk, cx| {
-                    desk.allow_live_edits(account("alpha"), |_, _, _, _, _| Ok(()));
+                    let edits = Edits { title: |_, _, _, _, _| Ok(()), ..Edits::LIVE };
+                    desk.allow_live_edits(account("alpha"), edits);
                     desk.type_title("Half typed", w, cx);
                     desk.save_draft(w, cx);
                 })

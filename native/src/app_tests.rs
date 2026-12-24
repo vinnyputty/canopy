@@ -53,7 +53,7 @@ fn the_app() {
         harness::seed(&super::Profile::from_environment().unwrap());
     }
     let mut services = harness::services();
-    services.edit = |_, _, _, title, _| {
+    services.edits.title = |_, _, _, title, _| {
         let folder = std::env::var_os("CANOPY_USER_DATA").unwrap();
         let sent = std::path::Path::new(&folder).join("sent");
         let write = |text: &str| {
@@ -360,7 +360,7 @@ mod headless {
         assert!(
             ended
                 .errors
-                .contains("Your unsaved title or summary was lost.")
+                .contains("Your unsaved change to an issue was lost.")
         );
         assert!(saved(&profile).contains(FINDS));
         assert_eq!(sent(&profile), "");

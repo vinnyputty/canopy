@@ -1,9 +1,16 @@
 //! Looks at every screen in every theme, at both ends of the window and text sizes.
 
-use super::{Action, Screen, harness::{ANSWER, App, ONLINE}, importing, leaving::Leaving};
+use super::{
+    Action, Screen,
+    harness::{ANSWER, App, LIST, ONLINE, SAVED},
+    importing,
+    leaving::Leaving,
+};
 use crate::{
     accounts::OFFLINE,
+    fields::{Choices, Current, FieldProblem, Status, Transition},
     live::Check,
+    model::{Facet, Person},
     painted::{self, Frame, SMALLEST, USUAL, contrast, frame, over},
     settings::{self, Palette, TextSize, Theme},
 };
@@ -202,6 +209,146 @@ fn import_tour(see: impl Fn(&mut App, &str)) {
     });
 }
 
+/// What the provider offers for the issue with the long names, 30 at a time.
+fn choices(field: Facet, query: &str) -> Choices {
+    let choice = |id: String, name: &str| crate::fields::Choice {
+        id,
+        name: name.into(),
+        done: None,
+        transition: None,
+    };
+    let step = |name: &str, step: &str, needs_fields| crate::fields::Choice {
+        done: Some(false),
+        transition: Some(Transition { id: step.into(), name: step.into(), needs_fields }),
+        ..choice(name.into(), name)
+    };
+    let people = ["Aleksandra Nowak", "Noor Haddad", LONG, "Sam Okafor", "Yusuf Aydın"];
+    let labels = ["design", "docs", "frontend", "infrastructure", LONG];
+    let (current, mut choices) = match field {
+        Facet::Status => (
+            Current::Status(Status { id: "Active".into(), name: "Active".into(), done: false }),
+            vec![
+                step("Zur Überprüfung freigegeben", "Freigeben", false),
+                step("Done", "Finish", false),
+                step("Done", "Skip the review", false),
+                step("Duplicate", "Mark as duplicate", true),
+                step(LONG, "Weiterleiten", false),
+            ],
+        ),
+        Facet::Priority => (Current::Priority(None), vec![choice("1".into(), "High")]),
+        Facet::Assignee => {
+            let sam = Person { id: "Sam Okafor".into(), name: "Sam Okafor".into() };
+            let people = people.map(|name| choice(name.into(), name));
+            (Current::Assignees(vec![sam]), people.into())
+        }
+        Facet::Label => (
+            Current::Labels(vec!["backend".into(), LONG.into()]),
+            labels.map(|name| choice(name.into(), name)).into(),
+        ),
+    };
+    let query = query.to_lowercase();
+    choices.retain(|choice| choice.name.to_lowercase().contains(&query));
+    let more = matches!(field, Facet::Assignee | Facet::Label) && query.is_empty();
+    Choices { current, choices, next: more.then_some(30) }
+}
+
+fn choose(app: &mut App, command: &str) {
+    app.press("secondary-k");
+    app.v.simulate_input(command);
+    app.press("enter");
+}
+
+/// Shows the cards that change one field to `see`, by name.
+fn field_tour(see: impl Fn(&mut App, &str)) {
+    painted::run(|cx| {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let mut app = App::new(cx);
+        answer(|rows| {
+            rows[1]["whoId"] = rows[1]["who"].clone();
+            Ok(())
+        });
+        LIST.set(Box::new(|_, field, query, _| Ok(choices(field, query))));
+        app.act(Action::Resume);
+        app.shown();
+        app.allow_edits();
+        app.press("r home down enter");
+        if !app.shown().contains("Change status") {
+            app.press("enter");
+        }
+        see(&mut app, "field-buttons");
+        choose(&mut app, "assign to me");
+        assert!(app.shown().contains("Enable and assign"));
+        see(&mut app, "field-permission-assign");
+        app.press("escape");
+        choose(&mut app, "change status");
+        see(&mut app, "field-permission");
+        app.press("enter");
+        see(&mut app, "field-status");
+        app.press("down down down down down enter");
+        assert!(app.shown().contains("Duplicate isn’t available here."));
+        see(&mut app, "field-status-blocked");
+        app.press("shift-tab");
+        app.press("z z z");
+        see(&mut app, "field-no-match");
+        app.press("escape");
+        choose(&mut app, "change assignee");
+        see(&mut app, "field-people");
+        app.v.simulate_input("no");
+        app.v.executor().advance_clock(std::time::Duration::from_secs(1));
+        app.press("down down");
+        see(&mut app, "field-people-found");
+        for (problem, name) in [
+            (FieldProblem::Retry, "field-retry"),
+            (FieldProblem::Unknown, "field-unconfirmed"),
+            (FieldProblem::Refused, "field-refused"),
+            (
+                FieldProblem::OldAssigneeLeft {
+                    old: Person { id: "Sam Okafor".into(), name: "Sam Okafor".into() },
+                    new: Person { id: LONG.into(), name: LONG.into() },
+                },
+                "field-half-done",
+            ),
+            (FieldProblem::SeveralAssignees(vec![]), "field-several"),
+        ] {
+            let closes = ["field-half-done", "field-several"].contains(&name);
+            let problem = std::cell::RefCell::new(Some(problem));
+            SAVED.set(Box::new(move |_| {
+                let person = |name: &str| Person { id: name.into(), name: name.into() };
+                Err(match problem.take().unwrap() {
+                    FieldProblem::SeveralAssignees(_) => FieldProblem::SeveralAssignees(vec![
+                        person("Noor Haddad"),
+                        person(LONG),
+                    ]),
+                    other => other,
+                })
+            }));
+            app.press("down down enter");
+            see(&mut app, name);
+            app.press("escape");
+            if name == "field-unconfirmed" {
+                see(&mut app, "field-discard");
+            }
+            if !closes {
+                app.press("enter");
+                app.press("escape enter");
+            }
+            if name != "field-several" {
+                choose(&mut app, "change assignee");
+            }
+        }
+        choose(&mut app, "change labels");
+        see(&mut app, "field-labels");
+        app.press("down space down down space");
+        see(&mut app, "field-labels-chosen");
+        app.press("escape");
+        see(&mut app, "field-labels-discard");
+        app.press("enter");
+        LIST.set(Box::new(|_, _, _, _| Err(OFFLINE)));
+        choose(&mut app, "change priority");
+        see(&mut app, "field-error");
+    });
+}
+
 /// Opens the card that changes the title of the issue with the long names.
 fn edit(app: &mut App) {
     app.press("home down e enter e");
@@ -282,6 +429,11 @@ fn everything_stands_out_in_every_theme() {
 #[test]
 fn an_import_stands_out_in_every_theme() {
     stands_out(|see| import_tour(see));
+}
+
+#[test]
+fn changing_a_field_stands_out_in_every_theme() {
+    stands_out(|see| field_tour(see));
 }
 
 fn stands_out(tour: fn(See)) {
@@ -388,6 +540,11 @@ fn no_letter_is_cut_or_covered_in_any_size() {
 #[test]
 fn no_letter_of_an_import_is_cut_or_covered_in_any_size() {
     fits(|see| import_tour(see));
+}
+
+#[test]
+fn no_letter_of_a_changed_field_is_cut_or_covered_in_any_size() {
+    fits(|see| field_tour(see));
 }
 
 fn fits(tour: fn(See)) {
@@ -565,8 +722,8 @@ fn page_keys_show_every_line_of_a_description() {
     });
 }
 
-/// Saves pictures of every screen in the folder `CANOPY_PICTURES` names, or of an import if
-/// `CANOPY_TOUR` is `import`.
+/// Saves pictures of every screen in the folder `CANOPY_PICTURES` names, or of an import or
+/// a changed field if `CANOPY_TOUR` is `import` or `fields`.
 #[test]
 #[ignore = "Saves pictures for people to look at"]
 fn pictures() {
@@ -593,6 +750,7 @@ fn pictures() {
     };
     match std::env::var("CANOPY_TOUR").as_deref() {
         Ok("import") => import_tour(see),
+        Ok("fields") => field_tour(see),
         _ => tour(see),
     }
 }

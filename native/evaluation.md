@@ -64,7 +64,7 @@ VK_ICD_FILENAMES=/dev/null LIBGL_ALWAYS_SOFTWARE=1 native/target/canopy-pilot/bi
 
 On macOS, for a comparison without accounts, run `bazel run //native:package` and follow the [offline sample walkthrough](README.md#replay-the-fixture). That command produces `Canopy.app` with disposable sample data.
 
-Linux stays read-only. On macOS, keep [live edits](README.md#edit-a-live-title-or-summary) off for ordinary evaluation. If you have permission to test a write, use a designated issue. Verify the saved value, restore the original only if nobody else has edited it, and refresh to confirm. History and notifications can remain after restoration.
+Keep [live edits](README.md#edit-a-live-issue) off for ordinary evaluation. If you have permission to test a write, use a designated issue. Verify the saved value, restore the original only if nobody else has edited it, and refresh to confirm. History and notifications can remain after restoration.
 
 ## Record a result
 

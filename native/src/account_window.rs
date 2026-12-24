@@ -16,7 +16,7 @@ mod refreshing;
 mod roots;
 mod workspace;
 use crate::{
-    accounts::{self, Account, Book, Credentials, EditTitle},
+    accounts::{self, Account, Book, Credentials, Edits},
     commands::{Area, Command, pressed},
     desk::Desk,
     handoff::Queue,
@@ -102,7 +102,7 @@ pub(crate) struct Services {
     pub(crate) connect: fn(&Account, &str) -> Check<(Session, Provider)>,
     pub(crate) online: fn() -> bool,
     pub(crate) now: fn(&App) -> SystemTime,
-    pub(crate) edit: EditTitle,
+    pub(crate) edits: Edits,
     /// Asks the reader what a workspace of Canopy Electron says.
     pub(crate) workspace: fn(&Value) -> Check<Value>,
 }
@@ -118,7 +118,7 @@ impl Default for Services {
             connect: Account::connect,
             online: crate::network::online,
             now: |_| SystemTime::now(),
-            edit: Account::edit_title,
+            edits: Edits::LIVE,
             workspace: accounts::read_workspace,
         }
     }
