@@ -143,6 +143,8 @@ pub(crate) struct Settings {
     /// The last choice could not be saved.
     pub(crate) unsaved: bool,
     system_dark: bool,
+    /// What GPUI last said about the desktop. On Linux it can be behind `system_dark`.
+    reported: WindowAppearance,
 }
 
 impl Global for Settings {}
@@ -172,17 +174,18 @@ pub(crate) fn start(kept: Kept, system: WindowAppearance, cx: &mut App) {
         save: kept.save,
         unsaved: false,
         system_dark: is_dark(system),
+        reported: cx.window_appearance(),
     });
     apply(cx);
 }
 
 /// Follows the desktop's own light or dark setting while `w` is open.
 pub(crate) fn follow(w: &mut Window) {
-    // A new window reports a change right away, on Linux before it knows the desktop's setting.
-    let mut last = w.appearance();
-    w.observe_window_appearance(move |w, cx| {
-        if std::mem::replace(&mut last, w.appearance()) != last {
-            system_changed(last, cx)
+    w.observe_window_appearance(|w, cx| {
+        // A new window reports a change right away, on Linux before it knows the desktop's setting.
+        let now = w.appearance();
+        if std::mem::replace(&mut cx.global_mut::<Settings>().reported, now) != now {
+            system_changed(now, cx)
         }
     })
     .detach();

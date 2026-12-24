@@ -230,13 +230,19 @@ fn system_follows_the_desktop_and_the_other_themes_do_not(cx: &mut TestAppContex
 fn a_new_window_keeps_the_theme_it_opened_with(cx: &mut TestAppContext) {
     let mut app = Window_::with_tree(cx);
     app.v.update(|_, cx| start(Kept::default(), WindowAppearance::Dark, cx));
-    // It reports light at first, like every window here.
-    app.v.cx.open_window(size(px(300.), px(300.)), |w, _| {
-        follow(w);
-        gpui_kit::Empty
-    });
-    app.v.run_until_parked();
-    assert!(dark(&mut app));
+    // Every window here reports light at first.
+    let open = |app: &mut Window_| {
+        app.v.cx.open_window(size(px(300.), px(300.)), |w, _| {
+            follow(w);
+            gpui_kit::Empty
+        });
+        app.v.run_until_parked();
+        dark(app)
+    };
+    assert!(open(&mut app));
+    // The desktop changed after the app started and before the window was there.
+    app.v.update(|_, cx| cx.global_mut::<Settings>().reported = WindowAppearance::Dark);
+    assert!(!open(&mut app));
 }
 
 #[gpui_kit::test]

@@ -112,8 +112,13 @@ fn a_save_that_ends_leaves_settings_the_keyboard() {
 #[gpui_kit::test]
 fn a_launch_that_opens_a_tree_leaves_settings_the_keyboard(cx: &mut TestAppContext) {
     let link = issue("alpha", "TEAM-20", "TEAM-22");
-    let mut app = App::starting(cx, &[crate::handoff::SWITCH, &link]);
-    settings_first(&mut app, |_, _, _| {});
+    let mut app = App::new(cx);
+    settings_first(&mut app, |s, w, cx| {
+        let arguments = vec![crate::handoff::SWITCH.into(), link];
+        s.listen(arguments, async_channel::bounded(1).1, w, cx);
+        s.advance(w, cx);
+        assert!(s.opening() && s.tree.is_none());
+    });
     use_and_close(&mut app, true);
     assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-22".into())));
     app.press("up");

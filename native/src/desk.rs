@@ -710,7 +710,6 @@ impl Desk {
                 .border_color(rgb(l.accent))
                 .px(u(16.))
                 .py(u(5.))
-                .when(self.graph, |meta| meta.items_start())
                 .child(body.flex_1())
                 .children(place)
                 .child(close);
