@@ -55,7 +55,7 @@ final class Running: @unchecked Sendable {
 
   func stopOnSignals() {
     for number in [SIGINT, SIGTERM, SIGHUP] {
-      // An empty handler and not SIG_IGN, which the measured app would inherit.
+      // Without a handler the signal would end this process before the source runs.
       signal(number) { _ in }
       let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
       source.setEventHandler {

@@ -17,9 +17,9 @@ In short:
 Canopy against December 20:
 
 - **Building the list of rows in very deep trees.** A search in a chain of 2,001 issues takes 0.56 ms instead of 0.37, about 1.5 times as long. Listing all its rows takes 0.20 ms instead of 0.15. Searches in the other large trees take about 10% longer. The cause is the change that added [filters and Hide done](https://github.com/vinnyputty/canopy/pull/192): a search now first works out what to show, then lists it. We timed the code right before and right after that change to confirm it. The difference is at most 0.2 ms for a tree twice as large as Canopy opens.
-- **Click in the small tree.** The middle value went from 66 to 88 ms. The ranges overlap, and in the large tree the same click went from 88 to 75 ms. These runs can't tell whether anything changed.
-- **First window with the large tree.** It shows up after 488 ms instead of 406. Electron's took longer too, 575 ms instead of 395, so part of this may come from the Mac and not from Canopy. We didn't look for the cause.
-- **Large tree.** The first issue shows after 607 ms instead of 569, and memory is 207 MiB instead of 202. Scrolling three rows takes 64 ms instead of 58, but the rows are taller now, so the distance is longer.
+- **Small tree.** The window shows up after 344 ms instead of 322. For the click, the middle value went from 66 to 88 ms. The ranges overlap, and in the large tree the same click went from 88 to 75 ms. These runs can't tell whether anything changed.
+- **First window with the large tree.** It shows up after 488 ms instead of 406. Electron's took longer too, 575 ms instead of 395, so part of this may come from the Mac and not from Canopy. Both older values are from the faster of [two runs](#a-tree-with-10101-issues). We didn't look for the cause.
+- **Large tree.** The first issue shows after 607 ms instead of 569, and memory is 207 MiB instead of 202. Scrolling three rows takes 64 ms instead of 58, but the rows are taller now, so the distance is longer. The second issue takes 778 ms instead of 756, search 58 instead of 52, and folding and unfolding 3 to 4 ms longer.
 - **Size of the app you use.** The December 20 numbers were for the sample. The real app is about seven times as large, because it includes Node.js.
 
 Canopy against Canopy Electron, today:
@@ -104,7 +104,7 @@ Canopy opens at most 1,000 issues of a real tree, so this is ten times more than
 
 - **Refresh** reads the offline issues again. Nobody waits for GitHub here. Each app does it in its own way: Electron copies a prepared tree, and Canopy reads the file and rebuilds the tree.
 - **Scroll** is one movement of three rows. That is 90 pixels in Electron and 120 in Canopy, because its rows are taller now. It was 105 on December 20.
-- The large tree was measured twice on December 20. "Before" shows the later run, except for the window and the click, which only the earlier run timed. The earlier run gave lower values for Canopy: 552 ms to #1, 751 ms to #2 and 41 ms to search. Its idle memory was 184 MiB, read right after the search instead of at the end.
+- The large tree was measured twice on December 20. "Before" shows the later run, except for the window and the click, which only the earlier run timed. The earlier run was the faster one for both apps. For Canopy it gave 552 ms to #1, 751 ms to #2 and 41 ms to search. Its idle memory was 184 MiB, read five seconds after the search instead of at the end.
 - Steady scrolling and dropped frames weren't measured.
 
 ## Building the list of rows
