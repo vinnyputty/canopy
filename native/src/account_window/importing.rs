@@ -539,7 +539,7 @@ impl Accounts {
             .gap(u(10.))
             .child(
                 row()
-                    .child(label(l, "CANOPY PILOT").flex_1().text_color(rgb(l.accent)))
+                    .child(label(l, "CANOPY").flex_1().text_color(rgb(l.accent)))
                     .child(palette::button(false))
                     .child(settings::button(false)),
             )

@@ -110,7 +110,7 @@ fn read(data: &Value) -> Result<Page, Failure> {
             project: Project {
                 connection: Connection {
                     provider: Provider::Jira,
-                    account: "trial.invalid",
+                    account: "sample.invalid",
                 },
                 name,
             },

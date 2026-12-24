@@ -412,9 +412,9 @@ impl Desk {
             self.notice = Some(if self.trial.is_live() {
                 "Live tree refreshed"
             } else if self.trial.jira {
-                "Jira trial refreshed"
+                "Jira sample refreshed"
             } else {
-                "GitHub trial refreshed"
+                "GitHub sample refreshed"
             });
             return;
         }
@@ -488,7 +488,7 @@ impl Desk {
             } else if compact {
                 "Simulated GitHub account · read only"
             } else {
-                "Connect trial-user to team/relay and team/storage? Simulated reads only."
+                "Connect sample-user to team/relay and team/storage? Simulated reads only."
             };
             return bar
                 .child(
@@ -523,11 +523,11 @@ impl Desk {
             "Offline review · Read only"
         } else if self.trial.connected() {
             if self.trial.jira {
-                "Jira trial · Offline"
+                "Jira sample · Offline"
             } else if compact {
-                "GitHub trial · Offline"
+                "GitHub sample · Offline"
             } else {
-                "GitHub trial · Offline      ↵ Details    O Follow    / Find    G View"
+                "GitHub sample · Offline      ↵ Details    O Follow    / Find    G View"
             }
         } else {
             hint
@@ -657,7 +657,7 @@ mod tests {
                 assert!(matches!(s.trial.vault, Vault::Authorized));
                 s.finish_trial(latest, fresh(), w, cx);
                 assert_eq!(s.page.query, "checksum");
-                assert_eq!(s.notice, Some("GitHub trial refreshed"));
+                assert_eq!(s.notice, Some("GitHub sample refreshed"));
                 assert!(s.trial.stale.is_none());
                 for reason in [
                     Failure::RateLimited,

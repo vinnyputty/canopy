@@ -1,10 +1,10 @@
 # Canopy desktop acceptance review
 
-**Keep Electron as the default. Retain the native study for evaluation.** The native study can follow a blocker and return to the same place, and it finds both checksum issues in the shared sample. The [live pilot](#live-desktop-pilot) supports saved workspaces and opt-in edits of titles, summaries, status, priority, assignee and labels. Direct launches are read-only. The [local package comparison](../docs/gpui-baseline.md#local-macos-arm64-package-sizes) covers bundle and ZIP bytes. In the first [live review](#live-review-on-december-20-2026), the reviewer found the native blocker link without help. Electron needed a hint. In the [continuous desktop comparison](../docs/gpui-baseline.md#live-startup-and-memory), the probe saw #419 about half a second after launch in both apps. Electron reached #417 sooner in all five measured pairs. The probe spent longer waiting to click Native safely. With [10,101 issues](../docs/gpui-baseline.md#large-tree-startup-and-search), Native reached the selected issue and displayed filtered rows sooner in all five pairs. Native used less resident memory in both studies.
+**Canopy, the native app, is the default on Apple Silicon Macs and x86-64 Linux since December 24, 2026.** The reviews below are older. They compared an earlier build with Electron, which was still the default then. The native app can follow a blocker and return to the same place, and it finds both checksum issues in the shared sample. The [live app](#live-desktop-use) supports saved workspaces and opt-in edits of titles, summaries, status, priority, assignee and labels. Direct launches are read-only. The [local package comparison](../docs/gpui-baseline.md#local-macos-arm64-package-sizes) covers bundle and ZIP bytes. In the first [live review](#live-review-on-december-20-2026), the reviewer found the native blocker link without help. Electron needed a hint. In the [continuous desktop comparison](../docs/gpui-baseline.md#live-startup-and-memory), the probe saw #419 about half a second after launch in both apps. Electron reached #417 sooner in all five measured pairs. The probe spent longer waiting to click Native safely. With [10,101 issues](../docs/gpui-baseline.md#large-tree-startup-and-search), Native reached the selected issue and displayed filtered rows sooner in all five pairs. Native used less resident memory in both studies.
 
 ## What passed on December 20, 2026
 
-I ran the local study and the unchanged Electron model at `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef` on an Apple M1 Mac running macOS 27.0.1. From the repository root, run these commands in order with the [study prerequisites](README.md#run-from-the-repository-root).
+I ran the native sample and the unchanged Electron model at `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef` on an Apple M1 Mac running macOS 27.0.1. From the repository root, run these commands in order with the [build prerequisites](README.md#build-and-test).
 
 ```sh
 bazel run //native:check
@@ -22,7 +22,7 @@ The first command reads the same [bundled GitHub responses](fixtures/github.json
 | Read and navigate                     | Native replay covers 1000 × 650 and 640 × 380, Graph round trips, keyboard navigation, accessibility tree state and column alignment across #999 and #1000. At 640 × 380 the open GitHub body shows the blocker and comment above the footer.    | Check legibility, zoom, contrast, reduced motion and screen readers on each desktop.            |
 | Work with large roots                 | All eight [comparison fixtures](../docs/gpui-baseline.md#search-with-prepared-text) passed, including 2,001 levels, repeated targets and 1 MiB descriptions. Rust filtered the six large trees faster. Electron produced unfiltered rows faster. | The model timer excludes preparing the search index, drawing, input latency and provider work.  |
 
-The check prints the capture directory. Review `github-compact.png`, `checksum.png`, `storage.png` and `compact-graph.png` there. Only the GitHub trial uses repository-qualified keys. The local sample uses short keys.
+The check prints the capture directory. Review `github-compact.png`, `checksum.png`, `storage.png` and `compact-graph.png` there. Only the GitHub sample uses repository-qualified keys. The local sample uses short keys.
 
 ## Live review on December 20, 2026
 
@@ -106,27 +106,27 @@ The [Jira command](README.md#check-live-jira-access) reused Electron’s provide
 
 The live run did not record page counts. Synthetic tests cover multiple child pages, rejected credentials and malformed responses. These checks excluded descriptions, comments, desktop sign-in and writes.
 
-## Live desktop pilot
+## Live desktop use
 
 On December 20, 2026, we ran the [desktop commands](README.md#open-a-live-tree) on macOS arm64, one verified app at a time. GitHub used the existing CLI login. Jira used Electron’s provider and a temporary scoped token. Both loaded descriptions.
 
 In each window, targeted keystrokes folded the root to one visible row, expanded it, selected a child, searched by key and opened details. Reveal cleared the query. Back restored the query and selected child. Refresh completed with both intact. We checked the macOS accessibility tree and closed each app. Both commands exited 0 and removed their bundles. We removed the temporary Jira credential files.
 
-These automated checks establish that the controls worked. They do not measure readability, verify every description against its source or cover screen readers. Offscreen tests cover failed refresh, recovery and disabled edits. The [Accounts window](README.md#manage-pilot-accounts) passed offscreen tests with simulated sign-in, cancellation, denied storage, expired access and confirmed removal. A separate disposable Keychain test verified update, stale-change refusal and deletion.
+These automated checks establish that the controls worked. They do not measure readability, verify every description against its source or cover screen readers. Offscreen tests cover failed refresh, recovery and disabled edits. The [Accounts window](README.md#manage-accounts) passed offscreen tests with simulated sign-in, cancellation, denied storage, expired access and confirmed removal. A separate disposable Keychain test verified update, stale-change refusal and deletion.
 
-### Linked issues in the pilot
+### Linked issues in Canopy
 
 We tested navigation offline with simulated GitHub and Jira responses. Both tests followed a link across a repository or project boundary, refreshed the destination and returned to a folded, filtered source. They also checked a refused request, an interrupted request, reuse of an open tree and reopening a closed tab through history. The GitHub issues shared a number across repositories. The Jira tests checked incoming and outgoing labels.
 
-On December 20, 2026, the macOS pilot opened a linked Jira issue in another project on the same site. Refresh kept the destination selected. Back restored the source search, selection and Follow button. Forward returned to the destination. After we closed its tab, Back reopened it. We repeated the link from the first tab.
+On December 20, 2026, the macOS app opened a linked Jira issue in another project on the same site. Refresh kept the destination selected. Back restored the source search, selection and Follow button. Forward returned to the destination. After we closed its tab, Back reopened it. We repeated the link from the first tab.
 
 GitHub reported no dependencies on Canopy #159 or its 17 children. All 97 visible issues in the repository had zero dependencies, so live GitHub Follow was skipped. We left the issues unchanged.
 
-Revealing Canopy #174 cleared the search but left the selected row below the visible part of the tree. Following a Jira link back to an open tree reproduced the problem. The pilot now uses the destination row to position the list after a jump. On the rebuilt GitHub pilot, #174 was visible and selected after Reveal, Forward and refresh. Back restored the query and selection.
+Revealing Canopy #174 cleared the search but left the selected row below the visible part of the tree. Following a Jira link back to an open tree reproduced the problem. Canopy now uses the destination row to position the list after a jump. On the rebuilt app with GitHub, #174 was visible and selected after Reveal, Forward and refresh. Back restored the query and selection.
 
-On the rebuilt Jira pilot, the reverse link revealed the selected issue in the original tree. It stayed visible after Forward and refresh. Back restored the linked row in the other project’s tab, including its Follow button. Closing and reopening that tab through history restored the same selection.
+On the rebuilt app with Jira, the reverse link revealed the selected issue in the original tree. It stayed visible after Forward and refresh. Back restored the linked row in the other project’s tab, including its Follow button. Closing and reopening that tab through history restored the same selection.
 
-The rebuilt pilot needed macOS Keychain approval to read the saved Jira account. After approval, we quit and relaunched the same build. It reopened the account and repeated the round trip without another prompt. A different build may require approval again.
+The rebuilt app needed macOS Keychain approval to read the saved Jira account. After approval, we quit and relaunched the same build. It reopened the account and repeated the round trip without another prompt. A different build may require approval again.
 
 ### Saved workspaces and triage
 
@@ -134,23 +134,23 @@ The offline check uses disposable files and fake accounts to verify named filter
 
 The direct GitHub launch opened Canopy #159 with editing disabled. Fold, expand, search, reveal, Back and refresh preserved the expected selection and query.
 
-On macOS, the saved Jira account opened a tree and showed comment text in the details. After a normal quit, the pilot opened Accounts without another Keychain prompt. **Resume workspace** restored the search, selected row and open details. The workspace file had owner-only read and write permissions. A named view reapplied the search. We removed the test view and kept the account and its open root.
+On macOS, the saved Jira account opened a tree and showed comment text in the details. After a normal quit, Canopy opened Accounts without another Keychain prompt. **Resume workspace** restored the search, selected row and open details. The workspace file had owner-only read and write permissions. A named view reapplied the search. We removed the test view and kept the account and its open root.
 
 **Next tasks** listed 16 entries. Opening a visible child cleared the search and selected the matching issue in the tree. The macOS accessibility action on an offscreen entry reported success but left the list open. The automated scroll did not bring that row into view. Manual scrolling and activation of that entry remain unverified. The two-account check used synthetic accounts.
 
-### Daily-use pilot
+### Daily use
 
-The [Finder package](README.md#run-the-local-pilot) passed the provider tests with its bundled Node runtime. In a disposable directory, replacing build 1 with build 2 and returning to build 1 preserved valid signatures. An injected install failure and an interruption after moving the original app both restored build 1. When we also forced restoration to fail, the packager retained the previous app and printed its path.
+The [Finder package](README.md#open-and-package-canopy) passed the provider tests with its bundled Node runtime. In a disposable directory, replacing build 1 with build 2 and returning to build 1 preserved valid signatures. An injected install failure and an interruption after moving the original app both restored build 1. When we also forced restoration to fail, the packager retained the previous app and printed its path.
 
 We opened the standalone app at the same path on macOS arm64, upgraded from build 1 to build 2 and rolled back to build 1. After Keychain approval, build 2 resumed the saved Jira root with an empty search, 14 visible rows and editing off. Build 1 restored the same state after rollback. Neither required reentering the Jira token. Returning to the same build 2 triggered another Keychain prompt even though its code directory hash matched the first launch. After approval, build 2 again resumed the same root with 14 visible rows, an empty search and editing off. This check covers ad hoc signatures only.
 
 The offscreen keyboard check uses 200 tasks in a 640 × 380 window. It checks selection and scrolling at both ends, page navigation and Escape. The two-account test reorders the list before refresh and opens the retained selection with Enter.
 
-For GitHub, a temporary in-memory pilot account used a fine-grained token for this repository. The pilot account code appended ` [test]` to the title of Canopy #159 and immediately restored the original. Both saves passed readback. A fresh tree read and a separate comparison of the original and final title hashes confirmed restoration. This exercised the provider path outside the window.
+For GitHub, a temporary in-memory account used a fine-grained token for this repository. The account code appended ` [test]` to the title of Canopy #159 and immediately restored the original. Both saves passed readback. A fresh tree read and a separate comparison of the original and final title hashes confirmed restoration. This exercised the provider path outside the window.
 
 In the standalone app, End scrolled the last of 16 Jira tasks into view. Page Up, Page Down, Home and both arrow keys moved the selection. Enter opened the intended child from a row that had started offscreen. The check used the keyboard. Direct accessibility activation of an offscreen row remains unverified.
 
-We enabled edits for the saved Jira account in the pilot window, appended ` [test]` to the approved root’s summary and saved. The provider readback confirmed the temporary value. We reopened the editor, removed the suffix, saved again and verified that the editor showed the original summary. A refresh kept the root selected. Both providers may retain edit history and notifications.
+We enabled edits for the saved Jira account in the Canopy window, appended ` [test]` to the approved root’s summary and saved. The provider readback confirmed the temporary value. We reopened the editor, removed the suffix, saved again and verified that the editor showed the original summary. A refresh kept the root selected. Both providers may retain edit history and notifications.
 
 ### Automatic refresh and saved trees
 
@@ -170,36 +170,36 @@ These checks use fake accounts and disposable folders. They cover each refusal a
 
 ### Live account persistence
 
-On December 20, 2026, we opened `bazel run //native:pilot` with an empty account list on macOS arm64. We connected GitHub with a fine-grained token and Jira Cloud with a scoped token. Canopy #159 and the Jira pilot root each opened and refreshed with 10 visible rows. We removed the temporary credential files and quit.
+On December 20, 2026, we opened `bazel run //native:pilot` with an empty account list on macOS arm64. We connected GitHub with a fine-grained token and Jira Cloud with a scoped token. Canopy #159 and the Jira root each opened and refreshed with 10 visible rows. We removed the temporary credential files and quit.
 
 After recompiling and signing a fresh bundle, we reopened and refreshed both trees without entering credentials. Switching from Jira to GitHub cleared the previous tree and issue field. Disconnecting GitHub left Jira listed. We disconnected Jira and launched a third time to verify that Accounts was empty. All three launches exited 0 and removed their temporary bundles.
 
 Those executables had the same SHA-256. We repeated the test at a fixed app path with a temporary change to the Accounts heading and raised the macOS bundle version from 1 to 2. Both builds used ad hoc signing and the bundle ID `dev.local.canopy-pilot`. The executable SHA-256 prefixes changed from `075d23ec9619` to `f1f8ca2d89b8` and the code directory hash prefixes from `ab67bf306284` to `cc1ee36c4cb6`.
 
-We signed in on build 1, opened and refreshed both trees, removed the temporary credential files and quit. Build 2 loaded both saved accounts and refreshed both trees without another provider sign-in. The pilot lost focus while reading and changing Keychain data. We inspected only the pilot window, so this run doesn't establish whether an unattended upgrade would work.
+We signed in on build 1, opened and refreshed both trees, removed the temporary credential files and quit. Build 2 loaded both saved accounts and refreshed both trees without another provider sign-in. Canopy lost focus while reading and changing Keychain data. We inspected only the Canopy window, so this run doesn't establish whether an unattended upgrade would work.
 
 Disconnecting GitHub on build 2 left Jira listed. After disconnecting Jira, we relaunched each build and verified that both showed an empty account list. We restored the source and removed the test bundles. Release-signed upgrades, live token replacement and profile import remain unverified.
 
 ## Feature decisions for review
 
-“Migrate” covers behavior available in the study. “Defer” keeps responsibility with Electron. No feature is proposed for retirement.
+“Migrate” covers behavior available in the native app. “Defer” keeps responsibility with Electron. No feature is proposed for retirement.
 
-| Area                                                     | Migrate in the pilot                                                                                                                                                           | Defer and why                                                                                                                                                           |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reading and navigation                                   | Outline, keyboard selection, inline descriptions, one level of links, root tabs, Back and Forward, search and status filtering                                                 | Keep Graph optional. Its readability on busy roots needs a separate review.                                                                                             |
-| [Workspace and triage](workspace.md)                     | Saved tabs, named filters, cross-account Next tasks, blocker evidence, fixed columns, reset, automatic refresh and saved trees                                                 | Inbox, unread tracking and personalization need separate coverage.                                                                                                      |
-| [Connections and reads](README.md#manage-pilot-accounts) | Live trees, descriptions and comments, multiple token accounts, Keychain or Secret Service storage and explicit session connections                                            | Verify live token replacement and release-signed upgrades. OAuth stays in Electron. Automatic refresh needs a check against live request limits.                        |
-| [Writes and authoring](editing.md)                       | Opt-in titles, summaries, status, Jira priority, assignee and labels, plain comments and descriptions with saved drafts, conflict and timeout recovery with fake providers     | Verify live saves per provider and permission set. Keep bulk changes, rich authoring and attachments in Electron or the provider website.                               |
-| [Profiles](README.md#rehearse-profile-recovery)          | Disposable sessions, synthetic backup and rollback checks, and [import from Electron](README.md#import-from-canopy-electron) with undo                                         | Browser sign-ins and views of several roots stay in Electron. Portable version 1 data excludes position, credentials and caches. Saved accounts keep positions locally. |
-| [Desktop and distribution](desktop.md)                   | Separate Canopy Study identity, offline Help and diagnostics preview. In the pilot, one window per profile, `--canopy-open`, saved window position and prompts before quitting | Defer updates, signing and distribution until the platform checks pass.                                                                                                 |
+| Area                                               | Migrate in Canopy                                                                                                                                                            | Defer and why                                                                                                                                                           |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading and navigation                             | Outline, keyboard selection, inline descriptions, one level of links, root tabs, Back and Forward, search and status filtering                                               | Keep Graph optional. Its readability on busy roots needs a separate review.                                                                                             |
+| [Workspace and triage](workspace.md)               | Saved tabs, named filters, cross-account Next tasks, blocker evidence, fixed columns, reset, automatic refresh and saved trees                                               | Inbox, unread tracking and personalization need separate coverage.                                                                                                      |
+| [Connections and reads](README.md#manage-accounts) | Live trees, descriptions and comments, multiple token accounts, Keychain or Secret Service storage and explicit session connections                                          | Verify live token replacement and release-signed upgrades. OAuth stays in Electron. Automatic refresh needs a check against live request limits.                        |
+| [Writes and authoring](editing.md)                 | Opt-in titles, summaries, status, Jira priority, assignee and labels, plain comments and descriptions with saved drafts, conflict and timeout recovery with fake providers   | Verify live saves per provider and permission set. Keep bulk changes, rich authoring and attachments in Electron or the provider website.                               |
+| [Profiles](README.md#rehearse-profile-recovery)    | Disposable sessions, synthetic backup and rollback checks, and [import from Electron](README.md#import-from-canopy-electron) with undo                                       | Browser sign-ins and views of several roots stay in Electron. Portable version 1 data excludes position, credentials and caches. Saved accounts keep positions locally. |
+| [Desktop and distribution](desktop.md)             | Separate Canopy Sample identity, offline Help and diagnostics preview. In Canopy, one window per profile, `--canopy-open`, saved window position and prompts before quitting | Defer updates, signing and distribution until the platform checks pass.                                                                                                 |
 
-On VBD (Ubuntu 22.04, x86-64), the [local Linux package](evaluation.md#check-native-wayland) opened on a private Sway compositor with XWayland disabled and no `DISPLAY`. Sway reported `xdg_shell` for the pilot process. With a separate X11 server also available, the pilot still used Wayland. The window rendered at 1× and 2× without a graphics override.
+On VBD (Ubuntu 22.04, x86-64), the [local Linux package](building.md#wayland-and-x11) opened on a private Sway compositor with XWayland disabled and no `DISPLAY`. Sway reported `xdg_shell` for the Canopy process. With a separate X11 server also available, Canopy still used Wayland. The window rendered at 1× and 2× without a graphics override.
 
-We connected a synthetic GitHub account, opened an issue with Enter and read its description. A fresh session restored the account from GNOME Keyring. We resumed the workspace, checked search results at 640 × 380, reopened the saved search, refreshed, disconnected and checked that the workspace was empty. The pilot exited cleanly. The disposable keyring test also rejected stale updates and verified deletion.
+We connected a synthetic GitHub account, opened an issue with Enter and read its description. A fresh session restored the account from GNOME Keyring. We resumed the workspace, checked search results at 640 × 380, reopened the saved search, refreshed, disconnected and checked that the workspace was empty. Canopy exited cleanly. The disposable keyring test also rejected stale updates and verified deletion.
 
-The secondary X11 check used software OpenGL because software Vulkan gave a black window on the virtual display. We verified restart, resume, removal and session-only access without Secret Service. Physical displays, other Wayland compositors and live Linux accounts still need evaluation. Linux stays read-only.
+The secondary X11 check used software OpenGL because software Vulkan gave a black window on the virtual display. We verified restart, resume, removal and session-only access without Secret Service. Physical displays, other Wayland compositors and live Linux accounts still need evaluation.
 
-On December 23, 2026, we checked opening the pilot twice, closing it and reopening it, with synthetic accounts on private displays on VBD. On X11 with Openbox, a second launch brought back a minimized window, and the window returned to its size, position and maximized state. On Sway it returned to its size. Closing with an unsaved title showed the prompt, and stopping the compositor still saved the tabs. A window maximized before its first save returned to its original size after reopening. GNOME, KDE and logout haven't been checked. On macOS, a test app with no window confirmed that AppKit asks before it quits. The next paragraph covers the real window.
+On December 23, 2026, we checked opening Canopy twice, closing it and reopening it, with synthetic accounts on private displays on VBD. On X11 with Openbox, a second launch brought back a minimized window, and the window returned to its size, position and maximized state. On Sway it returned to its size. Closing with an unsaved title showed the prompt, and stopping the compositor still saved the tabs. A window maximized before its first save returned to its original size after reopening. GNOME, KDE and logout haven't been checked. On macOS, a test app with no window confirmed that AppKit asks before it quits. The next paragraph covers the real window.
 
 On macOS arm64, a script checked the real window on December 23, 2026, with synthetic accounts in a temporary profile. A second launch brought the open window to the front, including from minimized. The window came back at the same size and position on three launches. Sending the same quit request as the Dock, with an unsaved title, kept the window open and asked first. We didn’t click the Dock icon.
 
@@ -216,21 +216,23 @@ No native platform is release-qualified. The macOS arm64 evidence covers ad hoc 
 
 ## Return to Electron
 
-1. Finish reviewing any trial text you want to retain. Disconnect restores the original sample. Quitting discards the session.
-2. Open the existing Electron app with its usual profile. Leave its files in place. The pilot leaves Electron files alone. Quitting does not undo a live save.
+1. Finish reviewing any sample text you want to retain. Disconnect restores the original sample. Quitting discards the session.
+2. Open the existing Electron app with its usual profile. Leave its files in place. Canopy leaves Electron files alone. Quitting does not undo a live save.
 3. If you want to remove the sample, remove only the generated bundle whose path the package command printed. Keep the Electron install.
 
 The check exercises disconnect and restoration offscreen. It restores synthetic profile bytes twice and refuses rollback over later edits. In a temporary Applications directory it rejects a damaged replacement, installs the second bundle revision, restores the first byte for byte and removes the copy. Both revisions use the same executable. Actual launch, OS uninstall and recovery across released versions remain untested.
 
 ## Cutover recommendation
 
+This was the recommendation on December 20, 2026. Since then Canopy gained editing, comments, import and offline trees, and it became the default on December 24. [Canopy Electron](../README.md#canopy-electron) stays available, and Windows and Intel Macs still use it.
+
 Keep Electron installed and responsible for real workspaces, provider access and most external links. The [#175 review](https://github.com/vinnyputty/canopy/issues/175) supports keeping the native reader available for evaluation. The inline blocker link helped one reviewer and the [large-tree measurements](../docs/gpui-baseline.md#large-tree-interactions) show how the two readers behave on the same local data. Neither result establishes that a second production client would save users time.
 
-### Pilot coverage for [#159](https://github.com/vinnyputty/canopy/issues/159)
+### Coverage for [#159](https://github.com/vinnyputty/canopy/issues/159)
 
 - **Build and performance (#160–161).** The [build and check commands](README.md) reproduce the sample. The [baseline](../docs/gpui-baseline.md) separates model runs, package sizes and desktop timings. Cold boot, sustained frame pacing and real provider latency remain unmeasured.
 - **Reading (#162–166).** Replay covers hierarchy, one-hop links, independent details, history, shared graph selection and accessibility state. At both window sizes the alignment checks include a gap between key and title as well as matching column positions. Dense graphs, system display preferences and screen-reader usability still need human evaluation.
 - **Workspace and authoring (#167–170).** The decision tables above link to the capability inventories. Synthetic recovery rejects damaged inputs and preserves the previous workspace on a failed replacement. Saved-account workspaces persist locally. Tests use simulated writes for real provider request formats.
-- **Desktop and accounts (#171–174, #176).** The study refuses Electron handoffs and offers local Help. Simulated GitHub and Jira reads distinguish missing children from a leaf. Disposable bundle recovery covers a damaged candidate and an interrupted replacement. Saved accounts survived an ad hoc upgrade on macOS. Platform lifecycle and release signing remain unqualified.
+- **Desktop and accounts (#171–174, #176).** The sample refuses Electron handoffs and offers local Help. Simulated GitHub and Jira reads distinguish missing children from a leaf. Disposable bundle recovery covers a damaged candidate and an interrupted replacement. Saved accounts survived an ad hoc upgrade on macOS. Platform lifecycle and release signing remain unqualified.
 
 Before reconsidering adoption, have a fresh participant try Native first, including a failed load. Verify accessible navigation, sign-in after a release-signed upgrade, reversible profile transfer and distribution on each supported platform. Keep those checks separate from the offline results. Revisit the cost of supporting two clients if independent users see little benefit.

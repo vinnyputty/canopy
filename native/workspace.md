@@ -1,8 +1,8 @@
 # Choosing the next issue in Canopy
 
-Start with **Next tasks** when you know the root but want to see what’s unfinished. Use **Outline** to read an issue in context. The [native sample](README.md) keeps two roots in memory and discards the session on quit.
+Start with **Next tasks** when you know the root but want to see what’s unfinished. Use **Outline** to read an issue in context. The [offline sample](README.md#try-the-offline-sample) keeps two roots in memory and discards the session on quit.
 
-These decisions cover the [workspace and triage review](https://github.com/vinnyputty/canopy/issues/168). They leave [Electron’s workspace](../docs/workspace.md) intact. Migrate means the named behavior works in the offline sample or the saved-account pilot as indicated. Defer means the behavior stays in Electron pending the linked follow-up. No capability is retired.
+These decisions cover the [workspace and triage review](https://github.com/vinnyputty/canopy/issues/168). They leave [Electron’s workspace](../docs/workspace.md) intact. Migrate means the named behavior works in the offline sample or with saved accounts as indicated. Defer means the behavior stays in Electron pending the linked follow-up. No capability is retired.
 
 ## Finding work
 
@@ -14,12 +14,12 @@ These decisions cover the [workspace and triage review](https://github.com/vinny
 | Filters and Hide done             | Migrate  | Combine assignee, status, priority and labels with the search, and [hide finished issues](README.md#narrow-and-sort-a-tree). Assigned to me uses the signed-in account’s ID. Next tasks ignores them.                 |
 | Blocker evidence                  | Migrate  | Show active blocker keys from the loaded data, even when links are hidden in Outline. Missing evidence stays unknown. Follow links in the issue body.                                                                 |
 | Live blocker inspection           | Defer    | Fresh evidence matters before ruling work out. Verify request budgets and incomplete reads for [GitHub](https://github.com/vinnyputty/canopy/issues/174) and [Jira](https://github.com/vinnyputty/canopy/issues/176). |
-| Saved views                       | Migrate  | Name a root with its search, filters and sort in the [saved-account pilot](README.md#resume-a-workspace). Views across several roots or accounts stay in Electron.                                                    |
-| Triage inbox, pins and snoozes    | Defer    | A queue across accounts needs reliable ownership, duplicate handling and coverage. The trials run one at a time. See [saved views and inbox](#saved-views-and-inbox).                                                 |
+| Saved views                       | Migrate  | Name a root with its search, filters and sort with a [saved account](README.md#resume-a-workspace). Views across several roots or accounts stay in Electron.                                                          |
+| Triage inbox, pins and snoozes    | Defer    | A queue across accounts needs reliable ownership, duplicate handling and coverage. The samples run one at a time. See [saved views and inbox](#saved-views-and-inbox).                                                |
 | Changes since last seen           | Defer    | Unread markers need a trustworthy earlier snapshot and an explicit read action. Test those [local baselines](#saved-views-and-inbox) before displaying counts.                                                        |
 | Offline reads                     | Migrate  | Browse the bundled data or, for a saved account, the [last tree saved on this computer](README.md#issue-trees-saved-on-this-computer). Descriptions and comments need a connection.                                   |
 | Manual refresh                    | Migrate  | Refresh the active tree and keep the previous results with a warning on failure. A removed selection requires a new choice.                                                                                           |
-| Background refresh and disk cache | Migrate  | Open trees of a saved account [stay current](README.md#how-trees-stay-current) and pause when the provider asks. The trial and command-line trees refresh on request.                                                 |
+| Background refresh and disk cache | Migrate  | Open trees of a saved account [stay current](README.md#how-trees-stay-current) and pause when the provider asks. The samples and command-line trees refresh on request.                                               |
 
 ## Returning to a root
 
@@ -43,7 +43,7 @@ These decisions cover the [workspace and triage review](https://github.com/vinny
 
 ## Saved views and inbox
 
-The pilot stores named views, open and closed tabs, and pinned and recent roots per provider, account and site or repository owner. Resume shows the trees saved on this computer, then updates them from the provider. Next tasks on Accounts reads all saved roots on demand and uses a saved tree for a root it can't read. A task can appear under more than one root when it has multiple paths.
+Canopy stores named views, open and closed tabs, and pinned and recent roots per provider, account and site or repository owner. Resume shows the trees saved on this computer, then updates them from the provider. Next tasks on Accounts reads all saved roots on demand and uses a saved tree for a root it can't read. A task can appear under more than one root when it has multiple paths.
 
 For the inbox, establish [account identity](https://github.com/vinnyputty/canopy/issues/172) first. Test partial coverage, duplicate issues, expired snoozes and changes since last seen against the [Electron inbox](../docs/workspace.md#triage-inbox). Keep seen history and triage preferences local. Compare the queue with Next tasks in the [side-by-side review](https://github.com/vinnyputty/canopy/issues/175).
 

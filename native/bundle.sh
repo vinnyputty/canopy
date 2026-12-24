@@ -1,15 +1,8 @@
-build_study() {
+build_sample() {
   cargo build --locked --release --features kit --bin canopy
 }
 
-is_pilot() {
-  case "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" in
-    app.canopy.native | dev.local.canopy-pilot) ;;
-    *) return 1 ;;
-  esac
-}
-
-assemble_study() {
+assemble() {
   local bundle=$1
   mkdir -p "$bundle/Contents/MacOS"
   cp "$CARGO_TARGET_DIR/release/canopy" "$bundle/Contents/MacOS/Canopy"
@@ -17,9 +10,12 @@ assemble_study() {
   if [[ -n ${2:-} ]]; then
     plutil -replace CFBundleVersion -string "$2" "$bundle/Contents/Info.plist"
   fi
-  if [[ ${3:-} == pilot ]]; then
+  if [[ ${3:-} == app ]]; then
     plutil -replace CFBundleIdentifier -string app.canopy.native "$bundle/Contents/Info.plist"
-    plutil -replace CFBundleName -string "Canopy Pilot" "$bundle/Contents/Info.plist"
+    plutil -replace CFBundleName -string Canopy "$bundle/Contents/Info.plist"
+    plutil -insert CFBundleIconFile -string Canopy "$bundle/Contents/Info.plist"
+    mkdir -p "$bundle/Contents/Resources"
+    cp ../assets/branding/icon.icns "$bundle/Contents/Resources/Canopy.icns"
   elif [[ ${3:-} == review ]]; then
     if [[ -n ${CANOPY_LARGE_TREE:-} ]]; then
       mkdir -p "$bundle/Contents/Resources"

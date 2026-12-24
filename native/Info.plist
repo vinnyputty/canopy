@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Canopy</string>
-<key>CFBundleIdentifier</key><string>dev.local.canopy-study</string>
-<key>CFBundleName</key><string>Canopy Study</string>
+<key>CFBundleIdentifier</key><string>dev.local.canopy-sample</string>
+<key>CFBundleName</key><string>Canopy Sample</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>NSHighResolutionCapable</key><true/>

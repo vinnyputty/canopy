@@ -533,7 +533,7 @@ fn an_issue_shown_despite_a_filter_stays_after_a_restart_or_reopening(cx: &mut T
 fn an_open_root_chosen_over_next_tasks_or_help_is_shown(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.type_keys("secondary-2");
-    for (key, panel) in [("n", "Unfinished issues"), ("h", "Canopy Study help")] {
+    for (key, panel) in [("n", "Unfinished issues"), ("h", "Canopy help")] {
         assert!(app.type_keys(key).contains(panel));
         let from = app.place().unwrap().0;
         let shown = app.go(Action::Recent(0));

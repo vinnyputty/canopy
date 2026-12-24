@@ -1,7 +1,26 @@
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_binary", "js_test")
 load("@npm//:defs.bzl", "npm_link_all_packages")
+load(":tools/default_apps.bzl", "default_app", "default_apps")
 
 npm_link_all_packages(name = "node_modules")
+
+PLATFORMS = {
+    "apple_silicon_mac": ["@platforms//os:macos", "@platforms//cpu:arm64"],
+    "x86_64_linux": ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    "intel_mac": ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    "arm64_linux": ["@platforms//os:linux", "@platforms//cpu:arm64"],
+    "windows": ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+}
+
+[
+    config_setting(name = name, constraint_values = PLATFORMS[name])
+    for name in ["apple_silicon_mac", "x86_64_linux"]
+]
+
+[
+    platform(name = "platforms/" + name, constraint_values = constraints)
+    for name, constraints in PLATFORMS.items()
+]
 
 filegroup(
     name = "branding",
@@ -63,10 +82,10 @@ js_binary(
     tags = ["manual"],
 )
 
-alias(
+default_app(
     name = "dev",
-    actual = ":electron_dev",
-    tags = ["manual"],
+    electron_app = "//:electron_dev",
+    native_app = "//native:app",
 )
 
 js_binary(
@@ -123,10 +142,10 @@ js_binary(
     tags = ["manual"],
 )
 
-alias(
+default_app(
     name = "package",
-    actual = ":electron_package",
-    tags = ["manual"],
+    electron_app = "//:electron_package",
+    native_app = "//native:package-app",
 )
 
 js_binary(
@@ -354,5 +373,25 @@ js_binary(
         "tools/jira-tree.mjs",
         "tools/jira-tree.test.mjs",
     ],
+    visibility = ["//native:__pkg__"],
+)
+
+default_apps(
+    name = "default_apps",
+    testonly = True,
+    commands = [":dev_choice", ":package_choice"],
+    platforms = ["//:platforms/" + name for name in PLATFORMS],
+)
+
+js_test(
+    name = "default_apps_test",
+    entry_point = "tools/default-apps.test.mjs",
+    data = [":default_apps"],
+)
+
+js_binary(
+    name = "electron_profile",
+    entry_point = "tools/electron-profile.mjs",
+    data = [":node_modules", ":sources"],
     visibility = ["//native:__pkg__"],
 )

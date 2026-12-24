@@ -289,10 +289,10 @@ fn the_trial_allows_edits_in_a_partial_tree(cx: &mut TestAppContext) {
         app.act(Action::Open);
         app.press("secondary-a backspace");
         app.v.simulate_input("Changed");
-        assert!(app.press("enter").contains("Saved in this trial"));
+        assert!(app.press("enter").contains("Saved in this sample"));
         app.act(COMMENT);
         app.v.simulate_input("Hello");
-        assert!(app.press("secondary-enter").contains("Comment added in this trial"));
+        assert!(app.press("secondary-enter").contains("Comment added in this sample"));
         app.act(STATUS);
         assert!(app.desk(|s, _, _| matches!(s.editor, Some(Editor::Pick(_)))));
         app.act(Action::Cancel);

@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod going_back_tests;
+#[cfg(test)]
 pub(crate) mod harness;
 mod importing;
 mod leaving;
@@ -715,7 +717,7 @@ const STORE: &str = if cfg!(target_os = "linux") {
     "Keychain"
 };
 
-const DISCONNECT: &str = "This removes the pilot connection, saved tabs and views, pinned and recent roots, and the issue trees saved on this computer. The provider token stays valid.";
+const DISCONNECT: &str = "This removes the connection, saved tabs and views, pinned and recent roots, and the issue trees saved on this computer. The provider token stays valid.";
 const DRAFTS_TOO: &str = "Your drafts of comments and descriptions in this account will be deleted.";
 const ANY_DRAFTS_TOO: &str = "Any drafts of comments and descriptions in this account will be deleted.";
 
@@ -899,7 +901,7 @@ impl Render for Accounts {
             .p(u(24.))
             .child(
                 row()
-                    .child(label(l, "CANOPY PILOT").flex_1().text_color(rgb(l.accent)))
+                    .child(label(l, "CANOPY").flex_1().text_color(rgb(l.accent)))
                     .child(palette::button(false))
                     .child(settings::button(false)),
             )
@@ -970,7 +972,7 @@ impl Render for Accounts {
                     );
                     content = content.child(self.import_row(cx));
                     if self.book.entries.is_empty() {
-                        content=content.child(label(l, "Connect an account to open a read-only issue tree. Your Electron connections stay separate."));
+                        content=content.child(label(l, "Connect an account to open its issues as a tree. Your Canopy Electron connections stay separate."));
                     }
                     let bounds = self.account_rows.clone();
                     let mut rows = div()

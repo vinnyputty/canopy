@@ -2,10 +2,8 @@ use super::Profile;
 use futures_lite::future::block_on;
 use oo7::dbus::{Collection, Item, Service};
 
-#[cfg(not(test))]
-const APPLICATION: &str = "dev.local.canopy-pilot";
-#[cfg(test)]
-const APPLICATION: &str = "dev.local.canopy-pilot.test";
+const EVERYDAY: &str = "dev.local.canopy-pilot";
+const APPLICATION: &str = if cfg!(test) { "dev.local.canopy-pilot.test" } else { EVERYDAY };
 const ACCOUNT: (&str, &str) = ("account", "canopy-pilot-accounts-v1");
 
 // A search also returns items that carry extra attributes, so isolated profiles need their own
@@ -51,7 +49,7 @@ async fn read(
         .map_err(|_| READ)?;
     if matches.len() > 1 {
         return Err(
-            "Multiple Canopy Pilot entries in Secret Service. Resolve duplicates before retrying.",
+            "Multiple Canopy account entries in Secret Service. Resolve duplicates before retrying.",
         );
     }
     let Some(item) = matches.pop() else {
@@ -89,8 +87,8 @@ pub fn replace(
             (None, None) => (),
             (None, Some(bytes)) => {
                 let label = profile.isolated_name().map_or_else(
-                    || "Canopy Pilot accounts".into(),
-                    |name| format!("Canopy Pilot accounts for {name}"),
+                    || "Canopy accounts".into(),
+                    |name| format!("Canopy accounts for {name}"),
                 );
                 collection
                     .create_item(&label, &attributes(profile), bytes, false, None)
@@ -108,6 +106,24 @@ pub fn replace(
 mod tests {
     use super::*;
     use crate::profile::tests::Home;
+
+    /// Other attributes would lose the accounts that are already saved.
+    #[test]
+    fn saved_accounts_keep_their_attributes() {
+        assert_eq!(EVERYDAY, "dev.local.canopy-pilot");
+        let account = ("account", "canopy-pilot-accounts-v1");
+        let home = Home::new();
+        assert_eq!(attributes(&home.default()), [("application", APPLICATION), account]);
+        let folder = home.path().join("one");
+        assert_eq!(
+            attributes(&home.isolated("one")),
+            [
+                ("application", "app.canopy.native.isolated"),
+                ("profile", folder.to_str().unwrap()),
+                account,
+            ]
+        );
+    }
 
     #[test]
     #[ignore = "Requires a disposable D-Bus session and empty temporary keyring"]

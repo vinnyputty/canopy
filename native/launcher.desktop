@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Canopy
+Comment=Work through Jira and GitHub issue trees
+Exec=@EXEC@
+Icon=app.canopy.native
+StartupWMClass=app.canopy.native
+Terminal=false
+Categories=Development;ProjectManagement;

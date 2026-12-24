@@ -13,7 +13,7 @@ pub const REFUSED: &str = "Canopy could not open the command. Use an existing co
 pub const LIFETIME: Duration = Duration::from_secs(60);
 const CAPACITY: usize = 16;
 const LONGEST: usize = 2048;
-/// How the path of the provider helper ends when Bazel starts the pilot.
+/// How the path of the provider helper ends when Bazel starts the app.
 const HELPER: &str = ".runfiles/_main/jira_pilot_/jira_pilot";
 
 #[derive(Clone, Copy, Debug, PartialEq)]

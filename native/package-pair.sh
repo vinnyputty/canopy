@@ -50,11 +50,11 @@ if [[ $mode == review ]]; then
   step="build native review"
   cargo build --locked --release --features review --bin canopy
   step="assemble native review"
-  assemble_study "$output/Canopy Native Review.app" "" review
+  assemble "$output/Canopy Native Review.app" "" review
 else
-  step="build native study"
-  build_study
-  assemble_study "$output/work/native/Canopy.app"
+  step="build native sample"
+  build_sample
+  assemble "$output/work/native/Canopy.app"
 fi
 step="package and measure"
 cd "$runfiles"

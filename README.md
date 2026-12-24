@@ -1,22 +1,103 @@
 # Canopy
 
+Canopy shows your GitHub and Jira issues as trees, with one root issue per tab. You can search and filter a tree, follow links between issues, pick your next task, and edit issues without opening the browser.
+
+There are two apps:
+
+- **Canopy** is the native app for Apple Silicon Macs and x86-64 Linux. Start here.
+- **[Canopy Electron](#canopy-electron)** is the earlier app. It also runs on Windows and Intel Macs, and it has some features that Canopy doesn't have yet.
+
+## Open Canopy
+
+1. Install [Bazelisk](https://github.com/bazelbuild/bazelisk), which provides the `bazel` command.
+2. Set up what the build needs on [your Mac or Linux computer](native/building.md).
+3. From the folder with this README, run:
+
+```sh
+bazel run //:dev
+```
+
+The first build takes a while and needs a network connection. When the window opens, choose **+ GitHub** or **+ Jira Cloud** to [connect an account](native/README.md#manage-accounts), then type an issue and choose **Open**.
+
+To build an app that you can keep:
+
+```sh
+bazel run //:package
+```
+
+The last line it prints is the path of the app: `native/target/Canopy.app` on a Mac, or `native/target/canopy/bin/canopy` on Linux. See [how to add it to your Applications folder or app menu](native/README.md#open-and-package-canopy).
+
+Builds are unsigned, and nothing is released yet. On Windows, Intel Macs and other Linux computers, the same two commands open Canopy Electron and build its installers.
+
+## What Canopy does
+
+- **Trees and links.** Open a GitHub or Jira issue with everything under it, as an outline or a graph. Follow blockers and related issues, and go back to where you were.
+- **Finding work.** Search, combine filters, sort, hide done issues, and list the [next tasks](native/README.md#choose-the-next-issue) in one tree or across all your accounts.
+- **Editing.** Once you turn editing on, change titles, summaries, status, priority, assignee and labels, close and reopen issues, add comments, and edit plain-text descriptions. If a save fails, your text is still there. See [editing](native/README.md#edit-a-live-issue).
+- **Keeping your place.** Tabs, named views, and pinned and recent roots come back after a restart. Trees refresh by themselves, and the last ones you loaded open without a connection.
+- **Keyboard and looks.** Every action is in **Commands** (⌘K, or Ctrl+K on Linux). There are light and dark themes and several text sizes.
+
+The [guide](native/README.md) covers all of it.
+
+## Where your data is
+
+| What                                        | macOS                                         | Linux                                                                            |
+| ------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------- |
+| Tabs, views, settings, drafts, loaded trees | `~/Library/Application Support/Canopy Native` | `$XDG_STATE_HOME/canopy-native`, which is usually `~/.local/state/canopy-native` |
+| Sign-ins                                    | One Keychain item                             | One item in your password store, such as GNOME Keyring                           |
+
+[Disconnect](native/README.md#manage-accounts) an account to delete its sign-in, tabs, drafts and trees from this computer. To remove everything, see [Remove Canopy](native/building.md#remove-canopy).
+
+## Coming from Canopy Electron
+
+The two apps are separate. You can install and open both, and nothing you do in one changes the other's tabs or settings. Changes to issues are on GitHub or Jira, so both show them.
+
+1. Connect your accounts in Canopy. Sign-ins don't come along.
+2. On Accounts, choose **Import from Canopy Electron…**. A preview lists what comes along and what doesn't before anything changes, and **Undo import…** takes it back.
+
+See [what an import brings](native/README.md#import-from-canopy-electron).
+
+## Going back to Canopy Electron
+
+Open Canopy Electron from where you installed it, or run:
+
+```sh
+bazel run //:electron_dev
+```
+
+Your tabs, views, settings and sign-ins are as you left them, because Canopy only ever reads Electron's workspace file. There is nothing to restore.
+
+What you did in Canopy stays in Canopy:
+
+- Comments and descriptions that you haven't sent. Send them first, or copy the text.
+- Tabs, named views, and pinned and recent roots you added there, and its settings.
+- Accounts you connected only there.
+
+If you no longer want Canopy, see [where your data is](#where-your-data-is).
+
+## Canopy Electron
+
+Canopy Electron runs on macOS, Windows and Linux. It has these features that Canopy doesn't have yet:
+
+- the triage inbox, and views across several roots or whole accounts
+- changing several issues at once, reordering siblings, changing parents, and creating sub-issues
+- signing in to Jira in the browser, and access to attachments
+- choosing and arranging columns, changing shortcuts, and work briefs
+- the guided demo, and checking for updates
+
 Canopy Electron is a focused desktop workspace for Jira and GitHub issue trees, with one root issue per tab. Expand the provider's parent/child hierarchy and open linked issues in their own tabs. Jira supports inline summaries, priorities, assignees, status, and sibling ranking. GitHub supports title, assignee, labels, and open/closed state. The preview offers description and comment authoring, eligible parent changes, GitHub sub-issue creation, provider fields, and attachment access.
 
 Canopy Electron targets macOS, Windows, and Linux. Its provider boundary keeps the tree UI independent of Jira and GitHub REST payloads.
 
-On Apple Silicon Macs and x86-64 Linux, you can [build and evaluate Canopy Pilot](native/evaluation.md) alongside Electron. The pilot keeps its own GitHub and Jira accounts and workspaces. Once you turn on editing, you can change titles, summaries, status, priority, assignee and labels of real issues. The macOS [offline sample](native/README.md#run-from-the-repository-root) uses bundled issues.
-
-## Run
+### Run
 
 Install [Bazelisk](https://github.com/bazelbuild/bazelisk), then:
 
 ```sh
-bazel build //:build
-bazel test //:test //:typecheck //:format_check --test_output=errors
 bazel run //:electron_dev
 ```
 
-The last command opens Canopy Electron. `//:dev` does the same.
+To check a change to it, run `bazel build //:build` and `bazel test //:test //:typecheck //:format_check --test_output=errors`.
 
 Choose **Try demo** on the welcome screen or from the sidebar or app menu to open a separate local sample workspace. Each guided step highlights its target before acting, then shows the result while its progress bar fills. **Pause demo** freezes the step until **Resume demo**; use the Previous and Next buttons or Left and Right arrows to revisit steps. **Stop demo** leaves the sample tree available, and **Reset and replay** finishes dispatched workspace saves and blocks old-document autosaves before restoring its starting data. If reset fails, Canopy Electron retries saving the visible workspace. Closing the demo returns to the original Canopy Electron window. No account or network connection is needed, and demo changes last only for that launch. From a source checkout, `bazel run //:demo` opens the same experience and `bazel run //:demo_check` runs its Electron interaction checks at ten times the tour speed. Interactive demos retain their readable pace; `CANOPY_DEMO_TIME_SCALE` accepts a presentation delay multiplier between 0 and 1 (exclusive of 0). Element readiness timeouts remain unchanged.
 
@@ -60,7 +141,7 @@ Use **Connect Jira or GitHub → GitHub** to connect selected repositories with 
 
 Recently saved Jira fields and sibling placement remain visible while search catches up. Reconciliation covers the last 50 changed issues per connection for up to five minutes; rank undo remains retryable during catch-up. See [Jira consistency limits](docs/jira.md).
 
-## Workspace
+### Workspace
 
 - Open a Jira root by exact key or browse URL, or find it by key prefix or summary. Open a GitHub root by selected repository, `owner/repo#number`, issue URL, or repository and issue search. Enter opens a typed direct reference; use Up/Down and Enter to open a suggestion. Load additional matches on demand. Each tab remembers hierarchy and linked-issue expansion, filters, subtree focus, hide-done setting, selection, and scroll position.
 - Find loaded hierarchy keys and titles with `⌘F` / `Ctrl+F`. Search and assignee/status/priority filters show matches with ancestor paths; clearing them restores the saved expansion. Search is temporary per tab. Assigned-to-me uses your Jira account ID.
@@ -97,27 +178,27 @@ Jira roots prefetch status choices by issue type so child menus open with cached
 
 Jira Cloud limits and hierarchy behavior are described in [Jira API notes](docs/jira.md).
 
-## About & Support
+### About & Support
 
 Open **About & Support** from the sidebar, command palette, or **Help** menu on every platform; macOS also has **Canopy Electron → About Canopy Electron**. The view shows the running application's version and opens Releases, Documentation, and Report an issue in your browser. Issue reports open a blank form; Canopy Electron does not attach workspace data or credentials.
 
-## Packaging
+### Packaging
 
 ```sh
 bazel run //:electron_package
 ```
 
-This builds the Canopy Electron installers and ends by listing where they are, in `release/`. `//:package` does the same.
+This builds the Canopy Electron installers and ends by listing where they are, in `release/`. On Windows and Intel Macs, `//:package` does the same.
 
 - macOS: `Canopy-Electron-<version>-mac-arm64.dmg` and `.zip`, or `mac-x64` on an Intel Mac
 - Windows: `Canopy-Electron-<version>-win-x64.exe`
 - Linux: `Canopy-Electron-<version>-linux-x86_64.AppImage` and `Canopy-Electron-<version>-linux-amd64.deb`
 
-Packaging runs on the target operating system. Builds are unsigned; macOS distribution needs signing and notarization for a smooth installation experience. CI builds and checks each OS and creates platform artifacts for pull requests. It also tests and packages the native pilot on macOS and Linux; see [what CI covers](native/README.md#what-ci-covers). GUI launch and real-site integration must also be verified on the target machine.
+Packaging runs on the target operating system. Builds are unsigned; macOS distribution needs signing and notarization for a smooth installation experience. CI builds and checks each OS and creates platform artifacts for pull requests. It also tests and packages the native app on macOS and Linux; see [what CI covers](native/README.md#what-ci-covers). GUI launch and real-site integration must also be verified on the target machine.
 
-### If you already use Canopy
+#### If you used the Electron app when it was called Canopy
 
-Earlier builds of this app were called Canopy. New ones are called Canopy Electron. Only the name is different: it's the same app, and it opens the same tabs, views, settings and saved sign-ins as before. You don't need to export, copy or connect anything again.
+Earlier builds of the Electron app were called Canopy. New ones are called Canopy Electron, and Canopy is now the name of the native app. Only the name of the Electron app changed. It's the same app, and it opens the same tabs, views, settings and saved sign-ins as before. You don't need to export, copy or connect anything again.
 
 Your data stays in the folder it was in, which is still named `Canopy`:
 
@@ -129,7 +210,7 @@ Your sign-ins stay protected by the same entry in your computer's password store
 
 The old app can't find the new one with **Check for updates**, so install it yourself. Quit Canopy first, then:
 
-- **macOS**. Open the DMG and drag Canopy Electron to Applications. The old `Canopy.app` stays there until you move it to the Trash. Both use the same data, so only one can be open at a time: opening the second one shows the window of the first. If you keep Canopy in the Dock, remove it and add Canopy Electron.
+- **macOS**. Open the DMG and drag Canopy Electron to Applications. The old `Canopy.app` stays there until you move it to the Trash. Do that before you add the native Canopy, which has the same file name. The old app and Canopy Electron use the same data, so only one can be open at a time: opening the second one shows the window of the first. If you keep Canopy in the Dock, remove it and add Canopy Electron.
 - **Windows**. Run the installer. It removes the old app and its shortcuts and adds ones named Canopy Electron. The app stays in the same folder, `%LOCALAPPDATA%\Programs\canopy`. If you pinned Canopy to the taskbar, pin the new one.
 - **Linux, from the DEB**. Run `sudo apt install ./release/Canopy-Electron-0.1.0-linux-amd64.deb` with the name of the file you built. It removes the `canopy` package. The app is now in `/opt/Canopy Electron`, and the command is `canopy-electron` instead of `canopy`. If you pinned Canopy to a dock or favorites, pin the new one.
 - **Linux, from the AppImage**. Open the new file and delete the old one.
@@ -138,7 +219,7 @@ If a script opens Canopy, for example with [`--canopy-open`](docs/work-handoff.m
 
 To go back, quit Canopy Electron and install the earlier build. Your data stays where it is, and the earlier app opens it. On macOS, delete `Canopy Electron.app` if you no longer want it. On Linux, run `sudo apt remove canopy-electron` before you install the old DEB.
 
-### Branding
+#### Branding
 
 `assets/branding/icon.svg` is the source mark: a rounded green tile with a white issue hierarchy, extending the app's tree and lucide line visual system. The sidebar and About view use the same SVG. Platform assets are generated with the repository's pinned Electron/Chromium canvas renderer and PNG-backed ICO/ICNS containers, without additional tools or global configuration:
 
@@ -159,7 +240,7 @@ Native acceptance remains pending on target machines. Keep release/branding PRs 
 
 About & Support has its own sidebar entry alongside Settings and is also available from the command palette and native menus.
 
-## Development
+### Development
 
 The renderer uses React and TypeScript. Electron's sandboxed preload exposes a narrow typed IPC API. Jira requests and credentials remain in the main process; the renderer cannot make network requests. Workspace state is stored under Electron's application user-data directory. Linux requires a working Secret Service/KWallet backend for real credentials; the insecure `basic_text` fallback is rejected.
 

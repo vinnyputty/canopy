@@ -31,8 +31,8 @@ fn person(name: &str) -> Person {
 
 pub(super) fn me(provider: Provider) -> Person {
     person(match provider {
-        Provider::Github => "trial-user",
-        Provider::Jira => "Trial User",
+        Provider::Github => "sample-user",
+        Provider::Jira => "Sample User",
     })
 }
 

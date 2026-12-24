@@ -214,8 +214,8 @@ const SETTLED: Duration = Duration::from_millis(500);
 
 const FAILED: &str = "Cannot save workspace. Check available space and file permissions.";
 const BUSY: &str = "Workspace is busy. Try again.";
-const CHANGED: &str = "Another pilot changed the workspace. Reopen Accounts before saving.";
-const COPIED: &str = "Your saved workspaces were just copied from an earlier pilot, so this change was not saved. Reopen Accounts and try again.";
+const CHANGED: &str = "Another copy of Canopy changed the workspace. Reopen Accounts before saving.";
+const COPIED: &str = "Your saved workspaces were just copied from an earlier version of Canopy, so this change was not saved. Reopen Accounts and try again.";
 
 /// Whether saving the same tabs again could work. The other failures last until Accounts reopens.
 pub(super) fn can_retry(problem: &str) -> bool {
@@ -352,7 +352,7 @@ impl Store {
             }
         ))
     }
-    /// The pilot's workspaces, while this profile has no file of its own.
+    /// The earlier pilot's workspaces, while this profile has no file of its own.
     fn waiting(&self) -> Check<Option<Vec<u8>>> {
         let Some(pilot) = self.profile.pilot_workspaces() else {
             return Ok(None);

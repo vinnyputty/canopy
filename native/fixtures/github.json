@@ -1,6 +1,6 @@
 {
   "/user": {
-    "login": "trial-user"
+    "login": "sample-user"
   },
   "/repos/team/relay/issues": [],
   "/repos/team/storage/issues": [],
