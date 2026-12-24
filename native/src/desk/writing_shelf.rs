@@ -48,7 +48,7 @@ fn write_in_time(
     let (permit, issue) = (permit.clone(), issue.clone());
     drafts.in_time(
         move |drafts| write((drafts, &permit), &issue, kind, draft.as_ref(), turn),
-        |_| (),
+        |_, _| (),
     )
 }
 
@@ -157,7 +157,11 @@ impl Desk {
                         Ok(Arrival::Added(text)) if is_same(&text, &draft.text) => {
                             return (kept, Ok(None));
                         }
-                        Ok(Arrival::Added(text)) => TextProblem::Earlier(text),
+                        Ok(Arrival::Added(text)) => {
+                            // The newer text goes where the old draft may still be.
+                            kept = kept.map_err(|_| NOT_SAVED);
+                            TextProblem::Earlier(text)
+                        }
                         Ok(Arrival::NotAdded) => TextProblem::Retry,
                         Ok(Arrival::Another) => return (kept, Err(TextProblem::Another)),
                         Err(reason) => return (kept, Err(TextProblem::Unchecked(reason))),

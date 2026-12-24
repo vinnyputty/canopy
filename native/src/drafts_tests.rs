@@ -200,11 +200,14 @@ fn a_disk_that_takes_too_long_is_not_waited_for() {
     let short = Duration::from_millis(100);
     let drafts = Disk::new().drafts.hurried(short);
     let (tell, told) = mpsc::channel();
-    let undo = |tell: mpsc::Sender<&'static str>| move |_: &Drafts| tell.send("undone").unwrap();
+    let undo = |tell: mpsc::Sender<i32>| move |_: &Drafts, done| tell.send(done).unwrap();
     assert_eq!(drafts.in_time(|_| 1, undo(tell.clone())), Some(1));
-    let late = move |_: &Drafts| thread::sleep(short * 3);
+    let late = move |_: &Drafts| {
+        thread::sleep(short * 3);
+        2
+    };
     assert_eq!(drafts.in_time(late, undo(tell)), None);
-    assert_eq!(told.iter().collect::<Vec<_>>(), ["undone"]);
+    assert_eq!(told.iter().collect::<Vec<_>>(), [2]);
 }
 
 #[test]

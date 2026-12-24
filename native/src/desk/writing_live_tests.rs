@@ -444,6 +444,20 @@ fn a_text_newer_than_the_one_that_was_sent_is_not_lost(cx: &mut TestAppContext) 
     reply(|_| Ok(()));
     app.press("secondary-enter");
     assert_eq!(sent(), [("Newer".into(), false)]);
+
+    // The old draft can't be removed, and the newer text would go to the same file.
+    let mut app = refused_with_note(cx);
+    let folder = file(&app).parent().unwrap().to_owned();
+    let there = folder.clone();
+    check(move || {
+        std::fs::set_permissions(&there, PermissionsExt::from_mode(0o500)).unwrap();
+        Ok(Arrival::Added(String::new()))
+    });
+    act(&mut app, Action::Check);
+    let said = app.shown();
+    std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
+    assert!(said.contains(NOT_SAVED) && !said.contains("elete the file"), "{said}");
+    assert_eq!(text(&mut app), "Newer");
 }
 
 #[gpui_kit::test]

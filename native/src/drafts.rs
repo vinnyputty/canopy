@@ -144,19 +144,19 @@ impl Drafts {
     }
 
     /// Does `job`, or gives up on a disk that takes too long. The job can't be stopped, so `undo`
-    /// follows if it ends after that.
+    /// gets what came of it if it ends after that.
     pub(crate) fn in_time<T: Send + 'static>(
         &self,
         job: impl FnOnce(&Self) -> T + Send + 'static,
-        undo: impl FnOnce(&Self) + Send + 'static,
+        undo: impl FnOnce(&Self, T) + Send + 'static,
     ) -> Option<T> {
         // Without room for an answer, one that nobody takes is an error.
         let (tell, told) = mpsc::sync_channel(0);
         let drafts = self.clone();
         thread::spawn(move || {
             let done = job(&drafts);
-            if tell.send(done).is_err() {
-                undo(&drafts);
+            if let Err(mpsc::SendError(done)) = tell.send(done) {
+                undo(&drafts, done);
             }
         });
         told.recv_timeout(self.patience).ok()

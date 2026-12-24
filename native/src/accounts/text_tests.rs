@@ -459,6 +459,24 @@ fn a_comment_is_not_sent_if_the_disk_takes_too_long_to_note_it() {
 }
 
 #[test]
+fn giving_up_on_a_comment_keeps_the_note_of_one_that_was_sent() {
+    let place = Place::new(Provider::Jira);
+    assert_eq!(place.send("Hello", Err("lost")).0, Err(TextProblem::Unknown));
+    let Place { account, permit, issue, .. } = &place;
+    let drafts = place.drafts.clone().hurried(SHORT);
+    let mut stuck = None;
+    let sent = account.send_comment_with(&drafts, permit, issue, "Hello", |message| {
+        assert_eq!(message["action"], "comment-mark", "sent twice");
+        stuck = Some(drafts.hold(LONG));
+        Ok(marked())
+    });
+    assert_eq!(sent.0, Err(TextProblem::Held(NOT_SAVED)));
+    stuck.unwrap().join().unwrap();
+    std::thread::sleep(SHORT);
+    assert_eq!(place.sent(), Some(true));
+}
+
+#[test]
 fn a_stuck_disk_does_not_hide_what_became_of_a_comment() {
     let left = "The draft may still be on this computer, because the disk takes too long";
     for (reply, outcome) in [

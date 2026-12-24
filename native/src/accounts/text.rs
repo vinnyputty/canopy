@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::time::SystemTime;
 
 const UNSETTLED: &str = "It can take two minutes until the provider can say.";
-const NOT_WAITING: &str = "No comment on this issue is waiting for a check.";
+const NOT_WAITING: &str = "Its draft has changed since. Close this, then open it again.";
 const MOST_SEEN: usize = 1000;
 
 /// The description as it can be edited, or `None` if it has formatting that Canopy can't keep.
@@ -56,9 +56,11 @@ pub(crate) fn send_noted(
     let turn = Turn::next();
     let noted = drafts.in_time(
         move |drafts| drafts.begin(&place.0, &place.1, &note.0, &note.1, turn),
-        // Nothing is sent anymore by then.
-        move |drafts| {
-            let _ = drafts.not_sent(&undone.0, &undone.1, turn);
+        // Nothing is sent anymore by then. A note that was there before isn't this one's to undo.
+        move |drafts, noted| {
+            if noted != Err(SENT) {
+                let _ = drafts.not_sent(&undone.0, &undone.1, turn);
+            }
         },
     );
     match noted.unwrap_or(Err(NOT_SAVED)) {
@@ -84,7 +86,7 @@ pub(crate) fn check_noted(
     find: impl FnOnce(&str, &Mark) -> Check<Arrival>,
 ) -> Settled<Check<Arrival>> {
     let place = (permit.clone(), issue.clone());
-    let saved = drafts.in_time(move |drafts| drafts.get(&place.0, &place.1, Kind::Comment), |_| ());
+    let saved = drafts.in_time(move |drafts| drafts.get(&place.0, &place.1, Kind::Comment), |_, _| ());
     let (text, mark) = match saved.unwrap_or(Err(STUCK)) {
         Ok(Some(Draft::Comment { text, sent: Some(mark) })) => (text, mark),
         Ok(_) => return (Err(NOT_WAITING), None),
@@ -102,14 +104,14 @@ pub(crate) fn check_noted(
 fn forget(drafts: &Drafts, permit: &Permit, issue: &Issue) -> Check<()> {
     let (place, turn) = ((permit.clone(), issue.clone()), Turn::next());
     drafts
-        .in_time(move |drafts| drafts.remove(&place.0, &place.1, Kind::Comment, turn), |_| ())
+        .in_time(move |drafts| drafts.remove(&place.0, &place.1, Kind::Comment, turn), |_, _| ())
         .unwrap_or_else(|| Err(drafts.left(permit, issue, Kind::Comment)))
 }
 
 fn take_back(drafts: &Drafts, permit: &Permit, issue: &Issue) -> Check<()> {
     let (place, turn) = ((permit.clone(), issue.clone()), Turn::next());
     drafts
-        .in_time(move |drafts| drafts.not_sent(&place.0, &place.1, turn), |_| ())
+        .in_time(move |drafts| drafts.not_sent(&place.0, &place.1, turn), |_, _| ())
         .unwrap_or(Err(OUTDATED))
 }
 
