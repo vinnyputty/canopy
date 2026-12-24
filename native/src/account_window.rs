@@ -19,6 +19,7 @@ use crate::{
     accounts::{self, Account, Book, Credentials, Edits},
     commands::{Area, Command, pressed},
     desk::Desk,
+    drafts::Drafts,
     handoff::Queue,
     live::Check,
     look::{Look, look, u},
@@ -128,6 +129,7 @@ pub struct Accounts {
     profile: Profile,
     store: workspace::Store,
     trees: SavedTrees,
+    drafts: Drafts,
     saves: refreshing::Saves,
     refreshing: Option<refreshing::Refreshing>,
     /// Saved tabs whose trees could not be shown yet.
@@ -221,6 +223,7 @@ impl Accounts {
             store: workspace::Store::new(&profile),
             saves: refreshing::Saves::new(&trees, cx),
             trees,
+            drafts: Drafts::new(&profile),
             refreshing: None,
             profile,
             missing: vec![],
@@ -455,7 +458,8 @@ impl Accounts {
             None
         };
         let (save, profile) = (self.services.save, self.profile.clone());
-        let (trees, forget) = (self.trees.clone(), removed.clone());
+        let (trees, drafts) = (self.trees.clone(), self.drafts.clone());
+        let forget = removed.clone();
         self.screen = Screen::Saving;
         self.run(
             w,
@@ -463,11 +467,17 @@ impl Accounts {
             move || {
                 // An account without its trees only has to load them again. Trees without their
                 // account would stay for good.
-                let trees_left = forget.and_then(|a| trees.disconnect(&a).err());
-                Ok((crate::live::guarded(|| save(book, &profile)), trees_left))
+                let trees_left = forget.as_ref().and_then(|a| trees.disconnect(a).err());
+                let saved = crate::live::guarded(|| save(book, &profile));
+                // Nobody can load a draft again, so it goes only once its account is gone.
+                let drafts_left = forget
+                    .filter(|_| saved.is_ok())
+                    .and_then(|a| drafts.disconnect(&a).err());
+                Ok((saved, trees_left, drafts_left))
             },
             move |s, result, w, cx| {
-                let (saved, trees_left) = result.unwrap_or_else(|e| (Err(e), None));
+                let (saved, trees_left, drafts_left) =
+                    result.unwrap_or_else(|e| (Err(e), None, None));
                 let b = match saved {
                     Ok(b) => b,
                     Err(e) => {
@@ -489,7 +499,7 @@ impl Accounts {
                         e,
                     );
                 }
-                if let Some(e) = trees_left {
+                for e in [trees_left, drafts_left].into_iter().flatten() {
                     s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
                 }
                 s.look_for_import(cx);

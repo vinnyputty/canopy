@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 
 mod fields;
+pub(crate) mod text;
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
@@ -19,6 +20,7 @@ pub const DENIED: &str = "Access denied. Check the selected repositories or Jira
 pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
 pub const UNAVAILABLE: &str = "This can't be changed on this issue.";
+const DETAILS: &str = "Check your connection details and token type.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -53,6 +55,14 @@ pub(crate) struct Edits {
     pub(crate) title: EditTitle,
     pub(crate) list: fields::ListChoices,
     pub(crate) field: fields::SaveField,
+    #[expect(dead_code)]
+    pub(crate) description: text::ReadDescription,
+    #[expect(dead_code)]
+    pub(crate) save_description: text::SaveDescription,
+    #[expect(dead_code)]
+    pub(crate) comment: text::SendComment,
+    #[expect(dead_code)]
+    pub(crate) check_comment: text::CheckComment,
 }
 
 impl Edits {
@@ -60,6 +70,10 @@ impl Edits {
         title: Account::edit_title,
         list: Account::list_choices,
         field: Account::save_field,
+        description: Account::read_description,
+        save_description: Account::save_description,
+        comment: Account::send_comment,
+        check_comment: Account::check_comment,
     };
 }
 
@@ -146,7 +160,7 @@ fn request(
         Some("limited") => LIMITED,
         Some("offline") => OFFLINE,
         Some("unavailable") => UNAVAILABLE,
-        _ => "Check your connection details and token type.",
+        _ => DETAILS,
     })
 }
 

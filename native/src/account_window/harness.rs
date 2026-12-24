@@ -158,6 +158,10 @@ pub fn services() -> Services {
                 SENT.with_borrow_mut(|sent| sent.push((change.clone(), check_only)));
                 SAVED.with_borrow(|saved| saved(change))
             },
+            description: |_, _| panic!("no test reads a description"),
+            save_description: |_, _, _, _, _| panic!("no test saves a description"),
+            comment: |_, _, _, _, _| panic!("no test sends a comment"),
+            check_comment: |_, _, _, _| panic!("no test looks for a comment"),
         },
         workspace: |message| WORKSPACE.with_borrow(|read| read(message)),
     }

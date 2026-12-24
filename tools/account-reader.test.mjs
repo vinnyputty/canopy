@@ -1847,3 +1847,696 @@ test('reads an Electron workspace of any size only when started for that', () =>
   assert.deepEqual(junk, { ok: false, error: 'invalid' });
   assert.deepEqual(ask()[0], { ok: false, error: 'limited' });
 });
+
+const paragraph = (...content) => ({ type: 'paragraph', content });
+const doc = (...content) => ({ type: 'doc', version: 1, content });
+const words = (text, more) => ({ type: 'text', text, ...more });
+const lineBreak = { type: 'hardBreak' };
+const START = Date.parse('2026-12-23T10:00:00Z');
+const MINUTE = 60_000;
+
+/** A made-up provider with one issue, its description and its comments. */
+function fakeThread(gh) {
+  const url = gh
+    ? 'https://api.github.com/repos/owner/repo/issues/1'
+    : 'https://example.atlassian.net/rest/api/3/issue/A-1';
+  const me = gh ? '7' : 'me:1';
+  const fake = {
+    me,
+    now: START,
+    description: null,
+    comments: [],
+    operations: ['set'],
+    writes: [],
+    requests: [],
+    /** Runs before a request is answered: 'issue1', 'list2', 'write1' and so on. */
+    before: {},
+  };
+  const counts = {};
+  const time = (at) =>
+    new Date(at).toISOString().replace('Z', gh ? 'Z' : '+0000');
+  /** Adds a comment at the provider's time, or `at`. */
+  fake.add = (text, { who = me, at = fake.now, updated = at, body } = {}) => {
+    const id = String(1000 + fake.comments.length);
+    fake.comments.push({ id, text, who, at, updated, body });
+    return id;
+  };
+  fake.addMany = (count, at) => {
+    for (let i = 0; i < count; i++)
+      fake.add('Other ' + i, { who: gh ? '8' : 'other', at });
+  };
+  const comment = ({ id, text, who, at, updated, body }) =>
+    gh
+      ? {
+          id: Number(id),
+          user: who && { id: Number(who) },
+          created_at: time(at),
+          updated_at: time(updated),
+          body: text,
+        }
+      : {
+          id,
+          author: { accountId: who },
+          created: time(at),
+          updated: time(updated),
+          body: body ?? doc(paragraph(words(text))),
+        };
+  fake.issue = () =>
+    gh
+      ? {
+          id: 42,
+          html_url: 'https://github.com/owner/repo/issues/1',
+          body: fake.description,
+          comments: fake.comments.length,
+        }
+      : {
+          id: '42',
+          key: 'A-1',
+          fields: { summary: 'S', description: fake.description },
+        };
+  const answer = (data, status) =>
+    response(data, status, { date: new Date(fake.now).toUTCString() });
+  fake.answer = answer;
+  const list = (params) => {
+    if (gh) {
+      const [size, page] = ['per_page', 'page'].map((n) => +params.get(n));
+      return fake.comments.slice((page - 1) * size, page * size).map(comment);
+    }
+    assert.equal(params.get('orderBy'), '-created');
+    const startAt = +params.get('startAt');
+    const newest = [...fake.comments].sort((a, b) => b.at - a.at);
+    return {
+      startAt,
+      total: newest.length,
+      comments: newest.slice(startAt, startAt + 100).map(comment),
+    };
+  };
+  fake.transport = async (address, init) => {
+    assert.equal(init.redirect, 'error');
+    const { origin, pathname, searchParams } = new URL(address);
+    assert.ok((origin + pathname).startsWith(url), address);
+    const path = (origin + pathname).slice(url.length);
+    const kind = init.method
+      ? 'write'
+      : ({ '': 'issue', '/editmeta': 'meta' }[path] ?? 'list');
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    fake.requests.push(kind);
+    const step = fake.before[kind + counts[kind]];
+    if (kind === 'write') {
+      const body = JSON.parse(init.body);
+      fake.writes.push([init.method, path, body]);
+      const apply = () => {
+        if (path) {
+          fake.now += 1000;
+          fake.add(body.body, { body: gh ? undefined : body.body });
+          return answer(comment(fake.comments.at(-1)), 201);
+        }
+        fake.description = gh ? body.body : body.fields.description;
+        return gh ? answer(fake.issue()) : new Response(null, { status: 204 });
+      };
+      return step ? step(apply) : apply();
+    }
+    const replaced = step?.();
+    if (replaced) return replaced;
+    if (kind === 'issue') return answer(fake.issue());
+    if (kind === 'meta')
+      return answer({
+        fields: { description: { operations: fake.operations } },
+      });
+    assert.equal(path, gh ? '/comments' : '/comment');
+    return answer(list(searchParams));
+  };
+  fake.ask = (action, more) =>
+    handle(
+      {
+        action,
+        account: gh ? account : jiraAccount,
+        key: gh ? 'owner/repo#1' : 'A-1',
+        id: '42',
+        ...more,
+      },
+      fake.transport,
+    );
+  fake.mark = async () => {
+    const { ok, data } = await fake.ask('comment-mark', { author: me });
+    assert.equal(ok, true);
+    return data;
+  };
+  fake.comment = (mark, value = 'Hello') =>
+    fake.ask('comment', { author: me, value, mark });
+  fake.check = (mark, value = 'Hello') =>
+    fake.ask('comment-check', { author: me, value, mark });
+  return fake;
+}
+const added = (id) => ({ ok: true, data: { added: id } });
+const failed = (error) => ({ ok: false, error });
+
+for (const provider of ['github', 'jira']) {
+  const gh = provider === 'github';
+  const check = (name, run) => test(`${provider} ${name}`, run);
+  const longest = 'x'.repeat(gh ? 65536 : 32767);
+  const stored = (text) =>
+    gh
+      ? text
+      : text && doc(...text.split('\n\n').map((p) => paragraph(words(p))));
+
+  check('comment is sent once and named by its ID', async () => {
+    for (const value of ['Hello', longest, 'One\nline\n\nand\n\n\nmore  ']) {
+      const fake = fakeThread(gh);
+      const mark = await fake.mark();
+      assert.deepEqual(mark, { time: START, seen: [] });
+      assert.deepEqual(await fake.comment(mark, value), added('1000'));
+      const [[method, path, { body }], ...others] = fake.writes;
+      assert.deepEqual([method, others], ['POST', []]);
+      assert.equal(path, gh ? '/comments' : '/comment');
+      if (gh) assert.equal(body, value);
+      assert.equal(fake.comments.length, 1);
+      fake.now += MINUTE;
+      assert.deepEqual(await fake.check(mark, value), added('1000'));
+      assert.equal(fake.writes.length, 1);
+    }
+  });
+  check('comment whose answer is lost is looked for', async () => {
+    for (const answer of [
+      lost,
+      () => response({}, 500),
+      () => response({}, 502),
+      () => new Response('{"id":', { status: 201 }),
+      () => response({}, 201),
+      () => response({ id: 'x' }, 201),
+    ]) {
+      const arrived = fakeThread(gh);
+      const mark = await arrived.mark();
+      arrived.before.write1 = (apply) => (apply(), answer());
+      assert.deepEqual(await arrived.comment(mark), added('1000'));
+
+      const missing = fakeThread(gh);
+      missing.before.write1 = answer;
+      const before = await missing.mark();
+      const result = await missing.comment(before);
+      assert.deepEqual(result, failed('unknown'));
+      missing.now += 2 * MINUTE;
+      assert.deepEqual(await missing.check(before), added(null));
+      assert.deepEqual(
+        [arrived.writes.length, missing.writes.length, missing.comments],
+        [1, 1, []],
+      );
+    }
+  });
+  check('comment is unknown if the look for it fails', async () => {
+    const pause = () => response({}, 429, { 'retry-after': '9' });
+    for (const [step, answer] of [
+      ['issue2', lost],
+      ['issue2', () => response({}, 401)],
+      ['list1', lost],
+      ['list1', () => response({}, 403)],
+      ['list1', () => response(null)],
+      ['list1', pause],
+    ]) {
+      const fake = fakeThread(gh);
+      const mark = { time: START, seen: [] };
+      fake.before.write1 = (apply) => (apply(), lost());
+      fake.before[step] = answer;
+      const { ok, error } = await fake.comment(mark);
+      assert.deepEqual([ok, error, fake.writes.length], [false, 'unknown', 1]);
+    }
+  });
+  check('comment that is refused was not added', async () => {
+    for (const [status, error] of [
+      [400, 'refused'],
+      [401, 'expired'],
+      [403, 'denied'],
+      [404, 'denied'],
+      [410, 'denied'],
+      [422, 'refused'],
+      [429, 'limited'],
+    ]) {
+      const fake = fakeThread(gh);
+      fake.before.write1 = () => response({}, status);
+      const result = await fake.comment({ time: START, seen: [] });
+      assert.deepEqual([result.ok, result.error], [false, error]);
+      assert.deepEqual(fake.requests, ['issue', 'write']);
+    }
+  });
+  check('comment is not sent if the issue can not be read', async () => {
+    for (const [answer, error] of [
+      [lost, 'offline'],
+      [() => response({}, 401), 'expired'],
+      [() => response({ id: 99 }), 'denied'],
+      [() => response({ id: '42', key: 'B-1' }), 'denied'],
+    ]) {
+      const fake = fakeThread(gh);
+      fake.before.issue1 = answer;
+      const mark = { time: START, seen: [] };
+      assert.deepEqual(await fake.comment(mark), failed(error));
+      assert.deepEqual(fake.writes, []);
+    }
+  });
+  check('check tells the sent comment from others like it', async () => {
+    const fake = fakeThread(gh);
+    // An hour ago, right before the send, and from someone else.
+    fake.add('Hello', { at: START - 60 * MINUTE, updated: START + 1000 });
+    fake.add('Hello', { at: START - MINUTE });
+    const mark = await fake.mark();
+    assert.deepEqual(mark, { time: START, seen: ['1001'] });
+    fake.now += 2 * MINUTE;
+    fake.add('Hello', { who: gh ? '8' : 'other' });
+    fake.add('Something else');
+    assert.deepEqual(await fake.check(mark), added(null));
+    fake.add('Hello');
+    assert.deepEqual(await fake.check(mark), added('1004'));
+    assert.deepEqual(fake.writes, []);
+  });
+  check('check goes by the clock of the provider', async () => {
+    // Both are years away from this computer's time.
+    for (const now of [Date.parse('2019-01-01'), Date.parse('2041-01-01')]) {
+      const fake = fakeThread(gh);
+      fake.now = now;
+      const mark = await fake.mark();
+      assert.equal(mark.time, now);
+      // The clock that dates comments is behind the one that dates answers.
+      fake.add('Hello', { at: now - 4 * MINUTE });
+      assert.deepEqual(await fake.check(mark), added('1000'));
+    }
+  });
+  check('check waits until a late comment would be there', async () => {
+    const fake = fakeThread(gh);
+    const mark = await fake.mark();
+    for (const [passed, result] of [
+      [-MINUTE, failed('unknown')],
+      [0, failed('unknown')],
+      [59_000, failed('unknown')],
+      [MINUTE, added(null)],
+    ]) {
+      fake.now = START + passed;
+      assert.deepEqual(await fake.check(mark), result);
+    }
+    fake.before.list6 = () =>
+      response(gh ? [] : { startAt: 0, total: 0, comments: [] });
+    assert.deepEqual(await fake.check(mark), failed('invalid'));
+  });
+  check('check is unsure about an edited comment', async () => {
+    const fake = fakeThread(gh);
+    const mark = await fake.mark();
+    fake.now += 2 * MINUTE;
+    const who = gh ? '8' : 'other';
+    fake.add('Hallo', { who, at: START, updated: fake.now });
+    assert.deepEqual(await fake.check(mark), added(null));
+    fake.add('Hallo', { at: START, updated: fake.now });
+    assert.deepEqual(await fake.check(mark), failed('unknown'));
+  });
+  check('check reads every page since the send', async () => {
+    for (const [older, newer, pages] of [
+      [0, 99, 3],
+      [150, 0, 2],
+      [250, 250, 6],
+      [1000, 100, 3],
+    ]) {
+      const fake = fakeThread(gh);
+      fake.addMany(older, START - 60 * MINUTE);
+      const mark = await fake.mark();
+      const reads = fake.requests.length;
+      fake.now += 2 * MINUTE;
+      const id = fake.add('Hello');
+      fake.addMany(newer, fake.now);
+      assert.deepEqual(await fake.check(mark), added(id));
+      const { length } = fake.requests.slice(reads);
+      assert.ok(length <= pages + 1, `${older} ${newer}: ${length}`);
+      fake.comments.find((c) => c.id === id).text = 'Bye';
+      assert.deepEqual(await fake.check(mark), added(null));
+    }
+  });
+  check('check is not certain about comments it did not read', async () => {
+    const fake = fakeThread(gh);
+    const mark = await fake.mark();
+    fake.now += 2 * MINUTE;
+    fake.addMany(1100, fake.now);
+    assert.deepEqual(await fake.check(mark), failed('limited'));
+    for (const answer of [
+      lost,
+      () => response({}, 500),
+      () => fake.answer({}),
+      () => fake.answer([{ id: 1 }]),
+      () => fake.answer({ startAt: 0, total: 300, comments: [] }),
+    ]) {
+      const partial = fakeThread(gh);
+      partial.addMany(250, START + MINUTE);
+      partial.now += 2 * MINUTE;
+      partial.before.list2 = answer;
+      const result = await partial.check(mark);
+      assert.equal(result.ok, false);
+    }
+  });
+  check('check survives comments that go away in between', async () => {
+    const fake = fakeThread(gh);
+    fake.addMany(100, START - 60 * MINUTE);
+    const mark = await fake.mark();
+    fake.now += 2 * MINUTE;
+    // It is the first or last one of its page, and a comment before it goes away.
+    if (gh) fake.addMany(100, fake.now);
+    const id = fake.add('Hello');
+    fake.addMany(100, fake.now + 1000);
+    const lists = fake.requests.filter((kind) => kind === 'list').length;
+    fake.before['list' + (lists + 2)] = () => {
+      fake.comments.splice(gh ? 0 : 150, 1);
+    };
+    const result = gh ? added(id) : failed('invalid');
+    assert.deepEqual(await fake.check(mark), result);
+  });
+  check('comment is looked for if the answer is too long to read', async () => {
+    const fake = fakeThread(gh);
+    fake.before.write1 = (apply) => {
+      apply();
+      return response('x'.repeat(8 * 1024 * 1024 + 1));
+    };
+    const mark = { time: START, seen: [] };
+    assert.deepEqual(await fake.comment(mark), added('1000'));
+  });
+  check('text requests that make no sense are refused', async () => {
+    const mark = { time: START, seen: ['1'] };
+    const comment = { author: gh ? '7' : 'me', value: 'Hello', mark };
+    const save = { original: 'Old', value: 'New', checkOnly: false };
+    for (const [action, good, wrong] of [
+      ['description', {}, []],
+      ['comment-mark', { author: comment.author }, [{ author: '' }]],
+      [
+        'save-description',
+        save,
+        [
+          { original: null },
+          { original: 'a\0' },
+          { value: 7 },
+          { value: 'a\0' },
+          { value: longest + 'x' },
+          { checkOnly: 'false' },
+        ],
+      ],
+      ...['comment', 'comment-check'].map((action) => [
+        action,
+        comment,
+        [
+          { author: undefined },
+          { author: gh ? 'ada' : 'a b' },
+          { value: ' \n ' },
+          { value: 'a\0' },
+          { value: longest + 'x' },
+          { mark: undefined },
+          { mark: { time: '1', seen: [] } },
+          { mark: { time: -1, seen: [] } },
+          { mark: { time: 1 } },
+          { mark: { time: 1, seen: [1] } },
+          { mark: { time: 1, seen: ['../1'] } },
+          { mark: { time: 1, seen: Array(1001).fill('1') } },
+        ],
+      ]),
+    ])
+      for (const more of [
+        ...wrong,
+        { id: 42 },
+        { id: '../1' },
+        { key: gh ? 'other/repo#1' : 'A-1/../B-1' },
+        { key: gh ? 'owner/other#1' : 'https://other.atlassian.net/A-1' },
+      ]) {
+        const fake = fakeThread(gh);
+        assert.deepEqual(
+          await fake.ask(action, { ...good, ...more }),
+          failed('invalid'),
+          action + JSON.stringify(more).slice(0, 80),
+        );
+        assert.deepEqual(fake.requests, []);
+      }
+  });
+
+  const edit = (fake, more) =>
+    fake.ask('save-description', {
+      ...{ original: 'Old', value: 'New', checkOnly: false },
+      ...more,
+    });
+  const has = (text) => ({ ok: true, data: { text } });
+  check('description comes back as it was typed', async () => {
+    for (const text of [
+      '',
+      'One',
+      'One\nTwo',
+      'One\n\nTwo',
+      'One\n\n\nTwo',
+      'One\n\n\n\n\nTwo\n',
+      '\n\n One  \n\tTwo 🙂',
+      longest,
+    ]) {
+      const fake = fakeThread(gh);
+      fake.description = stored('Old');
+      assert.deepEqual(await fake.ask('description'), has('Old'));
+      assert.deepEqual(await edit(fake, { value: text }), has(text));
+      assert.deepEqual(await fake.ask('description'), has(text));
+      assert.equal(fake.writes.length, 1);
+      assert.equal(fake.writes[0][0], gh ? 'PATCH' : 'PUT');
+      const change = { original: text, value: 'Then' };
+      assert.deepEqual(await edit(fake, change), has('Then'));
+    }
+  });
+  check('description is compared before it is saved', async () => {
+    for (const [now, more] of [
+      ['Theirs', {}],
+      ['New', {}],
+      ['Old', { checkOnly: true }],
+      ['New', { checkOnly: true }],
+    ]) {
+      const fake = fakeThread(gh);
+      fake.description = stored(now);
+      assert.deepEqual(await edit(fake, more), has(now));
+      assert.deepEqual(fake.requests, ['issue']);
+    }
+  });
+  check('description is read again after a lost answer', async () => {
+    for (const arrives of [true, false]) {
+      const fake = fakeThread(gh);
+      fake.description = stored('Old');
+      fake.before.write1 = (apply) => {
+        if (arrives) apply();
+        lost();
+      };
+      assert.deepEqual(await edit(fake), has(arrives ? 'New' : 'Old'));
+      assert.equal(fake.writes.length, 1);
+    }
+    for (const answer of [lost, () => response({}, 403), () => response({})]) {
+      const fake = fakeThread(gh);
+      fake.description = stored('Old');
+      fake.before.issue2 = answer;
+      assert.deepEqual(await edit(fake), failed('unknown'));
+      assert.equal(fake.writes.length, 1);
+    }
+  });
+  check('description that is refused was not saved', async () => {
+    for (const [status, error] of [
+      [401, 'expired'],
+      [403, 'denied'],
+      [400, 'refused'],
+      [422, 'refused'],
+      [429, 'limited'],
+    ]) {
+      const fake = fakeThread(gh);
+      fake.description = stored('Old');
+      fake.before.write1 = () => response({}, status);
+      const result = await edit(fake);
+      assert.deepEqual([result.ok, result.error], [false, error]);
+      assert.deepEqual(fake.requests, ['issue', 'write']);
+    }
+  });
+  check('description shows what someone else saved right after', async () => {
+    const fake = fakeThread(gh);
+    fake.description = stored('Old');
+    fake.before.issue2 = () => {
+      fake.description = stored('Theirs');
+    };
+    assert.deepEqual(await edit(fake), has('Theirs'));
+    assert.equal(fake.writes.length, 1);
+  });
+}
+
+test('GitHub text with other line ends is still the same text', async () => {
+  const fake = fakeThread(true);
+  fake.description = 'One\r\n\r\nTwo\r\n';
+  const asked = { checkOnly: false, original: fake.description };
+  const same = await fake.ask('save-description', {
+    ...asked,
+    value: 'One\n\nTwo',
+  });
+  assert.deepEqual(same, { ok: true, data: { text: 'One\r\n\r\nTwo\r\n' } });
+  assert.deepEqual(fake.writes, []);
+  const next = { ...asked, original: 'One\n\nTwo', value: 'Three' };
+  const { data } = await fake.ask('save-description', next);
+  assert.deepEqual(data, { text: 'Three' });
+});
+
+test('a GitHub description that only the answer has is unknown', async () => {
+  for (const [body, error] of [
+    ['New', 'unknown'],
+    ['Old', 'denied'],
+  ]) {
+    const fake = fakeThread(true);
+    fake.description = 'Old';
+    fake.before.write1 = () => fake.answer({ ...fake.issue(), body });
+    const asked = { original: 'Old', value: 'New', checkOnly: false };
+    const result = await fake.ask('save-description', asked);
+    assert.deepEqual(result, failed(error));
+  }
+});
+
+test('GitHub comments that the issue does not count yet are read', async () => {
+  const fake = fakeThread(true);
+  fake.addMany(100, START - 60 * MINUTE);
+  const mark = await fake.mark();
+  fake.now += 2 * MINUTE;
+  fake.before.issue2 = () => fake.answer({ ...fake.issue(), comments: 100 });
+  const id = fake.add('Hello');
+  assert.deepEqual(await fake.check(mark), added(id));
+});
+
+test('a GitHub limit counts characters and the Jira one its own units', async () => {
+  for (const [gh, count, ok] of [
+    [true, 65536, true],
+    [true, 65537, false],
+    [false, 16383, true],
+    [false, 16384, false],
+  ]) {
+    const fake = fakeThread(gh);
+    const result = await fake.comment(await fake.mark(), '🙂'.repeat(count));
+    assert.equal(result.ok, ok);
+  }
+});
+
+test('only a Jira description that loses nothing can be edited', async () => {
+  const media = { type: 'media', attrs: { id: '1', type: 'file' } };
+  const cell = { type: 'tableCell', content: [paragraph(words('a'))] };
+  const formatted = [
+    doc(paragraph(words('a', { marks: [{ type: 'strong' }] }))),
+    doc(paragraph(words('a', { marks: [{ type: 'link', attrs: {} }] }))),
+    doc(paragraph({ type: 'mention', attrs: { id: 'x', text: '@Ada' } })),
+    doc(paragraph({ type: 'emoji', attrs: { shortName: ':a:' } })),
+    doc(paragraph({ type: 'inlineCard', attrs: { url: 'https://a.test' } })),
+    doc({ type: 'mediaSingle', content: [media] }),
+    doc({ type: 'table', content: [{ type: 'tableRow', content: [cell] }] }),
+    doc({ type: 'heading', attrs: { level: 1 }, content: [words('a')] }),
+    doc({ type: 'codeBlock', content: [words('a')] }),
+    doc({ type: 'rule' }),
+    doc({ type: 'somethingNew' }),
+    doc(paragraph({ type: 'somethingNew' })),
+    doc(paragraph(paragraph(words('a')))),
+    doc(words('a')),
+    doc({ ...paragraph(words('a')), attrs: { localId: 'x' } }),
+    doc({ ...paragraph(words('a')), marks: [{ type: 'alignment' }] }),
+    { ...doc(paragraph(words('a'))), version: 2 },
+    paragraph(words('a')),
+    paragraph(),
+    lineBreak,
+    'a',
+    // These would come back as other paragraphs or line breaks.
+    doc(paragraph(words('a'), lineBreak, lineBreak, words('b'))),
+    doc(paragraph(words('a'), lineBreak), paragraph(words('b'))),
+    doc(paragraph(words('a\nb'))),
+  ];
+  for (const description of formatted) {
+    const fake = fakeThread(false);
+    fake.description = description;
+    const none = { ok: true, data: { text: null } };
+    assert.deepEqual(
+      await fake.ask('description'),
+      none,
+      JSON.stringify(description),
+    );
+    const asked = { original: 'a', value: 'New', checkOnly: false };
+    assert.deepEqual(await fake.ask('save-description', asked), none);
+    assert.deepEqual(fake.writes, []);
+  }
+  for (const [description, text] of [
+    [null, ''],
+    [doc(), ''],
+    [doc(paragraph()), ''],
+    [doc({ type: 'paragraph' }, paragraph(words('a'))), '\n\na'],
+    [doc(paragraph(words('a'), words('b'), lineBreak, words('c'))), 'ab\nc'],
+    [doc(paragraph(words('a')), paragraph(lineBreak, words('b'))), 'a\n\n\nb'],
+  ]) {
+    const fake = fakeThread(false);
+    fake.description = description;
+    const { data } = await fake.ask('description');
+    assert.deepEqual(data, { text }, JSON.stringify(description));
+  }
+});
+
+test('Jira text keeps its lines and paragraphs, and none clears it', async () => {
+  const fake = fakeThread(false);
+  const asked = { original: '', checkOnly: false };
+  await fake.ask('save-description', { ...asked, value: 'a\nb\n\nc' });
+  await fake.ask('save-description', {
+    ...asked,
+    original: 'a\nb\n\nc',
+    value: ' \n',
+  });
+  await fake.comment(await fake.mark(), 'a\nb\n\nc');
+  const text = doc(
+    paragraph(words('a'), lineBreak, words('b')),
+    paragraph(words('c')),
+  );
+  assert.deepEqual(fake.writes, [
+    ['PUT', '', { fields: { description: text } }],
+    ['PUT', '', { fields: { description: null } }],
+    ['POST', '/comment', { body: text }],
+  ]);
+});
+
+test('a Jira description that can not be changed is unavailable', async () => {
+  const hidden = fakeThread(false);
+  hidden.description = undefined;
+  const fixed = fakeThread(false);
+  fixed.operations = [];
+  const asked = { original: '', value: 'New', checkOnly: false };
+  for (const result of [
+    await hidden.ask('description'),
+    await hidden.ask('save-description', asked),
+    await fixed.ask('description'),
+  ])
+    assert.deepEqual(result, failed('unavailable'));
+  assert.deepEqual(hidden.writes, []);
+});
+
+test('a Jira comment is found with the look that Jira gave it', async () => {
+  const fake = fakeThread(false);
+  const mark = await fake.mark();
+  const href = 'https://a.test/x';
+  const link = words(href, { marks: [{ type: 'link', attrs: { href } }] });
+  fake.add('', { body: doc(paragraph(words('See '), link), paragraph()) });
+  assert.deepEqual(await fake.check(mark, 'See ' + href), added('1000'));
+});
+
+test('Jira comments out of order or miscounted are not trusted', async () => {
+  const mark = { time: START, seen: [] };
+  const page = (change) => (fake) => {
+    fake.before.list1 = () => {
+      const comment = (at) => ({
+        id: '1',
+        author: { accountId: 'x' },
+        created: new Date(at).toISOString(),
+        updated: new Date(at).toISOString(),
+        body: doc(),
+      });
+      return fake.answer({
+        ...{ startAt: 0, total: 2 },
+        comments: [comment(START + 9), comment(START + 8)],
+        ...change(comment),
+      });
+    };
+  };
+  for (const [change, result] of [
+    [() => ({}), added(null)],
+    [(c) => ({ comments: [c(START), c(START + 9)] }), failed('invalid')],
+    [() => ({ startAt: 1 }), failed('invalid')],
+    [() => ({ total: 1 }), failed('invalid')],
+    [() => ({ total: undefined }), failed('invalid')],
+  ]) {
+    const fake = fakeThread(false);
+    fake.now += 2 * MINUTE;
+    page(change)(fake);
+    assert.deepEqual(await fake.check(mark), result);
+  }
+});

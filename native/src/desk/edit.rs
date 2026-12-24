@@ -520,8 +520,13 @@ impl Desk {
                     cx.notify();
                     return;
                 }
+                let is_editable = eligible && issue.identity == *identity;
+                if matches!(action, Check) && !is_editable {
+                    cx.notify();
+                    return;
+                }
                 #[cfg(feature = "pilot")]
-                if eligible && issue.identity == *identity {
+                if is_editable {
                     if let Some((account, edits)) = self.trial.edits.live() {
                         if value.trim().is_empty() || value.contains(['\n', '\r']) {
                             *problem = Some(Problem::Invalid);
@@ -550,7 +555,7 @@ impl Desk {
                         return;
                     }
                 }
-                let result = if !eligible || issue.identity != *identity {
+                let result = if !is_editable {
                     Err(Problem::Denied)
                 } else {
                     self.trial
@@ -747,11 +752,8 @@ impl Desk {
                         Problem::Held(reason) => format!("Change was not sent. {reason}"),
                         Problem::Retry => "Change was not saved. You can retry.".into(),
                         Problem::Unknown => {
-                            #[cfg(feature = "pilot")]
-                            let held = self.held();
-                            #[cfg(not(feature = "pilot"))]
-                            let held = None;
-                            unconfirmed(issue.identity.project.connection.provider, held)
+                            let provider = issue.identity.project.connection.provider;
+                            unconfirmed(provider, self.unchecked())
                         }
                     };
                     panel = panel.child(
@@ -1184,6 +1186,43 @@ mod tests {
                 assert_eq!(s.trial.edits.writes, 0);
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_unconfirmed_title_stays_so_while_it_cannot_be_checked(cx: &mut TestAppContext) {
+        let (desk, mut v) = open_trial(cx);
+        v.simulate_accessibility_activation();
+        let mut check = |stale: Option<&'static str>, fault| {
+            v.update(|w, cx| {
+                desk.update(cx, |s, cx| {
+                    if s.trial.edits.writes == 0 {
+                        field(s).update(cx, |i, cx| i.set_value("Revised", w, cx));
+                        s.trial.edits.fault = Fault::Unreadable;
+                        s.edit_action(Action::Save, w, cx);
+                    }
+                    s.trial.edits.fault = fault;
+                    s.trial.stale = stale;
+                    s.edit_action(Action::Check, w, cx);
+                    assert_eq!(s.trial.edits.writes, 1);
+                });
+                w.refresh();
+                w.draw(cx).clear(cx);
+                let is_unknown = matches!(
+                    desk.read(cx).editor,
+                    Some(Editor::Field { problem: Some(Problem::Unknown), .. })
+                );
+                (is_unknown, w.debug_a11y_tree_json().unwrap())
+            })
+        };
+        let (is_unknown, said) = check(Some("Stale"), Fault::None);
+        let told = "Save unconfirmed, and Canopy can't check it right now. \
+            Editing is off until this tree updates. Try Check again later, or look at the issue in";
+        assert!(is_unknown && said.contains(told), "{said}");
+        assert!(!said.contains("Edit access unavailable"));
+        let (is_unknown, said) = check(None, Fault::Unreadable);
+        assert!(is_unknown && said.contains("Save unconfirmed. Check before retrying."), "{said}");
+        let (is_unknown, said) = check(None, Fault::None);
+        assert!(!is_unknown && said.contains("Saved in this trial"), "{said}");
     }
 
     #[gpui_kit::test]

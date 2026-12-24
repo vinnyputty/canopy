@@ -255,6 +255,11 @@ impl Profile {
         self.directory.join("trees-v1")
     }
 
+    /// Holds a folder of unsent text for each account.
+    pub fn drafts(&self) -> PathBuf {
+        self.directory.join("drafts-v1")
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.directory.join("settings-v1.json")
     }

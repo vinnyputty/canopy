@@ -318,14 +318,14 @@ js_binary(
 js_binary(
     name = "account_reader",
     entry_point = "tools/account-reader.mjs",
-    data = [":node_modules", ":sources", "tools/issue-fields.mjs", "tools/jira-tree.mjs"],
+    data = [":node_modules", ":sources", "tools/issue-fields.mjs", "tools/issue-text.mjs", "tools/jira-tree.mjs"],
     visibility = ["//native:__pkg__"],
 )
 
 js_test(
     name = "account_reader_test",
     entry_point = "tools/account-reader.test.mjs",
-    data = [":node_modules", ":sources", "tools/account-reader.mjs", "tools/issue-fields.mjs", "tools/jira-tree.mjs"],
+    data = [":node_modules", ":sources", "tools/account-reader.mjs", "tools/issue-fields.mjs", "tools/issue-text.mjs", "tools/jira-tree.mjs"],
 )
 
 js_binary(
@@ -337,6 +337,7 @@ js_binary(
         "tools/account-reader.mjs",
         "tools/account-reader.test.mjs",
         "tools/issue-fields.mjs",
+        "tools/issue-text.mjs",
         "tools/jira-pilot.mjs",
         "tools/jira-tree.mjs",
         "tools/jira-tree.test.mjs",

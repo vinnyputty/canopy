@@ -385,7 +385,7 @@ impl Desk {
     }
 
     /// Why a check can't run right now.
-    fn unchecked(&self) -> Option<&'static str> {
+    pub(super) fn unchecked(&self) -> Option<&'static str> {
         #[cfg(feature = "pilot")]
         if let Some(reason) = self.held() {
             return Some(reason);

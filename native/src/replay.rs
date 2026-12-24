@@ -12,6 +12,8 @@ mod commands;
 mod desk;
 pub mod desktop;
 #[cfg(feature = "pilot")]
+mod drafts;
+#[cfg(feature = "pilot")]
 mod electron;
 mod fields;
 mod github;
