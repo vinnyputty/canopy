@@ -1,12 +1,12 @@
 //! Reads and saves the description of an issue, and adds comments to it.
 
-use super::{Account, DENIED, DETAILS, EXPIRED, note, reader, request};
+use super::{Account, DENIED, DETAILS, EXPIRED, note, reader, request, unanswered};
 use crate::{
-    drafts::{Draft, Drafts, Kind, Mark, SENT},
-    limits::wait_message,
+    drafts::{Draft, Drafts, Mark, SENT},
     live::Check,
-    model::{Issue, Provider},
+    model::Issue,
     saved_trees::{Permit, Turn},
+    texts::{Kind, TextProblem, is_same},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,26 +24,6 @@ pub(crate) type SaveDescription =
 pub(crate) type SendComment =
     fn(&Account, &Drafts, &Permit, &Issue, &str) -> Result<(), TextProblem>;
 pub(crate) type CheckComment = fn(&Account, &Drafts, &Permit, &Issue) -> Check<Arrival>;
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum TextProblem {
-    /// There is no text, or it has characters that no provider takes.
-    Invalid,
-    TooLong,
-    Denied,
-    /// The description is another one now.
-    Conflict(String),
-    /// The description has formatting now that Canopy can't keep.
-    Formatted,
-    Unavailable,
-    /// The provider said no for a reason of its own.
-    Refused,
-    /// Nothing was sent, and why.
-    Held(&'static str),
-    /// Nothing was saved. The same text may be sent again.
-    Retry,
-    Unknown,
-}
 
 /// What became of a comment after its answer was lost.
 #[derive(Debug, PartialEq)]
@@ -79,39 +59,6 @@ impl Added {
     }
 }
 
-/// How many characters a provider takes in a comment or description, as it counts them.
-pub(crate) fn longest(provider: Provider) -> usize {
-    match provider {
-        Provider::Github => 65_536,
-        Provider::Jira => 32_767,
-    }
-}
-
-pub(crate) fn length(provider: Provider, text: &str) -> usize {
-    match provider {
-        Provider::Github => text.chars().count(),
-        Provider::Jira => text.encode_utf16().count(),
-    }
-}
-
-/// Whether two texts differ at most in how lines end and in blank space at the very end.
-pub(crate) fn is_same(a: &str, b: &str) -> bool {
-    let plain = |text: &str| {
-        let text = text.replace("\r\n", "\n");
-        text.trim_end_matches([' ', '\t', '\r', '\n']).to_owned()
-    };
-    plain(a) == plain(b)
-}
-
-impl TextProblem {
-    fn of(provider: Provider, text: &str) -> Option<Self> {
-        if text.contains('\0') {
-            return Some(Self::Invalid);
-        }
-        (length(provider, text) > longest(provider)).then_some(Self::TooLong)
-    }
-}
-
 impl Account {
     fn may_write(&self, issue: &Issue) -> bool {
         self.may_edit(issue) && self.reaches(issue)
@@ -128,12 +75,6 @@ impl Account {
             message.extend(more);
         }
         message
-    }
-
-    /// Why nothing can be sent now, if the provider asked for a pause.
-    fn paused(&self, now: SystemTime) -> Option<&'static str> {
-        let until = self.limit.until(now)?;
-        Some(wait_message(self.provider_name(), now, until))
     }
 
     pub(crate) fn read_description(&self, issue: &Issue) -> Check<Option<String>> {
@@ -177,7 +118,10 @@ impl Account {
         send: impl FnOnce(&Value) -> Check<Value>,
     ) -> Result<String, TextProblem> {
         if !self.may_write(issue) {
-            return Err(TextProblem::Denied);
+            return Err(match check_only {
+                true => TextProblem::Unchecked(DENIED),
+                false => TextProblem::Denied,
+            });
         }
         if let Some(problem) = TextProblem::of(issue.identity.project.connection.provider, value) {
             return Err(problem);
@@ -206,8 +150,11 @@ impl Account {
         check_only: bool,
         send: impl FnOnce(&Value) -> Check<Value>,
     ) -> Result<Value, TextProblem> {
+        let unchecked = |reason: Option<_>| {
+            reason.map_or(TextProblem::Unknown, TextProblem::Unchecked)
+        };
         let not_sent = |now| match self.paused(now) {
-            _ if check_only => TextProblem::Unknown,
+            reason if check_only => unchecked(reason),
             Some(reason) => TextProblem::Held(reason),
             None => TextProblem::Retry,
         };
@@ -222,6 +169,8 @@ impl Account {
             return Ok(reply["data"].take());
         }
         Err(match reply["error"].as_str() {
+            // Whether an earlier save arrived is still unknown.
+            error if check_only => unchecked(self.paused(now).or(unanswered(error))),
             Some("expired" | "denied") => TextProblem::Denied,
             Some("invalid") => TextProblem::Invalid,
             Some("unavailable") => TextProblem::Unavailable,

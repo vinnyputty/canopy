@@ -16,6 +16,8 @@ pub(crate) enum Area {
     /// The cards that change an issue, and the questions around it.
     #[cfg_attr(not(test), allow(dead_code))]
     Edit,
+    /// The card for a comment or description, where Enter starts a new line.
+    Writing,
     #[cfg_attr(not(feature = "pilot"), allow(dead_code))]
     Accounts,
 }
@@ -131,6 +133,8 @@ commands! {
     ChangeLabels(Issue, [], [], "Change labels…");
     CloseIssue(Issue, [], [], "Close issue");
     ReopenIssue(Issue, [], [], "Reopen issue");
+    AddComment(Issue, [], [], "Add comment…");
+    EditDescription(Issue, [], [], "Edit description…");
     ShowTask(Issue, [NextTasks], ["enter"], "Show in Outline", "Show the selected task in Outline");
 
     SwitchTab(Tabs, [Tree], ["secondary-1", "secondary-2", "secondary-3", "secondary-4", "secondary-5", "secondary-6", "secondary-7", "secondary-8", "secondary-9"], "Switch to a tab by its number");
@@ -151,7 +155,9 @@ commands! {
 
     Leave(Here, [NextTasks, Help], ["escape"], "Back to the tree", "Leave Next tasks or Help");
     MainAnswer(Here, [Edit], ["enter"], "Save", "Save a new title or summary");
-    OtherAnswer(Here, [Edit], ["escape"], "Cancel", "Stop editing");
+    OtherAnswer(Here, [Edit, Writing], ["escape"], "Cancel", "Stop editing");
+    SendText(Here, [Writing], ["secondary-enter"], "Save", "Add the comment or save the description");
+    DiscardDraft(Here, [], [], "Discard draft…");
 
     OpenIssue(Accounts, [Accounts], ["enter"], "Open", "Open the issue typed on Accounts");
     Resume(Accounts, [], [], "Resume workspace");

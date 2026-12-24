@@ -9,7 +9,7 @@ use gpui_kit::component::{
 
 /// The issue's own page at the provider.
 #[cfg(feature = "pilot")]
-pub(super) fn address(site: &str, issue: &Issue) -> Option<String> {
+pub(in super::super) fn address(site: &str, issue: &Issue) -> Option<String> {
     let key = &issue.key;
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./#".contains(c);
     if !key.chars().all(plain) {
@@ -109,7 +109,7 @@ impl Desk {
     }
 
     /// Where the person can go on at the provider. The sample has no such place.
-    fn issue_address(&self, issue: &Issue) -> Option<String> {
+    pub(in super::super) fn issue_address(&self, issue: &Issue) -> Option<String> {
         #[cfg(feature = "pilot")]
         if let Some((account, _)) = self.trial.edits.live() {
             return address(&account.credentials.site, issue);
@@ -144,6 +144,9 @@ impl Desk {
             FieldProblem::Held(reason) => format!("Change was not sent. {reason}"),
             FieldProblem::Retry => "Change was not saved. You can retry.".into(),
             FieldProblem::Unknown => unconfirmed(pick.provider(), self.unchecked()),
+            FieldProblem::Unchecked(reason) => {
+                unconfirmed(pick.provider(), self.unchecked().or(Some(reason)))
+            }
         })
     }
 

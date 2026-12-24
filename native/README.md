@@ -106,7 +106,7 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 
 The pilot saves your tabs half a second after you change them, and again when you return to Accounts or quit. A change is a search, filter, sort, **Hide done**, fold, a switch between Outline and Graph, or opening, closing or switching a tab. If the app crashes, you lose at most the last moment. Your place in the tree, such as the selected issue and the scroll position, is saved along with the next change.
 
-The pilot keeps issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins, views and imports are saved at once. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot can't save in the background, for example because another program changed the file, it leaves the file alone and tells you when you leave the tree. Then retry, or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+The pilot keeps issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins, views and imports are saved at once. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments and credentials. [Drafts](#drafts-saved-on-this-computer) have their own files. If the pilot can't save in the background, for example because another program changed the file, it leaves the file alone and tells you when you leave the tree. Then retry, or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
 
 This version opens workspace files from earlier versions. An earlier version can't open a file that this one saved. It says that the file is damaged or that a newer version wrote it, leaves it unchanged, and saves no new tabs or views. You can still open issues there, but you can't disconnect an account. Your tabs and views come back when you open this version again.
 
@@ -207,7 +207,7 @@ Trees that you open with a command, such as `bazel run //native:pilot -- github 
 
 After each successful read the pilot saves the tree, so that it's there the next time you open it, even offline. Whatever you change in an issue is in the saved tree right away. **Next tasks** saves the trees it reads too, except one whose links it couldn't read in full.
 
-**What is saved.** Each issue's key, provider ID, title, status, priority, assignee, labels, parent and linked issues, plus the provider's IDs for the status, priority and assignee, the account the tree belongs to and when the tree was read. Descriptions, comments, tokens and unfinished edits are never saved. Until a saved tree updates, the details say that its descriptions and comments aren't saved.
+**What is saved.** Each issue's key, provider ID, title, status, priority, assignee, labels, parent and linked issues, plus the provider's IDs for the status, priority and assignee, the account the tree belongs to and when the tree was read. Descriptions, comments, tokens and unfinished edits are never saved with a tree. Comments and descriptions that you were writing are saved as [drafts](#drafts-saved-on-this-computer). Until a saved tree updates, the details say that its descriptions and comments aren't saved.
 
 **Where.** In a `trees-v1` folder beside the workspace file: `~/Library/Application Support/Canopy Native/trees-v1` on macOS and `$XDG_STATE_HOME/canopy-native/trees-v1` on Linux (default `~/.local/state/canopy-native/trees-v1`). A [separate profile](#use-a-separate-profile) keeps its own. The files are plain text that only your user account can read. They aren't encrypted.
 
@@ -216,6 +216,18 @@ After each successful read the pilot saves the tree, so that it's there the next
 **How to remove it.** **Disconnect** deletes that account's trees. If it can't, Accounts names the folder to delete. If the trees are gone but the account couldn't be removed, Accounts says that too. The account still works and its trees are saved again when you open them. You can also quit the pilot and delete `trees-v1` yourself. The pilot reads the trees again and saves them the next time you open them.
 
 **Use for this session** and trees that you open with a command save nothing.
+
+### Drafts saved on this computer
+
+The pilot saves a comment or description half a second after you pause, and when you close it or quit. That way it's still there after a restart or a crash. An empty comment or an unchanged description leaves no draft.
+
+**What is saved.** What you typed, the description you started from, the issue's key and provider ID, and the account. Once you add a comment, its draft also has the time and the IDs of your newest comments there, until it's certain that the comment arrived. That lets **Check** find it without adding it twice.
+
+**Where.** In a `drafts-v1` folder beside the workspace file: `~/Library/Application Support/Canopy Native/drafts-v1` on macOS and `$XDG_STATE_HOME/canopy-native/drafts-v1` on Linux (default `~/.local/state/canopy-native/drafts-v1`). A [separate profile](#use-a-separate-profile) keeps its own. The files are plain text that only your user account can read. They aren't encrypted.
+
+**How to remove one.** Continue the comment or description and choose **Discard draft**. Sending it removes the draft too. **Disconnect** deletes all drafts of that account, and says so first if there are any.
+
+If a draft can't be saved, the card says so at once, and closing it or quitting asks first. If the file is damaged, the card names it and leaves it alone until you choose **Discard draft**. A draft from a newer version of Canopy stays until you open it in that version.
 
 ### Open the pilot from a terminal
 
@@ -261,18 +273,22 @@ Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl+Q on 
 | ------------------------------- | --------------------------------------------------------------------------------- |
 | `Save changes before quitting?` | **Keep editing**, **Discard and quit**, **Save and quit**                         |
 | `Quit without this change?`     | **Keep editing**, **Discard and quit**                                            |
+| `Quit without your draft?`      | **Keep editing**, **Discard and quit**                                            |
 | `Finishing a save`              | **Keep open**, or wait and the pilot quits on its own                             |
 | `Your tabs aren't saved`        | **Keep open**, **Quit without saving**, and **Try again** if that could help      |
 | `Quitting`                      | None. The pilot is saving issue trees on this computer and quits within 3 seconds |
 
 `Quit without this change?` appears when a change can't be saved right now, or when an earlier save couldn't be confirmed. Choose **Keep editing**, then **Check**, to see what the provider has.
 
+A comment or description is saved as a [draft](#drafts-saved-on-this-computer), so quitting doesn't ask about it. `Quit without your draft?` appears only when this computer couldn't save it.
+
 `Your tabs aren't saved` gives the reason, which stays on screen if you keep the pilot open. **Try again** is missing when the workspace file changed after the pilot read it, because the pilot won't overwrite those changes. You can quit without saving, or keep the pilot open and note which issues you had open.
 
-Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished change to an issue without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. An account that you were still connecting is not saved, however you quit. When something is lost or unconfirmed, it says so in the terminal:
+Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and the draft of a comment or description. It drops any other unfinished change to an issue without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. An account that you were still connecting is not saved, however you quit. When something is lost or unconfirmed, it says so in the terminal:
 
 ```text
 Canopy Pilot was told to quit. Your unsaved change to an issue was lost.
+Canopy Pilot was told to quit. Your draft couldn't be saved on this computer and was lost.
 Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.
 Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.
 Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.
@@ -392,7 +408,27 @@ The list first reads what the issue has now, and your change starts from that. I
 
 GitHub adds the new assignee first and then removes the old one. If only the first part works, the pilot says `NEW was added, but OLD is still assigned. Remove OLD on GitHub.` with both names.
 
-If access is denied, use **Reconnect** with a token that can edit the issue. If the provider value changed, the pilot shows the current value. It keeps a title, summary or labels you were working on, and loads the other lists again. **Check** reads the issue again after an uncertain save. **Retry** submits again after checking the original value. See [editing and recovery](editing.md) for the limits of conflict detection.
+### Write a comment or change a description
+
+The details of an issue also have **Add comment** and **Edit description**. Both are in Commands too. If editing is still off, the pilot asks first.
+
+- Enter starts a new line. ⌘Enter (Ctrl+Enter on Linux) adds the comment or saves the description. Tab moves to the buttons.
+- GitHub shows your text as Markdown. For Jira, write plain text. A blank line starts a new paragraph. Everyone who can see the issue in Jira will see the comment.
+- Escape or **Close** closes the card and keeps your [draft](#drafts-saved-on-this-computer). The details then say **Continue comment** or **Continue description**. **Discard draft** deletes it after a question.
+- You can write while you're offline or signed out. Sending waits until you're back, and you choose when. A description has to be read first, so you can start one only with a connection.
+- The number of characters left appears when you're close to the most that GitHub or Jira takes.
+
+If a Jira description has formatting that Canopy can't keep, such as a list or bold text, the pilot says so and links to the issue. Edit it in Jira.
+
+If someone else changed the description while you were writing, nothing is sent. You see their text beside yours, or above it in a narrow window. **Use my draft anyway** replaces the text you see. If it changes once more before that, you see the new one first.
+
+If the pilot can't tell whether a comment arrived, your text is locked and **Check** looks for it. That still works after a restart. The pilot never adds the comment again by itself. A check can take a minute to be sure that a comment wasn't added. Until then it stays unconfirmed. After that you can change the text and add it.
+
+A new Jira comment shows its time after the next update.
+
+### If a change doesn't go through
+
+If access is denied, use **Reconnect** with a token that can edit the issue. If the provider value changed, the pilot shows the current value. It keeps a title, summary or labels you were working on, and loads the other lists again. **Check** reads the issue again after an uncertain save. If it can't, it says why. **Retry** submits again after checking the original value. See [editing and recovery](editing.md) for the limits of conflict detection.
 
 ## Open a live tree
 
@@ -487,7 +523,8 @@ Like [Electron’s Jira reader](../docs/jira.md), the trial follows parent relat
 2. Choose **Enable trial edits** or press E. **Cancel** leaves the trial read-only. **Enable** allows edits until you disconnect.
 3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change and removes spaces at the start and end. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value. Open the details and choose **Change** to try [the other fields](#edit-a-live-issue).
 4. Escape or **Cancel** closes the field if saving would change nothing, such as when you only added spaces at the start or end. Otherwise, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
-5. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
+5. Choose **Add comment** or **Edit description** in the details, or in Commands. [Writing](#write-a-comment-or-change-a-description) works as in a live issue, but drafts stay in memory and go when you disconnect or quit.
+6. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
 
 The local sample, linked rows and incomplete or stale trees have no edit control. Refresh a stale trial or reconnect after access expires. The [editing and authoring decisions](editing.md) cover simulated errors, safe retries and work that stays on the provider website.
 
@@ -560,6 +597,7 @@ On Linux, shortcuts use Ctrl where macOS uses ⌘. **Help** (H) lists the ones f
 | Leave Next tasks or Help                                    | Esc                  | Esc                           |
 | Save a new title or summary                                 | Enter                | Enter                         |
 | Stop editing                                                | Esc                  | Esc                           |
+| Add the comment or save the description                     | ⌘Enter               | Ctrl+Enter                    |
 | Open the issue typed on Accounts                            | Enter                | Enter                         |
 | Cancel, or go back to Accounts                              | Esc                  | Esc                           |
 | Open or close Commands                                      | ⌘K                   | Ctrl+K                        |

@@ -55,13 +55,9 @@ pub(crate) struct Edits {
     pub(crate) title: EditTitle,
     pub(crate) list: fields::ListChoices,
     pub(crate) field: fields::SaveField,
-    #[expect(dead_code)]
     pub(crate) description: text::ReadDescription,
-    #[expect(dead_code)]
     pub(crate) save_description: text::SaveDescription,
-    #[expect(dead_code)]
     pub(crate) comment: text::SendComment,
-    #[expect(dead_code)]
     pub(crate) check_comment: text::CheckComment,
 }
 
@@ -161,6 +157,18 @@ fn request(
         Some("offline") => OFFLINE,
         Some("unavailable") => UNAVAILABLE,
         _ => DETAILS,
+    })
+}
+
+/// Why a check couldn't say anything, if the reader said so.
+fn unanswered(error: Option<&str>) -> Option<&'static str> {
+    Some(match error? {
+        "expired" => EXPIRED,
+        "denied" => DENIED,
+        "gone" => GONE,
+        "offline" => OFFLINE,
+        "limited" => LIMITED,
+        _ => return None,
     })
 }
 
@@ -301,6 +309,12 @@ impl Account {
             && issue.identity.project.connection.account == format!("{}:{}", c.scope(), self.id)
     }
 
+    /// Why nothing can be sent now, if the provider asked for a pause.
+    fn paused(&self, now: SystemTime) -> Option<&'static str> {
+        let until = self.limit.until(now)?;
+        Some(wait_message(self.provider_name(), now, until))
+    }
+
     /// Whether the issue is in one of the selected repositories, or on the Jira site.
     fn reaches(&self, issue: &crate::model::Issue) -> bool {
         let c = &self.credentials;
@@ -325,8 +339,13 @@ impl Account {
         send: impl FnOnce(Value) -> Check<Value>,
     ) -> Result<(), Problem> {
         let c = &self.credentials;
+        let unchecked = |reason: Option<_>| reason.map_or(Problem::Unknown, Problem::Unchecked);
+        let denied = || match check_only {
+            true => Problem::Unchecked(DENIED),
+            false => Problem::Denied,
+        };
         if !self.may_edit(issue) {
-            return Err(Problem::Denied);
+            return Err(denied());
         }
         if value.trim().is_empty()
             || value.contains(char::is_control)
@@ -335,21 +354,24 @@ impl Account {
             return Err(Problem::Invalid);
         }
         if !self.reaches(issue) {
-            return Err(Problem::Denied);
+            return Err(denied());
         }
         let sent = SystemTime::now();
-        if let Some(until) = self.limit.until(sent) {
+        if let Some(reason) = self.paused(sent) {
             return Err(if check_only {
-                Problem::Unknown
+                Problem::Unchecked(reason)
             } else {
-                Problem::Held(wait_message(self.provider_name(), sent, until))
+                Problem::Held(reason)
             });
         }
         let reply=send(json!({"action":"title","account":c,"key":issue.key,"id":issue.identity.native_id,"original":original,"value":value,"checkOnly":check_only})).map_err(|_|Problem::Unknown)?;
-        note(&self.limit, sent, SystemTime::now(), &reply);
+        let now = SystemTime::now();
+        note(&self.limit, sent, now, &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
-                Some("expired" | "denied") if !check_only => Problem::Denied,
+                // Whether an earlier save arrived is still unknown.
+                error if check_only => unchecked(self.paused(now).or(unanswered(error))),
+                Some("expired" | "denied") => Problem::Denied,
                 Some("invalid") => Problem::Invalid,
                 _ => Problem::Unknown,
             });

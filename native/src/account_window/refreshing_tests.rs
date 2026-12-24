@@ -1001,6 +1001,11 @@ fn an_unconfirmed_save_stays_unconfirmed_while_offline(cx: &mut TestAppContext) 
     ONLINE.set(true);
     app.pass(1);
     assert!(app.shown().contains("Save unconfirmed. Check before retrying."));
+    REPLY.set(|| Err(Problem::Unchecked(EXPIRED)));
+    app.v.simulate_keystrokes("enter");
+    let shown = app.shown();
+    assert!(shown.contains(&format!("Canopy can't check it right now. {EXPIRED}")), "{shown}");
+    assert_eq!(WRITTEN.take(), ["Half typed"]);
     REPLY.set(|| Ok(()));
     app.v.simulate_keystrokes("enter");
     app.v.run_until_parked();
@@ -1287,6 +1292,24 @@ fn disconnecting_removes_drafts_once_the_account_is_gone(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn the_question_before_disconnecting_mentions_drafts(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.desk(|desk, w, cx| desk.start_comment(w, cx));
+    app.shown();
+    app.v.simulate_input("Hello");
+    app.press("escape");
+    app.go_back();
+    let drafts = "drafts of comments and descriptions in this account will be deleted.";
+    app.act(Action::Remove(0));
+    assert!(app.drawn().contains(&format!("Any {drafts}")));
+    assert!(app.shown().contains(&format!("Your {drafts}")));
+    app.act(Action::Cancel);
+    app.act(Action::Remove(1));
+    assert!(app.drawn().contains(&format!("Any {drafts}")));
+    assert!(!app.shown().contains(drafts));
+}
+
+#[gpui_kit::test]
 fn disconnecting_removes_saved_trees(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.go_back();
@@ -1490,7 +1513,7 @@ fn a_late_answer_for_next_tasks_does_not_undo_a_saved_title(cx: &mut TestAppCont
     let mut app = App::with_tree(cx);
     app.go_back();
     let (view, v, left) = (app.view.clone(), app.v.clone(), Rc::new(Cell::new(false)));
-    let seen = left.clone();
+    let (seen, drafts) = (left.clone(), app.update(|s, _, _| s.drafts.clone()));
     // The person leaves Next tasks and saves a title before the first answer arrives.
     answer(move |_, root, _| {
         if root == "TEAM-10" && !left.replace(true) {
@@ -1503,7 +1526,7 @@ fn a_late_answer_for_next_tasks_does_not_undo_a_saved_title(cx: &mut TestAppCont
             v.update(|w, cx| {
                 desk.update(cx, |desk, cx| {
                     let edits = Edits { title: |_, _, _, _, _| Ok(()), ..Edits::LIVE };
-                    desk.allow_live_edits(account("alpha"), edits);
+                    desk.allow_live_edits(account("alpha"), edits, drafts.clone(), cx);
                     desk.type_title("Half typed", w, cx);
                     desk.save_draft(w, cx);
                 })

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     accounts::{GONE, LIMITED, OFFLINE, UNAVAILABLE, tests as shared},
     drafts::DISCONNECTED,
-    model::{Connection, Project},
+    model::{Connection, Project, Provider},
     profile::tests::Home,
 };
 
@@ -360,12 +360,13 @@ fn descriptions_are_asked_for_and_checked() {
 #[test]
 fn a_failed_description_says_whether_anything_was_sent() {
     for (reason, saving, checking) in [
-        ("denied", TextProblem::Denied, TextProblem::Denied),
-        ("expired", TextProblem::Denied, TextProblem::Denied),
-        ("unavailable", TextProblem::Unavailable, TextProblem::Unavailable),
-        ("refused", TextProblem::Refused, TextProblem::Refused),
-        ("offline", TextProblem::Retry, TextProblem::Unknown),
-        ("limited", TextProblem::Retry, TextProblem::Unknown),
+        ("denied", TextProblem::Denied, TextProblem::Unchecked(DENIED)),
+        ("expired", TextProblem::Denied, TextProblem::Unchecked(EXPIRED)),
+        ("unavailable", TextProblem::Unavailable, TextProblem::Unknown),
+        ("refused", TextProblem::Refused, TextProblem::Unknown),
+        ("offline", TextProblem::Retry, TextProblem::Unchecked(OFFLINE)),
+        ("limited", TextProblem::Retry, TextProblem::Unchecked(LIMITED)),
+        ("gone", TextProblem::Unknown, TextProblem::Unchecked(GONE)),
         ("unknown", TextProblem::Unknown, TextProblem::Unknown),
         ("something new", TextProblem::Unknown, TextProblem::Unknown),
     ] {
@@ -390,7 +391,9 @@ fn a_provider_pause_holds_text() {
     assert_eq!(send, Err(TextProblem::Held(told)));
     assert_eq!(account.check_comment_with(drafts, permit, issue, nothing), Err(told));
     assert_eq!(account.read_description_with(issue, nothing), Err(LIMITED));
-    for (check_only, problem) in [(false, TextProblem::Held(told)), (true, TextProblem::Unknown)] {
+    for (check_only, problem) in
+        [(false, TextProblem::Held(told)), (true, TextProblem::Unchecked(told))]
+    {
         let save = account.save_description_with(issue, "Old", "New", check_only, nothing);
         assert_eq!(save, Err(problem));
     }

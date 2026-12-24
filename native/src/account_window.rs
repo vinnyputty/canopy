@@ -130,6 +130,9 @@ pub struct Accounts {
     store: workspace::Store,
     trees: SavedTrees,
     drafts: Drafts,
+    /// Whether the account that may be disconnected has drafts, once that is known.
+    has_drafts: Option<bool>,
+    counting: Task<()>,
     saves: refreshing::Saves,
     refreshing: Option<refreshing::Refreshing>,
     /// Saved tabs whose trees could not be shown yet.
@@ -224,6 +227,8 @@ impl Accounts {
             saves: refreshing::Saves::new(&trees, cx),
             trees,
             drafts: Drafts::new(&profile),
+            has_drafts: None,
+            counting: Task::ready(()),
             refreshing: None,
             profile,
             missing: vec![],
@@ -507,6 +512,19 @@ impl Accounts {
             },
         );
     }
+    /// Finds out whether disconnecting would delete drafts. The question doesn't wait for that.
+    fn look_for_drafts(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.has_drafts = None;
+        let (drafts, account) = (self.drafts.clone(), self.book.entries[i].clone());
+        let look = cx.background_spawn(async move { drafts.has_any(&account) });
+        self.counting = cx.spawn(async move |this, cx| {
+            let found = look.await;
+            let _ = this.update(cx, |s, cx| {
+                s.has_drafts = Some(found);
+                cx.notify();
+            });
+        });
+    }
     fn act(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use self::Action::*;
         if let Leave(choice) = action {
@@ -582,6 +600,7 @@ impl Accounts {
             Remove(i) => {
                 self.tree = None;
                 self.screen = Screen::Confirm(i);
+                self.look_for_drafts(i, cx);
                 self.focus.focus(w, cx)
             }
             Confirm(i) if self.screen == Screen::Confirm(i) => {
@@ -689,6 +708,8 @@ const STORE: &str = if cfg!(target_os = "linux") {
 };
 
 const DISCONNECT: &str = "This removes the pilot connection, saved tabs and views, pinned and recent roots, and the issue trees saved on this computer. The provider token stays valid.";
+const DRAFTS_TOO: &str = "Your drafts of comments and descriptions in this account will be deleted.";
+const ANY_DRAFTS_TOO: &str = "Any drafts of comments and descriptions in this account will be deleted.";
 
 fn row() -> Div {
     div().flex().items_center().gap(u(9.)).flex_wrap()
@@ -1010,8 +1031,13 @@ impl Render for Accounts {
                     .child(button("retry","Reload accounts",Retry,cx)).child(button("cancel","Cancel",Cancel,cx)));
                 }
                 Screen::Confirm(i) => {
+                    let scope = match self.has_drafts {
+                        Some(false) => DISCONNECT.to_owned(),
+                        Some(true) => format!("{DISCONNECT} {DRAFTS_TOO}"),
+                        None => format!("{DISCONNECT} {ANY_DRAFTS_TOO}"),
+                    };
                     content=content.child(label(l, account_label(&self.book.entries[i])))
-                  .child(label(l, DISCONNECT).id("disconnect-scope").role(Role::Label).aria_label(DISCONNECT))
+                  .child(label(l, scope.clone()).id("disconnect-scope").role(Role::Label).aria_label(scope))
                   .child(row().child(button("confirm","Disconnect",Confirm(i),cx)).child(button("cancel","Cancel",Cancel,cx)));
                 }
                 Screen::Form { jira, replace } => {

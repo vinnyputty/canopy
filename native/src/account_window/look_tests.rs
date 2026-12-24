@@ -2,7 +2,7 @@
 
 use super::{
     Action, Screen,
-    harness::{ANSWER, App, LIST, ONLINE, SAVED},
+    harness::{ANSWER, App, COMMENTED, DESCRIBED, DESCRIPTION, LIST, ONLINE, SAVED},
     importing,
     leaving::Leaving,
 };
@@ -13,9 +13,10 @@ use crate::{
     model::{Facet, Person},
     painted::{self, Frame, SMALLEST, USUAL, contrast, frame, over},
     settings::{self, Palette, TextSize, Theme},
+    texts::TextProblem,
 };
 use gpui_kit::{
-    AppContext, Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, Size, VisualTestContext, WindowAppearance, base::Root, point, px,
+    AppContext, Bounds, ClipboardItem, Modifiers, Pixels, ScrollDelta, ScrollEvent, Size, VisualTestContext, WindowAppearance, base::Root, point, px,
 };
 use serde_json::{Value, json};
 
@@ -349,6 +350,120 @@ fn field_tour(see: impl Fn(&mut App, &str)) {
     });
 }
 
+const NOTE: &str = "The lanterns arrived this morning.\n\nTwo are cracked, so I asked the supplier to replace them before Friday. The rest are on pier 4.";
+
+/// Shows the cards for comments and descriptions to `see`, by name.
+fn writing_tour(see: impl Fn(&mut App, &str)) {
+    painted::run(|cx| {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let mut app = App::new(cx);
+        answer(|_| Ok(()));
+        DESCRIPTION.set(|| Ok(Some(NOTE.into())));
+        app.act(Action::Resume);
+        app.shown();
+        app.allow_edits();
+        app.press("r home down enter");
+        if !app.shown().contains("Add comment") {
+            app.press("enter");
+        }
+        see(&mut app, "writing-buttons");
+        let wait = |app: &mut App| {
+            app.v.executor().advance_clock(std::time::Duration::from_secs(1));
+            app.shown()
+        };
+        choose(&mut app, "add comment");
+        see(&mut app, "writing-permission");
+        app.press("enter");
+        see(&mut app, "writing-empty");
+        app.press("secondary-enter");
+        see(&mut app, "writing-nothing");
+        app.v.simulate_input(NOTE);
+        assert!(wait(&mut app).contains("Draft saved on this computer."));
+        see(&mut app, "writing-comment");
+        app.press("escape");
+        assert!(app.shown().contains("Continue comment"));
+        see(&mut app, "writing-kept");
+        choose(&mut app, "continue comment");
+        COMMENTED.set(Box::new(|text| {
+            Err(match text {
+                Some(_) => TextProblem::Unknown,
+                None => TextProblem::Unchecked(OFFLINE),
+            })
+        }));
+        app.press("secondary-enter");
+        assert!(app.shown().contains("may have been added already"));
+        see(&mut app, "writing-unknown");
+        app.press("enter");
+        see(&mut app, "writing-unchecked");
+        choose(&mut app, "discard draft");
+        assert!(app.shown().contains("Discard this draft?"));
+        see(&mut app, "writing-unknown-discard");
+        app.press("enter");
+
+        choose(&mut app, "add comment");
+        let text = format!("{LONG} ").repeat(400);
+        app.v.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+        app.press("secondary-v");
+        assert!(wait(&mut app).contains("too long"));
+        see(&mut app, "writing-long");
+        app.press("escape");
+
+        choose(&mut app, "edit description");
+        assert!(app.shown().contains("The rest are on pier 4."));
+        see(&mut app, "writing-description");
+        app.press("secondary-a");
+        app.v.simulate_input("All lanterns are here.");
+        for (problem, name) in [
+            ((|| TextProblem::Retry) as fn() -> _, "writing-retry"),
+            (|| TextProblem::Refused, "writing-refused"),
+            (|| TextProblem::Held(OFFLINE), "writing-held"),
+            (|| TextProblem::Conflict(NOTE.repeat(12)), "writing-conflict"),
+        ] {
+            DESCRIBED.set(Box::new(move |_, _, _| Err(problem())));
+            app.press("secondary-enter");
+            see(&mut app, name);
+        }
+        app.press("escape");
+        DESCRIPTION.set(|| Ok(None));
+        let folder = app.profile.drafts().read_dir().unwrap().next().unwrap().unwrap().path();
+        let drafts = folder.read_dir().unwrap().map(|file| file.unwrap().path());
+        let drafts: Vec<_> = drafts.collect();
+        for draft in &drafts {
+            std::fs::write(draft, "{").unwrap();
+        }
+        choose(&mut app, "continue description");
+        assert!(app.shown().contains("left it alone"));
+        see(&mut app, "writing-damaged");
+        app.press("escape");
+        for draft in drafts {
+            std::fs::remove_file(draft).unwrap();
+        }
+        choose(&mut app, "description");
+        assert!(app.shown().contains("formatting that Canopy can't keep"));
+        see(&mut app, "writing-formatted");
+        app.press("escape");
+        DESCRIPTION.set(|| Err(OFFLINE));
+        choose(&mut app, "description");
+        see(&mut app, "writing-unread");
+        app.press("escape");
+        choose(&mut app, "comment");
+        use std::os::unix::fs::PermissionsExt;
+        let allow = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        allow(0o500);
+        app.v.simulate_input(NOTE);
+        wait(&mut app);
+        see(&mut app, "writing-unkept");
+        app.press("escape");
+        see(&mut app, "writing-unkept-discard");
+        assert!(!app.v.simulate_close());
+        assert!(app.shown().contains("Quit without your draft?"));
+        see(&mut app, "writing-unkept-quit");
+        allow(0o700);
+    });
+}
+
 /// Opens the card that changes the title of the issue with the long names.
 fn edit(app: &mut App) {
     app.press("home down e enter e");
@@ -434,6 +549,11 @@ fn an_import_stands_out_in_every_theme() {
 #[test]
 fn changing_a_field_stands_out_in_every_theme() {
     stands_out(|see| field_tour(see));
+}
+
+#[test]
+fn writing_stands_out_in_every_theme() {
+    stands_out(|see| writing_tour(see));
 }
 
 fn stands_out(tour: fn(See)) {
@@ -545,6 +665,11 @@ fn no_letter_of_an_import_is_cut_or_covered_in_any_size() {
 #[test]
 fn no_letter_of_a_changed_field_is_cut_or_covered_in_any_size() {
     fits(|see| field_tour(see));
+}
+
+#[test]
+fn no_letter_of_a_text_is_cut_or_covered_in_any_size() {
+    fits(|see| writing_tour(see));
 }
 
 fn fits(tour: fn(See)) {
@@ -722,8 +847,8 @@ fn page_keys_show_every_line_of_a_description() {
     });
 }
 
-/// Saves pictures of every screen in the folder `CANOPY_PICTURES` names, or of an import or
-/// a changed field if `CANOPY_TOUR` is `import` or `fields`.
+/// Saves pictures of every screen in the folder `CANOPY_PICTURES` names, or of an import, a
+/// changed field or a text if `CANOPY_TOUR` is `import`, `fields` or `writing`.
 #[test]
 #[ignore = "Saves pictures for people to look at"]
 fn pictures() {
@@ -751,6 +876,7 @@ fn pictures() {
     match std::env::var("CANOPY_TOUR").as_deref() {
         Ok("import") => import_tour(see),
         Ok("fields") => field_tour(see),
+        Ok("writing") => writing_tour(see),
         _ => tour(see),
     }
 }

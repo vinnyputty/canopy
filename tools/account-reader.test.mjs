@@ -2424,7 +2424,10 @@ test('only a Jira description that loses nothing can be edited', async () => {
     doc(paragraph({ type: 'somethingNew' })),
     doc(paragraph(paragraph(words('a')))),
     doc(words('a')),
-    doc({ ...paragraph(words('a')), attrs: { localId: 'x' } }),
+    doc({ ...paragraph(words('a')), attrs: { localId: 'x', other: 'y' } }),
+    doc({ ...paragraph(words('a')), attrs: { other: 'y' } }),
+    doc({ type: 'rule', attrs: { localId: 'x' } }),
+    { ...doc(paragraph(words('a'))), attrs: { localId: 'x' } },
     doc({ ...paragraph(words('a')), marks: [{ type: 'alignment' }] }),
     { ...doc(paragraph(words('a'))), version: 2 },
     paragraph(words('a')),
@@ -2462,6 +2465,25 @@ test('only a Jira description that loses nothing can be edited', async () => {
     const { data } = await fake.ask('description');
     assert.deepEqual(data, { text }, JSON.stringify(description));
   }
+});
+
+test('the IDs that Jira gives to text by itself are left out when it is saved', async () => {
+  const attrs = { localId: 'x' };
+  const fake = fakeThread(false);
+  fake.description = doc(
+    { ...paragraph(words('a', { attrs }), { ...lineBreak, attrs }), attrs },
+    paragraph(words('b')),
+  );
+  fake.description.content[0].content.push(words('c'));
+  const { data } = await fake.ask('description');
+  assert.deepEqual(data, { text: 'a\nc\n\nb' });
+  const asked = { original: 'a\nc\n\nb', value: 'a\nd', checkOnly: false };
+  const saved = await fake.ask('save-description', asked);
+  assert.deepEqual(saved.data, { text: 'a\nd' });
+  const text = doc(paragraph(words('a'), lineBreak, words('d')));
+  assert.deepEqual(fake.writes, [
+    ['PUT', '', { fields: { description: text } }],
+  ]);
 });
 
 test('Jira text keeps its lines and paragraphs, and none clears it', async () => {

@@ -45,6 +45,7 @@ mod saved_trees;
 mod settings;
 #[cfg(feature = "pilot")]
 mod system;
+mod texts;
 #[cfg(all(target_os = "linux", feature = "pilot"))]
 mod x11;
 

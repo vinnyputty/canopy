@@ -160,6 +160,14 @@ These checks use fake accounts, a fake clock and disposable folders. They cover 
 - [ ] Turn Wi-Fi off and on with a live tree open. Check the messages and that the tree updates when the network returns.
 - [ ] With VoiceOver on, check that an update with no changes says nothing.
 
+### Comments, descriptions and drafts
+
+These checks use fake accounts and disposable folders. They cover each refusal and failure in [Saving and recovery](editing.md#saving-and-recovery), one send per choice, drafts after closing, quitting, a stop signal and a restart, damaged and newer draft files, a disk that refuses or never answers, and the question before **Disconnect**. Pictures of each card were checked at 1000 × 650 and 640 × 380, in light and dark, and with large text.
+
+- [ ] On a throwaway issue at each provider, add a comment and change a description. Check both on the website.
+- [ ] Turn Wi-Fi off right after adding a comment. Check it once you're back online, and make sure the issue has it once.
+- [ ] Write with an input method, such as Japanese or Chinese, and with VoiceOver on.
+
 ### Live account persistence
 
 On December 20, 2026, we opened `bazel run //native:pilot` with an empty account list on macOS arm64. We connected GitHub with a fine-grained token and Jira Cloud with a scoped token. Canopy #159 and the Jira pilot root each opened and refreshed with 10 visible rows. We removed the temporary credential files and quit.
@@ -181,7 +189,7 @@ Disconnecting GitHub on build 2 left Jira listed. After disconnecting Jira, we r
 | Reading and navigation                                   | Outline, keyboard selection, inline descriptions, one level of links, root tabs, Back and Forward, search and status filtering                                                 | Keep Graph optional. Its readability on busy roots needs a separate review.                                                                                             |
 | [Workspace and triage](workspace.md)                     | Saved tabs, named filters, cross-account Next tasks, blocker evidence, fixed columns, reset, automatic refresh and saved trees                                                 | Inbox, unread tracking and personalization need separate coverage.                                                                                                      |
 | [Connections and reads](README.md#manage-pilot-accounts) | Live trees, descriptions and comments, multiple token accounts, Keychain or Secret Service storage and explicit session connections                                            | Verify live token replacement and release-signed upgrades. OAuth stays in Electron. Automatic refresh needs a check against live request limits.                        |
-| [Writes and authoring](editing.md)                       | Opt-in titles, summaries, status, Jira priority, assignee and labels, conflict and timeout recovery with fake providers                                                        | Verify live saves per provider and permission set. Keep bulk changes, rich authoring, comment creation, drafts and attachments in Electron or the provider website.     |
+| [Writes and authoring](editing.md)                       | Opt-in titles, summaries, status, Jira priority, assignee and labels, plain comments and descriptions with saved drafts, conflict and timeout recovery with fake providers     | Verify live saves per provider and permission set. Keep bulk changes, rich authoring and attachments in Electron or the provider website.                               |
 | [Profiles](README.md#rehearse-profile-recovery)          | Disposable sessions, synthetic backup and rollback checks, and [import from Electron](README.md#import-from-canopy-electron) with undo                                         | Browser sign-ins and views of several roots stay in Electron. Portable version 1 data excludes position, credentials and caches. Saved accounts keep positions locally. |
 | [Desktop and distribution](desktop.md)                   | Separate Canopy Study identity, offline Help and diagnostics preview. In the pilot, one window per profile, `--canopy-open`, saved window position and prompts before quitting | Defer updates, signing and distribution until the platform checks pass.                                                                                                 |
 

@@ -16,6 +16,7 @@ pub(crate) use narrowing::arrangement_summary;
 pub(crate) mod position;
 mod tasks;
 mod trial;
+mod writing;
 use crate::{
     commands::{Area, Command, pressed},
     look::{Look, look, u},
@@ -809,6 +810,9 @@ impl Desk {
             if let Some(priority) = &i.priority {
                 meta = meta.child(text(format!("Priority: {priority}"), l.soft, 12.));
             }
+        }
+        if self.page.selected == n && self.writable() {
+            meta = meta.children(self.writing_buttons(&i, cx));
         }
         if self.trial.is_live() && self.page.destination(n) != Ok(n) {
             meta = meta.child(self.btn("jump", "Follow", DeskAction::Jump(n), l.link, cx));

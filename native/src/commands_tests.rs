@@ -1,13 +1,14 @@
 use super::*;
 use std::collections::BTreeMap;
 
-const AREAS: [Area; 7] = [
+const AREAS: [Area; 8] = [
     Area::Everywhere,
     Area::Tree,
     Area::NextTasks,
     Area::Help,
     Area::Trial,
     Area::Edit,
+    Area::Writing,
     Area::Accounts,
 ];
 

@@ -83,9 +83,24 @@ function paragraphs(document) {
   });
 }
 
+/** A Jira document without the IDs that its editor gives to text by itself. */
+function withoutIds(node) {
+  if (!node || typeof node !== 'object') return node;
+  const { attrs, ...rest } = node;
+  const own =
+    ['paragraph', 'text', 'hardBreak'].includes(node.type) &&
+    attrs &&
+    Object.keys(attrs).join() === 'localId';
+  const plain = own ? rest : { ...node };
+  if (Array.isArray(plain.content))
+    plain.content = plain.content.map(withoutIds);
+  return plain;
+}
+
 /** The text of a Jira description, or null if saving that text would change anything else. */
-export function plainText(document) {
-  if (document === null) return '';
+export function plainText(raw) {
+  if (raw === null) return '';
+  const document = withoutIds(raw);
   if (!plainDocument(document) || document.type !== 'doc') return null;
   try {
     const found = paragraphs(document);

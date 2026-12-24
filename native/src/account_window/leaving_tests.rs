@@ -1,14 +1,15 @@
-use super::{ACCOUNT, CONNECTING, Choice, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, RECONNECTING, SETTLED, UNFINISHED};
+use super::{ACCOUNT, CONNECTING, Choice, DRAFT_LOST, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, RECONNECTING, SETTLED, UNFINISHED};
 use crate::{
     account_window::{
         Action, Screen,
-        harness::{App, REPLY, WRITTEN, account, issue, said},
+        harness::{App, COMMENTED, REPLY, WRITTEN, account, issue, said},
     },
     desk::{edit::Problem, position::Goal},
     handoff::SWITCH,
     palette,
     placement::Placement,
     profile::{Profile, tests::Home},
+    texts::TextProblem,
 };
 use gpui_kit::{TestAppContext, WindowOptions, px, size};
 use std::cell::Cell;
@@ -382,6 +383,38 @@ fn being_told_to_stop_says_what_it_cut_short(cx: &mut TestAppContext) {
     });
     assert!(app.shown().contains("Keychain denied"));
     assert_eq!(cut_short(&mut app), Some(ACCOUNT));
+}
+
+#[gpui_kit::test]
+fn being_told_to_stop_says_that_a_draft_could_not_be_saved(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let cut_short = |app: &mut App| app.update(|s, _, cx| s.cut_short(cx));
+    app.desk(|desk, w, cx| desk.start_comment(w, cx));
+    app.shown();
+    assert_eq!(cut_short(&mut app), None);
+    app.v.simulate_input(DRAFT);
+    assert_eq!(cut_short(&mut app), Some(DRAFT_LOST));
+    // The same while its save hangs.
+    app.desk(|desk, w, cx| desk.flush_draft(w, cx));
+    assert_eq!(cut_short(&mut app), Some(DRAFT_LOST));
+    app.shown();
+    assert_eq!(cut_short(&mut app), None);
+}
+
+#[gpui_kit::test]
+fn an_old_failure_does_not_keep_the_app_open(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    COMMENTED.set(Box::new(|_| Err(TextProblem::Refused)));
+    app.desk(|desk, w, cx| desk.start_comment(w, cx));
+    app.shown();
+    app.v.simulate_input(DRAFT);
+    app.press("secondary-enter");
+    assert!(app.shown().contains("Jira refused this comment."));
+    app.v.simulate_input("!");
+    // The person has seen that, and the draft only has to be saved.
+    assert!(!app.v.simulate_close());
+    app.shown();
+    assert_eq!(leaving(&mut app), Some(Leaving::Approved));
 }
 
 /// Starts connecting an account while a saved tree is stuck, then quits.

@@ -345,7 +345,7 @@ impl Accounts {
                 let message = wait_message(r.account.provider_name(), now, until);
                 tree.update(cx, |t, cx| t.announce(&root, message, cx));
             }
-        } else if r.reading.is_none() && !desk.editing() {
+        } else if r.reading.is_none() && !desk.holds_tree() {
             let automatic = r.online && !r.account.limit.signed_out();
             start = r
                 .asked
@@ -422,7 +422,7 @@ impl Accounts {
         let desk = tree.read(cx);
         // The answer may be older than what the person is typing over or has just saved, or than
         // what a command found.
-        if desk.editing() || r.is_newer(&root, turn) {
+        if desk.holds_tree() || r.is_newer(&root, turn) {
             r.schedule.again(&root, now);
             self.drive(w, cx);
             return;

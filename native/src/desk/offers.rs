@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     commands::{Group, Plan},
     palette::{Contents, Entry, Run},
+    texts::Kind,
 };
 
 const EDITING: &str = "Finish editing first.";
@@ -98,6 +99,8 @@ impl Desk {
             | Command::ChangeLabels
             | Command::CloseIssue
             | Command::ReopenIssue => return self.field_plan(command),
+            Command::AddComment => return self.writing_plan(Kind::Comment),
+            Command::EditDescription => return self.writing_plan(Kind::Description),
             Command::ShowTask => {
                 let tasks = self.tasks.as_ref()?;
                 Plan::to(RevealTask(tasks.ids[tasks.cursor?]))
@@ -123,12 +126,20 @@ impl Desk {
             }
             Command::ConnectTrial if self.trial.confirming() => Plan::to(Connect),
             Command::CancelTrial if self.trial.confirming() => Plan::to(CancelTrial),
-            Command::MainAnswer | Command::OtherAnswer => {
+            Command::MainAnswer | Command::SendText | Command::OtherAnswer => {
                 let (main, other) = self.answers()?;
-                let (name, action) = if command == Command::MainAnswer { main? } else { other };
+                let sends = self.area() == Area::Writing;
+                let (name, action) = match command {
+                    Command::OtherAnswer => other,
+                    _ if (command == Command::SendText) == sends => main?,
+                    _ => return None,
+                };
                 Plan::to(Edit(action))
                     .named(name)
                     .unless(self.trial.edits.is_busy(), SAVING)
+            }
+            Command::DiscardDraft if self.can_discard_draft() => {
+                Plan::to(Edit(edit::Action::Discard))
             }
             #[cfg(feature = "pilot")]
             Command::Pin => Plan::to(Ask(position::Ask::Pin)),
@@ -174,7 +185,9 @@ impl Desk {
     }
 
     fn area(&self) -> Area {
-        if self.editor.is_some() {
+        if matches!(&self.editor, Some(edit::Editor::Write(writing)) if !writing.discard) {
+            Area::Writing
+        } else if self.editor.is_some() {
             Area::Edit
         } else if self.help {
             Area::Help
@@ -205,7 +218,13 @@ impl Desk {
                 continue;
             }
             let Some(plan) = self.plan(command) else { continue };
-            let answer = matches!(command, Command::MainAnswer | Command::OtherAnswer);
+            let answer = matches!(
+                command,
+                Command::MainAnswer
+                    | Command::OtherAnswer
+                    | Command::SendText
+                    | Command::DiscardDraft
+            );
             let shown = matches!(plan.act, Some(DeskAction::Menu(menu)) if self.menu == Some(menu));
             let mut entry = Entry::command(command, &plan, run(Self::choose, command))
                 .shown(shown)

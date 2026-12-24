@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    accounts::{EXPIRED, LIMITED, OFFLINE, tests as shared},
+    accounts::{EXPIRED, GONE, LIMITED, OFFLINE, tests as shared},
     model::{Connection, Person, Project},
 };
 
@@ -182,32 +182,25 @@ fn a_change_is_sent_with_what_the_person_saw_and_judged_by_what_comes_back() {
             ] {
                 assert_eq!(save(malformed), Err(FieldProblem::Unknown));
             }
-            let not_sent = || {
-                if check_only {
-                    FieldProblem::Unknown
-                } else {
-                    FieldProblem::Retry
-                }
-            };
-            let refused = || {
-                if check_only {
-                    FieldProblem::Unknown
-                } else {
-                    FieldProblem::Denied
-                }
-            };
-            for (error, problem) in [
-                ("denied", refused()),
-                ("expired", refused()),
-                ("invalid", FieldProblem::Invalid),
-                ("unavailable", FieldProblem::Unavailable),
-                ("needs-fields", FieldProblem::NeedsFields),
-                ("refused", FieldProblem::Refused),
-                ("limited", not_sent()),
-                ("offline", not_sent()),
-                ("unknown", FieldProblem::Unknown),
-                ("something else", FieldProblem::Unknown),
+            for (error, problem, unchecked) in [
+                ("denied", FieldProblem::Denied, Some(DENIED)),
+                ("expired", FieldProblem::Denied, Some(EXPIRED)),
+                ("invalid", FieldProblem::Invalid, None),
+                ("unavailable", FieldProblem::Unavailable, None),
+                ("needs-fields", FieldProblem::NeedsFields, None),
+                ("refused", FieldProblem::Refused, None),
+                ("limited", FieldProblem::Retry, Some(LIMITED)),
+                ("offline", FieldProblem::Retry, Some(OFFLINE)),
+                ("gone", FieldProblem::Unknown, Some(GONE)),
+                ("unknown", FieldProblem::Unknown, None),
+                ("something else", FieldProblem::Unknown, None),
             ] {
+                // A check that says nothing leaves the save as unknown as it was.
+                let problem = match unchecked {
+                    _ if !check_only => problem,
+                    Some(reason) => FieldProblem::Unchecked(reason),
+                    None => FieldProblem::Unknown,
+                };
                 let account = Account {
                     limit: Default::default(),
                     ..account.clone()
@@ -431,7 +424,7 @@ fn a_provider_pause_holds_lists_and_saves() {
     let paused = json!({"ok": false, "error": "unknown", "pause": {"wait": null}});
     assert_eq!(save(&at, &change, paused), Err(FieldProblem::Unknown));
     let told = "GitHub asked Canopy to slow down. Try again in less than a minute.";
-    let cases = [(false, FieldProblem::Held(told)), (true, FieldProblem::Unknown)];
+    let cases = [(false, FieldProblem::Held(told)), (true, FieldProblem::Unchecked(told))];
     for (check_only, problem) in cases {
         let held = account.save_field_with(issue, &change, check_only, |_| panic!("sent"));
         assert_eq!(held, Err(problem));

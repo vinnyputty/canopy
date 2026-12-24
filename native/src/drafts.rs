@@ -6,11 +6,13 @@ use crate::{
     model::Issue,
     profile::Profile,
     saved_trees::{Permit, Permits, Turn, folder},
+    texts::{Kept, Kind},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
     fs::{self, DirBuilder, File},
     io::{ErrorKind, Read},
     os::unix::fs::DirBuilderExt,
@@ -39,12 +41,6 @@ pub(crate) struct Mark {
     pub(crate) seen: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Kind {
-    Comment,
-    Description,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub(crate) enum Draft {
@@ -67,6 +63,37 @@ impl Draft {
             Self::Description { .. } => Kind::Description,
         }
     }
+}
+
+impl From<Draft> for Kept {
+    fn from(draft: Draft) -> Self {
+        match draft {
+            Draft::Comment { text, sent } => Self {
+                text,
+                base: String::new(),
+                sent: sent.is_some(),
+            },
+            Draft::Description { text, base } => Self { text, base, sent: false },
+        }
+    }
+}
+
+/// Which issues of an account have a draft, even one that can't be read.
+#[derive(Default)]
+pub(crate) struct Listed(BTreeSet<OsString>);
+
+impl Listed {
+    pub(crate) fn has(&self, issue: &Issue, kind: Kind) -> bool {
+        self.0.contains(OsStr::new(&file_name(issue, kind)))
+    }
+}
+
+fn file_name(issue: &Issue, kind: Kind) -> String {
+    let kind = match kind {
+        Kind::Comment => "comment",
+        Kind::Description => "description",
+    };
+    format!("{}-{kind}.json", folder(&issue.identity.native_id))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,7 +137,6 @@ impl Drafts {
     }
 
     /// Session-only accounts get none. This never waits for the disk.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn permit(&self, account: &Account) -> Option<Permit> {
         self.permits.give(account)
     }
@@ -126,7 +152,6 @@ impl Drafts {
 
     /// Saves what was typed by `turn`, unless something newer came first. `base` is the text that a
     /// description started from, and a comment has none.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn put(
         &self,
         permit: &Permit,
@@ -225,12 +250,17 @@ impl Drafts {
         }
     }
 
+    pub(crate) fn list(&self, permit: &Permit) -> Listed {
+        let files = self.files();
+        if !self.permits.allows(permit) {
+            return Listed::default();
+        }
+        files.list(&permit.account)
+    }
+
     /// Whether disconnecting the account would delete any draft.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn has_any(&self, account: &Account) -> bool {
-        let folder = self.files().folder(&account.name());
-        let mut entries = fs::read_dir(folder).into_iter().flatten().flatten();
-        entries.any(|file| file.path().extension().is_some_and(|kind| kind == "json"))
+        !self.files().list(&account.name()).0.is_empty()
     }
 
     /// Deletes the account's drafts. Saves that are still under way won't bring them back.
@@ -255,13 +285,14 @@ impl Files {
         self.profile.drafts().join(folder(account))
     }
 
+    fn list(&self, account: &str) -> Listed {
+        let entries = fs::read_dir(self.folder(account)).into_iter().flatten().flatten();
+        let drafts = entries.filter(|file| file.path().extension().is_some_and(|e| e == "json"));
+        Listed(drafts.map(|file| file.file_name()).collect())
+    }
+
     fn path(&self, account: &str, issue: &Issue, kind: Kind) -> PathBuf {
-        let kind = match kind {
-            Kind::Comment => "comment",
-            Kind::Description => "description",
-        };
-        let issue = folder(&issue.identity.native_id);
-        self.folder(account).join(format!("{issue}-{kind}.json"))
+        self.folder(account).join(file_name(issue, kind))
     }
 
     fn is_newest(&self, path: &Path, turn: Turn) -> bool {

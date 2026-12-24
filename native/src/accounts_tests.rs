@@ -221,11 +221,11 @@ fn title_reply_classification_and_read_only_retry_contract() {
     let account = github("one", "owner", false);
     let issue = title_issue();
     for check_only in [false, true] {
-        let refused = || {
-            Err(if check_only {
-                Problem::Unknown
-            } else {
-                Problem::Denied
+        let or_unchecked = |problem, reason: Option<_>| {
+            Err(match reason {
+                _ if !check_only => problem,
+                Some(reason) => Problem::Unchecked(reason),
+                None => Problem::Unknown,
             })
         };
         for (reply, expected) in [
@@ -236,9 +236,10 @@ fn title_reply_classification_and_read_only_retry_contract() {
                 Err(Problem::Conflict("Other".into())),
             ),
             (json!({"ok":true,"data":null}), Err(Problem::Unknown)),
-            (json!({"ok":false,"error":"denied"}), refused()),
-            (json!({"ok":false,"error":"expired"}), refused()),
-            (json!({"ok":false,"error":"invalid"}), Err(Problem::Invalid)),
+            (json!({"ok":false,"error":"denied"}), or_unchecked(Problem::Denied, Some(DENIED))),
+            (json!({"ok":false,"error":"expired"}), or_unchecked(Problem::Denied, Some(EXPIRED))),
+            (json!({"ok":false,"error":"invalid"}), or_unchecked(Problem::Invalid, None)),
+            (json!({"ok":false,"error":"offline"}), or_unchecked(Problem::Unknown, Some(OFFLINE))),
             (json!({"ok":false,"error":"unknown"}), Err(Problem::Unknown)),
         ] {
             assert_eq!(
@@ -343,7 +344,7 @@ fn a_title_is_not_sent_during_a_pause() {
     assert_eq!(sent, Err(Problem::Unknown));
     assert!(account.limit.until(SystemTime::now()).is_some());
     let told = "GitHub asked Canopy to slow down. Try again in less than a minute.";
-    for (check_only, expected) in [(false, Problem::Held(told)), (true, Problem::Unknown)] {
+    for (check_only, expected) in [(false, Problem::Held(told)), (true, Problem::Unchecked(told))] {
         let refused =
             account.edit_with(&issue, "Old", "New", check_only, |_| panic!("sent during a pause"));
         assert_eq!(refused, Err(expected));
