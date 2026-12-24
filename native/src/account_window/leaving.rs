@@ -10,16 +10,12 @@ actions!(canopy, [Quit]);
 
 /// Offers Quit from the keyboard and, on macOS, the menu.
 pub(crate) fn offer_quit(cx: &mut App) {
-    let key = if cfg!(target_os = "macos") {
-        "cmd-q"
-    } else {
-        "ctrl-q"
-    };
-    cx.bind_keys([KeyBinding::new(key, Quit, None)]);
+    Command::Quit.bind(Quit, cx);
     cx.set_menus([Menu::new("Canopy Pilot").items([
+        MenuItem::action("Commands…", palette::OpenCommands),
         MenuItem::action("Settings…", settings::OpenSettings),
         MenuItem::separator(),
-        MenuItem::action("Quit Canopy Pilot", Quit),
+        MenuItem::action(Command::Quit.name(), Quit),
     ])]);
 }
 
@@ -194,7 +190,7 @@ impl Accounts {
         }
     }
 
-    fn last_save(&mut self, cx: &App) {
+    fn last_save(&mut self, cx: &mut App) {
         if !self.leaves()
             && let Err(e) = self.checkpoint(cx)
         {
@@ -256,6 +252,7 @@ impl Accounts {
             answer_system(false, cx);
         }
         settings::close(w, cx);
+        palette::close(w, cx);
         self.focus.focus(w, cx);
         cx.activate(true);
         w.activate_window();
@@ -288,6 +285,7 @@ impl Accounts {
         }
         self.leaving = Some(Leaving::SavingTrees);
         settings::close(w, cx);
+        palette::close(w, cx);
         self.focus.focus(w, cx);
         cx.notify();
         cx.spawn_in(w, async |this, cx| {

@@ -199,6 +199,12 @@ impl Store {
         bytes.map(|bytes| Record::read(&bytes)).transpose()
     }
 
+    /// Whether an import or an undo is still open. One that can't be read never ends, so it doesn't
+    /// count.
+    pub(super) fn is_changing(&self) -> bool {
+        matches!(self.record(&self.profile.next_import()), Ok(Some(_)))
+    }
+
     /// Finishes or takes back an import or an undo that the app didn't live to finish. If that can't
     /// be done now, the next start tries again.
     pub(super) fn recover_import(&mut self) {
@@ -250,10 +256,7 @@ impl Store {
 
     /// Takes the lock and checks that the file is still the one this copy of the app knows.
     fn hold(&mut self) -> Check<Lock> {
-        if self.carry_over()? {
-            return Err(COPIED);
-        }
-        let lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
+        let lock = self.own()?;
         self.settle_import()?;
         if self.is_newer() {
             return Err(NEWER);

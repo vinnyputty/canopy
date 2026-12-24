@@ -784,7 +784,7 @@ fn opened_before(store: &Store) -> Store {
         profile: store.profile.clone(),
         previous: store.previous.clone(),
         data: store.data.clone(),
-        restyled: false,
+        ..Store::new(&store.profile)
     }
 }
 

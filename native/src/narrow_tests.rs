@@ -549,11 +549,15 @@ fn opening_another_issue_keeps_hide_done_and_the_sort_but_no_filter() {
     assert_eq!(page.tasks(), [1, 2, 4, 6]);
 }
 
+fn offers(page: &Page, facet: Facet) -> Vec<Offer> {
+    let mut all = page.offers().into_iter();
+    all.find(|(of, _)| *of == facet).unwrap().1
+}
+
 #[test]
 fn offers_list_the_tree_and_keep_chosen_values_that_left_it() {
     let names = |page: &Page, facet| -> Vec<(String, bool)> {
-        let offers = page.offers(facet).into_iter();
-        offers.map(|offer| (offer.name, offer.present)).collect()
+        offers(page, facet).into_iter().map(|offer| (offer.name, offer.present)).collect()
     };
     let listed = |names: &[&str]| -> Vec<(String, bool)> {
         names.iter().map(|name| ((*name).into(), true)).collect()
@@ -577,17 +581,18 @@ fn offers_list_the_tree_and_keep_chosen_values_that_left_it() {
         a.filters.toggle(Facet::Assignee, id("sam"));
     });
     // A value chosen by ID takes the place of the one with its name.
-    let offers = page.offers(Facet::Status);
-    assert_eq!((offers[1].name.as_str(), &offers[1].choice), ("Done", &id("3")));
-    assert_eq!((offers[4].name.as_str(), offers[4].present), ("ID 77", false));
+    let status = offers(&page, Facet::Status);
+    assert_eq!((status[1].name.as_str(), &status[1].choice), ("Done", &id("3")));
+    assert_eq!((status[4].name.as_str(), status[4].present), ("ID 77", false));
     let mut next = issues();
     next[2] = issue(3, 2, "Retry uploads");
     next[3] = issue(4, 2, "Resume uploads");
     next[5] = issue(6, 5, "Installer");
     page.refresh_from(&load(&next));
-    let gone: Vec<_> = Facet::ALL
+    let gone: Vec<_> = page
+        .offers()
         .into_iter()
-        .flat_map(|facet| page.offers(facet))
+        .flat_map(|(_, offers)| offers)
         .filter(|offer| !offer.present)
         .map(|offer| offer.name)
         .collect();

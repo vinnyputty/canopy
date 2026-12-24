@@ -5,6 +5,7 @@ pub(crate) mod focus_list;
 #[cfg(feature = "pilot")]
 pub(crate) mod freshness;
 mod help;
+mod offers;
 mod narrowing;
 #[cfg(all(test, feature = "pilot"))]
 mod resize_tests;
@@ -15,6 +16,7 @@ pub(crate) mod position;
 mod tasks;
 mod trial;
 use crate::{
+    commands::{Area, Command, pressed},
     look::{Look, look, u},
     model::*,
     settings,
@@ -35,6 +37,8 @@ enum DeskAction {
     Toggle(Id),
     Fold(Id),
     Jump(Id),
+    /// Goes to an issue in the tab of a root.
+    Show(Id, Id),
     Tab(Id),
     Back,
     Forward,
@@ -49,6 +53,7 @@ enum DeskAction {
     Links,
     Filter(Id),
     ResetFilters,
+    Search,
     Menu(narrowing::Menu),
     HideDone,
     SortBy(crate::model::SortBy),
@@ -70,6 +75,22 @@ struct Snapshot {
     graph: bool,
 }
 
+impl Snapshot {
+    /// The same tab with one of its issues in sight, once `show` made its page show that.
+    fn at(mut self, id: Id, show: fn(&mut Page, Id) -> bool) -> Option<Self> {
+        if !show(&mut self.page, id) {
+            return None;
+        }
+        // Resetting the list discards measured heights, so a pixel-based reveal can miss a distant row.
+        self.top = ListOffset {
+            item_ix: self.page.rows().iter().position(|row| row.id == id)?,
+            offset_in_item: px(0.),
+        };
+        self.body = Point::default();
+        Some(self)
+    }
+}
+
 /// Where `columns` keeps the row of tools. No issue has this ID.
 #[cfg(test)]
 const TOOLS: Id = 0;
@@ -78,6 +99,7 @@ pub struct Desk {
     #[cfg(test)]
     columns: std::rc::Rc<std::cell::RefCell<HashMap<Id, Vec<Bounds<Pixels>>>>>,
     help: bool,
+    help_scroll: ScrollHandle,
     trial: trial::Trial,
     editor: Option<edit::Editor>,
     tasks: Option<tasks::Tasks>,
@@ -171,8 +193,9 @@ impl Desk {
                 view.update(cx, |s: &mut Desk, cx| s.request_close(w, cx))
                     .unwrap_or(true)
             });
+            crate::palette::serve(|s: &mut Desk, _, cx| Some(s.offers(cx)), cx);
         }
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("Find issues or people"));
+        let input = cx.new(|cx| InputState::new(w, cx).placeholder(Command::Search.name()));
         let sub = cx.subscribe_in(&input, w, |s: &mut Self, state, event, w, cx| match event {
             InputEvent::Change => {
                 let mut query = state.read(cx).value().to_string();
@@ -205,6 +228,7 @@ impl Desk {
             #[cfg(test)]
             columns: Default::default(),
             help: false,
+            help_scroll: ScrollHandle::new(),
             trial,
             editor: None,
             tasks: None,
@@ -327,7 +351,10 @@ impl Desk {
                         .ok_or("Issue unavailable")?,
                 )
             }
-            Jump(id) => Some(start(id)?),
+            Show(root, id) if self.trial.is_live() => {
+                Some(self.sight(root, id).ok_or("Issue unavailable")?)
+            }
+            Jump(id) | Show(_, id) => Some(start(id)?),
             Tab(id) if id == self.page.root => None,
             Tab(id) => Some(tab(id)?),
             CloseTab => {
@@ -360,19 +387,18 @@ impl Desk {
                     .filter(|&&id| id != self.page.root)
                     .filter_map(|id| self.saved.get(id).cloned()),
             )
-            .find_map(|mut view| {
+            .find_map(|view| {
                 let id = view.page.formal_id(identity)?;
-                if !view.page.reveal(id) {
-                    return None;
-                }
-                // Resetting the list discards measured heights, so a pixel-based reveal can miss a distant row.
-                view.top = ListOffset {
-                    item_ix: view.page.rows().iter().position(|row| row.id == id)?,
-                    offset_in_item: px(0.),
-                };
-                view.body = Point::default();
-                Some(view)
+                view.at(id, Page::reveal)
             })
+    }
+
+    /// An issue in the tab of one root, which keeps its search and filters.
+    fn sight(&self, root: Id, id: Id) -> Option<Snapshot> {
+        if root == self.page.root {
+            return self.snapshot().at(id, Page::bring_up);
+        }
+        self.saved.get(&root)?.clone().at(id, Page::bring_up)
     }
 
     fn record_navigation(&mut self, action: DeskAction, current: Snapshot, next: &Page) {
@@ -437,6 +463,11 @@ impl Desk {
             }
             #[cfg(feature = "pilot")]
             Ask(ask) => return cx.emit(ask),
+            Search => {
+                self.cancel_follow();
+                self.input.update(cx, |input, cx| input.focus(w, cx));
+                return;
+            }
             _ => {}
         }
         self.menu = None;
@@ -452,6 +483,7 @@ impl Desk {
         }
         if matches!(a, Help) {
             self.help = !self.help;
+            self.help_scroll.set_offset(Point::default());
             self.focus.focus(w, cx);
             cx.notify();
             return;
@@ -475,7 +507,9 @@ impl Desk {
             Help | Tasks | Edit(_) => unreachable!(),
             #[cfg(feature = "pilot")]
             Ask(_) => unreachable!(),
-            Menu(_) | HideDone | SortBy(_) | SortDescending(_) | Filter(_) => unreachable!(),
+            Search | Menu(_) | HideDone | SortBy(_) | SortDescending(_) | Filter(_) => {
+                unreachable!()
+            }
             RevealTask(id) => {
                 if !self.page.reveal_task(id) {
                     return;
@@ -514,10 +548,10 @@ impl Desk {
                 self.page.reconcile();
                 reveal = self.page.selected != previous;
             }
-            Jump(_) | Tab(_) | Back | Forward | CloseTab => match self.navigate(a) {
+            Jump(_) | Show(..) | Tab(_) | Back | Forward | CloseTab => match self.navigate(a) {
                 Ok(offset) => {
                     top = Some(offset);
-                    reveal = matches!(a, Jump(_));
+                    reveal = matches!(a, Jump(_) | Show(..));
                 }
                 Err(message) => {
                     self.notice = Some(message);
@@ -526,7 +560,8 @@ impl Desk {
                 }
             },
         }
-        if opened != self.page.opened && !matches!(a, Tab(_) | Jump(_) | Back | Forward | CloseTab)
+        if opened != self.page.opened
+            && !matches!(a, Tab(_) | Jump(_) | Show(..) | Back | Forward | CloseTab)
         {
             self.scroll_body(Point::default());
         }
@@ -545,6 +580,7 @@ impl Desk {
                     | Forward
                     | CloseTab
                     | Jump(_)
+                    | Show(..)
                     | ResetFilters
                     | RevealTask(_)
                     | Links
@@ -622,6 +658,80 @@ impl Desk {
                 s.do_it(a, w, cx)
             }))
     }
+    fn press(&mut self, key: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let place = if self.trial.confirming() && pressed(key, Area::Trial, cx).is_some() {
+            Area::Trial
+        } else {
+            Area::Tree
+        };
+        let command = pressed(key, place, cx);
+        if !self.focus.is_focused(w) {
+            // This one works while typing in the search field too.
+            if command == Some(Command::ReopenTab) {
+                self.command(Command::ReopenTab, key, w, cx)
+            } else if key.key == "escape" {
+                self.focus.focus(w, cx)
+            }
+            return;
+        }
+        if let Some(command) = command {
+            self.command(command, key, w, cx)
+        }
+    }
+
+    /// Does what the shortcut of `command` does, which for some depends on the `key`.
+    fn command(
+        &mut self,
+        command: Command,
+        key: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use DeskAction::*;
+        let key = key.key.as_str();
+        let n = self.page.selected;
+        let ix = self.rows.iter().position(|row| row.id == n);
+        let folds = |s: &Self| {
+            let narrowed = s.page.is_narrowed();
+            ix.filter(|ix| s.rows[*ix].branch && !narrowed)
+                .map(|_| s.page.folded.contains(&n))
+        };
+        let act = match (command, ix) {
+            (Command::ScrollDetails, _) => {
+                if self.page.opened.is_some() {
+                    self.turn_page(key == "pagedown", w);
+                    cx.notify();
+                }
+                return;
+            }
+            (Command::SwitchTab, _) => {
+                let number: usize = key.parse().unwrap_or(0);
+                self.tabs.get(number.wrapping_sub(1)).map(|id| Tab(*id))
+            }
+            (Command::SelectEnd, Some(_)) => {
+                let end = if key == "home" { 0 } else { self.rows.len() - 1 };
+                Some(Move(self.rows[end].id))
+            }
+            (Command::Select, Some(ix)) => {
+                let next = if key == "up" { ix.checked_sub(1) } else { Some(ix + 1) };
+                next.and_then(|ix| self.rows.get(ix)).map(|row| Move(row.id))
+            }
+            (Command::Fold, Some(_)) if folds(self) == Some(false) => Some(Fold(n)),
+            (Command::Fold, Some(ix)) if ix > 0 => Some(Move(self.rows[ix].parent)),
+            (Command::Unfold, Some(_)) if folds(self) == Some(true) => Some(Fold(n)),
+            (Command::Unfold, Some(ix)) => {
+                let child = self.rows.get(ix + 1).filter(|row| row.parent == n);
+                child.map(|row| Move(row.id))
+            }
+            (Command::OpenDetails, Some(_)) => Some(Toggle(n)),
+            (Command::CloseDetails, _) => Some(Close),
+            _ => self.plan(command).and_then(|plan| plan.act),
+        };
+        if let Some(act) = act {
+            self.do_it(act, w, cx)
+        }
+    }
+
     fn details(&self, n: Id, wide: bool, cx: &mut Context<Self>) -> Div {
         let l = look(cx);
         let i = self.page.issue(n);
@@ -1038,7 +1148,7 @@ impl Focusable for Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use DeskAction::*;
-        crate::settings::hold(&self.focus, w, cx);
+        crate::over::hold(&self.focus, w, cx);
         if self.editor.is_some() {
             return self.editor_panel(cx).into_any_element();
         }
@@ -1052,15 +1162,16 @@ impl Render for Desk {
         let wide = w.viewport_size().width >= px(980.) && !self.graph && !self.trial.connected();
         let active = |b| if b { l.accent } else { l.soft };
         let compact = w.viewport_size().width < px(800.);
+        // With large text, the tabs need the room its label would take.
+        let short = w.viewport_size().width < u(1000.).to_pixels(w.rem_size());
         let mut head = bar()
             .min_h(u(51.))
             .flex_none()
             .px(u(14.))
             .bg(rgb(l.panel))
-            .child(
-                text(if compact { "⑂" } else { "⑂  Canopy" }, l.ink, 16.)
-                    .font_weight(FontWeight::BOLD),
-            )
+            .when(!compact, |d| {
+                d.child(text("⑂  Canopy", l.ink, 16.).font_weight(FontWeight::BOLD))
+            })
             .child(
                 self.btn(
                     "back",
@@ -1069,7 +1180,7 @@ impl Render for Desk {
                     active(!self.history.is_empty()),
                     cx,
                 )
-                .aria_label("Back"),
+                .aria_label(Command::Back.name()),
             )
             .child(
                 self.btn(
@@ -1079,7 +1190,7 @@ impl Render for Desk {
                     active(!self.forward.is_empty()),
                     cx,
                 )
-                .aria_label("Forward"),
+                .aria_label(Command::Forward.name()),
             );
         let mut tabs = bar()
             .id("tabs")
@@ -1122,16 +1233,17 @@ impl Render for Desk {
         head = head
             .child(div().flex_1())
             .child(
-                self.btn("help", if compact { "?" } else { "Help" }, Help, l.soft, cx)
-                    .aria_label("Help"),
+                self.btn("help", if compact { "?" } else { Command::Help.name() }, Help, l.soft, cx)
+                    .aria_label(Command::Help.name()),
             )
+            .child(crate::palette::button(short))
             .child(settings::button(compact))
             .child(
                 div().flex_none().w(u(if compact { 164. } else { 220. })).child(
                     Input::new(&self.input)
                         .bg(rgb(l.bg))
                         .role(Role::SearchInput)
-                        .aria_label("Find issues or people")
+                        .aria_label(Command::Search.name())
                         .small()
                         .cleanable(true),
                 ),
@@ -1155,7 +1267,7 @@ impl Render for Desk {
             .border_b_1()
             .border_color(rgb(l.edge))
             .child(
-                self.btn("outline", "Outline", Graph(false), active(!self.graph), cx)
+                self.btn("outline", Command::Outline.name(), Graph(false), active(!self.graph), cx)
                     .aria_toggled(if self.graph {
                         Toggled::False
                     } else {
@@ -1164,7 +1276,7 @@ impl Render for Desk {
                     .bg(rgb(if self.graph { l.bg } else { l.hover })),
             )
             .child(
-                self.btn("graph", "Graph", Graph(true), active(self.graph), cx)
+                self.btn("graph", Command::Graph.name(), Graph(true), active(self.graph), cx)
                     .aria_toggled(if self.graph {
                         Toggled::True
                     } else {
@@ -1172,7 +1284,7 @@ impl Render for Desk {
                     })
                     .bg(rgb(if self.graph { l.hover } else { l.bg })),
             )
-            .child(self.btn("next-tasks", "Next tasks", Tasks, l.accent, cx))
+            .child(self.btn("next-tasks", Command::NextTasks.name(), Tasks, l.accent, cx))
             .children(self.narrowing_tools(cx))
             .child(div().flex_1())
             // The sample's switch for linked issues needs the room in a small window.
@@ -1204,7 +1316,7 @@ impl Render for Desk {
                         if self.page.links { l.link } else { l.soft },
                         cx,
                     )
-                    .aria_label("Linked issues")
+                    .aria_label(Command::LinkedIssues.name())
                     .aria_toggled(if self.page.links {
                         Toggled::True
                     } else {
@@ -1224,119 +1336,7 @@ impl Render for Desk {
             .role(Role::Group)
             .aria_label("Canopy workspace")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                let k = e.keystroke.key.as_str();
-                if s.focus.is_focused(w) {
-                    if s.trial.confirming() && matches!(k, "escape" | "enter") {
-                        s.do_it(if k == "escape" { CancelTrial } else { Connect }, w, cx);
-                        return;
-                    }
-                    if e.keystroke.modifiers.platform
-                        && e.keystroke.modifiers.shift
-                        && matches!(k, "g" | "j")
-                    {
-                        s.do_it(
-                            if s.trial.connected() {
-                                Disconnect
-                            } else if k == "j" {
-                                JiraSetup
-                            } else {
-                                TrialSetup
-                            },
-                            w,
-                            cx,
-                        );
-                        return;
-                    }
-                }
-                #[cfg(feature = "pilot")]
-                if let Some(ask) = position::Ask::from_key(&e.keystroke, cx)
-                    && (ask == position::Ask::Reopen || s.focus.is_focused(w))
-                {
-                    return s.do_it(Ask(ask), w, cx);
-                }
-                if k == "/" && s.focus.is_focused(w) {
-                    s.cancel_follow();
-                    s.input.update(cx, |i, cx| i.focus(w, cx));
-                    return;
-                }
-                if !s.focus.is_focused(w) {
-                    if k == "escape" {
-                        s.focus.focus(w, cx)
-                    }
-                    return;
-                }
-                let n = s.page.selected;
-                let ix = s.rows.iter().position(|r| r.id == n);
-                let modifiers = e.keystroke.modifiers;
-                let a = match (k, ix) {
-                    ("left", _) if modifiers.alt => Back,
-                    ("right", _) if modifiers.alt => Forward,
-                    ("[", _) if modifiers.platform => Back,
-                    ("]", _) if modifiers.platform => Forward,
-                    ("w", _) if modifiers.platform => CloseTab,
-                    ("r", _) if modifiers.platform => Refresh,
-                    ("1" | "2", _) if modifiers.platform => {
-                        let Some(&id) = s.tabs.get(usize::from(k == "2")) else {
-                            return;
-                        };
-                        Tab(id)
-                    }
-                    _ if modifiers.platform || modifiers.control || modifiers.alt => return,
-                    ("f1" | "h", _) => Help,
-                    ("e", _) => Edit(edit::Action::Open),
-                    ("n", _) => Tasks,
-                    ("r", _) => ResetFilters,
-                    ("g", _) => Graph(!s.graph),
-                    ("l", _) if !s.trial.is_live() => Links,
-                    ("s", Some(_)) => Filter(n),
-                    ("f", _) => Menu(narrowing::Menu::Filters),
-                    ("t", _) => Menu(narrowing::Menu::Sort),
-                    ("d", _) => HideDone,
-                    ("o", Some(_)) if s.trial.is_live() && !s.page.query.is_empty() => Jump(n),
-                    ("o", Some(_)) => {
-                        if s.page.destination(n) != Ok(n) {
-                            Jump(n)
-                        } else if let Some(&(dst, _)) = s.page.links_for(n).first() {
-                            Jump(dst)
-                        } else {
-                            return;
-                        }
-                    }
-                    ("pageup" | "pagedown", _) if s.page.opened.is_some() => {
-                        s.turn_page(k == "pagedown", w);
-                        cx.notify();
-                        return;
-                    }
-                    ("home", Some(_)) => Move(s.rows[0].id),
-                    ("end", Some(_)) => Move(s.rows[s.rows.len() - 1].id),
-                    ("escape", _) => Close,
-                    ("enter", Some(_)) => Toggle(n),
-                    ("backspace", _) => Back,
-                    ("up", Some(i)) if i > 0 => Move(s.rows[i - 1].id),
-                    ("down", Some(i)) if i + 1 < s.rows.len() => Move(s.rows[i + 1].id),
-                    ("left", Some(i))
-                        if s.rows[i].branch
-                            && !s.page.folded.contains(&n)
-                            && !s.page.is_narrowed() =>
-                    {
-                        Fold(n)
-                    }
-                    ("left", Some(i)) if i > 0 => Move(s.rows[i].parent),
-                    ("right", Some(i))
-                        if s.rows[i].branch
-                            && s.page.folded.contains(&n)
-                            && !s.page.is_narrowed() =>
-                    {
-                        Fold(n)
-                    }
-                    ("right", Some(i)) if s.rows.get(i + 1).is_some_and(|r| r.parent == n) => {
-                        Move(s.rows[i + 1].id)
-                    }
-                    _ => return,
-                };
-                s.do_it(a, w, cx)
-            }))
+            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| s.press(&e.keystroke, w, cx)))
             .child(head)
             .child(tools)
             .children(strip);

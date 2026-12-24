@@ -6,6 +6,9 @@ mod leaving;
 mod holding_tests;
 #[cfg(test)]
 mod look_tests;
+mod offers;
+#[cfg(test)]
+mod offers_tests;
 mod opening;
 #[cfg(test)]
 mod refresh_timing;
@@ -14,11 +17,13 @@ mod roots;
 mod workspace;
 use crate::{
     accounts::{self, Account, Book, Credentials, EditTitle},
+    commands::{Area, Command, pressed},
     desk::Desk,
     handoff::Queue,
     live::Check,
     look::{Look, look, u},
     model::{Page, Provider},
+    over, palette,
     pilot::Session,
     placement::Placement,
     profile::Profile,
@@ -147,6 +152,9 @@ pub struct Accounts {
     commands: Queue,
     placement: Option<Placement>,
     moved: Task<()>,
+    /// The tabs that were last saved, or will be soon.
+    kept: Option<crate::desk::position::Mark>,
+    keeping: Task<()>,
     leaving: Option<leaving::Leaving>,
     stopping: bool,
     pending: bool,
@@ -208,6 +216,7 @@ const TREES_GONE: &str = "This account is still connected, but its issue trees s
 impl Accounts {
     fn empty(profile: Profile, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let trees = SavedTrees::new(&profile);
+        palette::serve(|s: &mut Self, _, cx| s.offers(cx), cx);
         Self {
             store: workspace::Store::new(&profile),
             saves: refreshing::Saves::new(&trees, cx),
@@ -234,6 +243,8 @@ impl Accounts {
             commands: Queue::default(),
             placement: None,
             moved: Task::ready(()),
+            kept: None,
+            keeping: Task::ready(()),
             leaving: None,
             stopping: false,
             pending: false,
@@ -311,7 +322,7 @@ impl Accounts {
                     s.problem = also(s.problem, e);
                 }
             }
-            s.look_for_import();
+            s.look_for_import(cx);
         });
     }
     fn run<T: Send + 'static>(
@@ -481,7 +492,7 @@ impl Accounts {
                 if let Some(e) = trees_left {
                     s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
                 }
-                s.look_for_import();
+                s.look_for_import(cx);
                 s.select(index, w, cx)
             },
         );
@@ -503,7 +514,7 @@ impl Accounts {
         self.roots_open &= matches!(action, Roots | Pin | Unpin(_));
         if let Some(tree) = &self.tree {
             if tree.read(cx).editing() {
-                self.problem = Some("Finish editing before leaving this tree.");
+                self.problem = Some(offers::EDITING);
                 cx.notify();
                 return;
             }
@@ -746,7 +757,7 @@ impl Render for Accounts {
             Some(tree) if self.leaving.is_none() => tree.focus_handle(cx),
             _ => self.focus.clone(),
         };
-        settings::hold(&home, w, cx);
+        over::hold(&home, w, cx);
         if let Some(leaving) = self.leaving {
             return self.leaving_panel(leaving, cx).into_any_element();
         }
@@ -768,7 +779,7 @@ impl Render for Accounts {
                         .when(self.unsaved, |d| {
                             d.child(button(
                                 "leave-unsaved",
-                                "Leave without saving",
+                                Command::LeaveUnsaved.name(),
                                 LeaveUnsaved,
                                 cx,
                             ))
@@ -781,9 +792,9 @@ impl Render for Accounts {
                         )
                         .child(self.roots_menu(cx))
                         .when(!self.book.entries[i].temporary, |d| {
-                            d.child(button("save-view", "Save view", NameView, cx))
+                            d.child(button("save-view", Command::SaveView.name(), NameView, cx))
                         })
-                        .child(button("reconnect", "Reconnect", Reconnect(i), cx)),
+                        .child(button("reconnect", Command::Reconnect.name(), Reconnect(i), cx)),
                 );
             }
             if let Some(message) = self.problem {
@@ -819,8 +830,8 @@ impl Render for Accounts {
                                         .bg(rgb(l.bg)),
                                 ),
                         )
-                        .child(button("save-name", "Save", SaveView, cx))
-                        .child(button("cancel-name", "Cancel", CancelView, cx)),
+                        .child(button("save-name", Command::SaveName.name(), SaveView, cx))
+                        .child(button("cancel-name", Command::CancelName.name(), CancelView, cx)),
                 );
             }
             return panel
@@ -849,8 +860,8 @@ impl Render for Accounts {
             .p(u(24.))
             .child(
                 row()
-                    .justify_between()
-                    .child(label(l, "CANOPY PILOT").text_color(rgb(l.accent)))
+                    .child(label(l, "CANOPY PILOT").flex_1().text_color(rgb(l.accent)))
+                    .child(palette::button(false))
                     .child(settings::button(false)),
             )
             .child(
@@ -907,15 +918,15 @@ impl Render for Accounts {
                                 .child(label(l, format!(
                                     "{STORE} unavailable. New connections will last until you quit."
                                 )))
-                                .child(button("retry", "Retry", Retry, cx)),
+                                .child(button("retry", Command::Retry.name(), Retry, cx)),
                         )
                     }
                     content = content.child(
                         row()
-                            .child(button("github", "+ GitHub", Add(false), cx))
-                            .child(button("jira", "+ Jira Cloud", Add(true), cx))
+                            .child(button("github", Command::AddGithub.name(), Add(false), cx))
+                            .child(button("jira", Command::AddJira.name(), Add(true), cx))
                             .when(self.book.entries.iter().any(|a| !a.temporary), |d| {
-                                d.child(button("all-tasks", "Next tasks", Tasks, cx))
+                                d.child(button("all-tasks", Command::AllTasks.name(), Tasks, cx))
                             }),
                     );
                     content = content.child(self.import_row(cx));
@@ -977,15 +988,15 @@ impl Render for Accounts {
                             )
                             .child(
                                 row()
-                                    .child(button("open", "Open", Open, cx))
-                                    .child(button("reconnect", "Reconnect", Reconnect(i), cx))
-                                    .child(button("disconnect", "Disconnect", Remove(i), cx)),
+                                    .child(button("open", Command::OpenIssue.name(), Open, cx))
+                                    .child(button("reconnect", Command::Reconnect.name(), Reconnect(i), cx))
+                                    .child(button("disconnect", Command::Disconnect.name(), Remove(i), cx)),
                             );
                     }
                 }
                 Screen::SaveFailed => {
                     content=content.child(label(l, "No saved connection was changed. Reload to check the current accounts."))
-                    .child(row().when(self.fallback.is_some(),|d|d.child(button("temporary","Use for this session",Temporary,cx)))
+                    .child(row().when(self.fallback.is_some(),|d|d.child(button("temporary",Command::Temporary.name(),Temporary,cx)))
                     .child(button("retry","Reload accounts",Retry,cx)).child(button("cancel","Cancel",Cancel,cx)));
                 }
                 Screen::Confirm(i) => {
@@ -1000,11 +1011,7 @@ impl Render for Accounts {
                             .child(field(l, "Atlassian email", &self.email))
                             .child(row().child(label(l, "Token type")).child(button(
                                 "type",
-                                if self.scoped {
-                                    "Scoped  ·  switch to classic"
-                                } else {
-                                    "Classic  ·  switch to scoped"
-                                },
+                                self.token_type(),
                                 TokenType,
                                 cx,
                             )))
@@ -1012,11 +1019,11 @@ impl Render for Accounts {
                         content=content.child(field(l, "Repositories under one owner",&self.scope))
                         .child(label(l, "Separate repositories with commas. Use a fine-grained token with read access to issues in each repository."));
                     }
-                    let temporary = replace.is_some_and(|i| self.book.entries[i].temporary);
+                    let temporary = self.replaces_temporary(replace);
                     content=content.child(field(l, if jira{"API token"}else{"Fine-grained token"},&self.token))
                     .child(label(l, if temporary||!self.writable{"This connection lasts until you quit."}else{"Connect verifies read access and saves the token in your system credential store."}))
                     .child(row().when(self.writable&&!temporary,|d|d.child(button("connect",if replace.is_some(){"Reconnect"}else{"Connect"},Connect,cx)))
-                        .when(replace.is_none()||temporary,|d|d.child(button("temporary","Use for this session",Temporary,cx)))
+                        .when(replace.is_none()||temporary,|d|d.child(button("temporary",Command::Temporary.name(),Temporary,cx)))
                         .child(button("cancel","Cancel",Cancel,cx)));
                 }
                 _ => {}
@@ -1034,18 +1041,20 @@ impl Render for Accounts {
                 |s, e: &KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
                     key if s.screen == Screen::Tasks && s.task_key(key, w, cx) => {},
                     key if s.screen == Screen::List && s.account_key(key, w, cx) => {},
-                    "escape" => s.act(Cancel, w, cx),
-                    // On a button, Enter presses that button.
-                    "enter" if s.screen == Screen::List => {
-                        if s.root.focus_handle(cx).is_focused(w) {
-                            s.act(Open, w, cx)
+                    _ => match (pressed(&e.keystroke, Area::Accounts, cx), s.screen) {
+                        (Some(Command::Cancel), _) => s.act(Cancel, w, cx),
+                        // On a button, Enter presses that button.
+                        (Some(Command::OpenIssue), Screen::List) => {
+                            if s.root.focus_handle(cx).is_focused(w) {
+                                s.act(Open, w, cx)
+                            }
                         }
+                        (Some(Command::OpenIssue), Screen::Form { replace, .. }) if s.writable => {
+                            let temporary = s.replaces_temporary(replace);
+                            s.act(if temporary { Temporary } else { Connect }, w, cx)
+                        }
+                        _ => {}
                     }
-                    "enter" if matches!(s.screen,Screen::Form{..}) && s.writable => {
-                        let temp=matches!(s.screen,Screen::Form{replace:Some(i),..} if s.book.entries[i].temporary);
-                        s.act(if temp{Temporary}else{Connect},w,cx)
-                    },
-                    _ => {}
                 },
             ))
             .child(if self.screen == Screen::Tasks { content.size_full().min_h_0() } else { content.flex_none() })
@@ -1147,7 +1156,7 @@ mod tests {
         assert!(act!(Action::Temporary).contains("Synthetic"));
         assert!(v.update(|_, cx| view.read(cx).book.entries[0].temporary));
         assert!(act!(Action::Open).contains("Recover interrupted transfers"));
-        v.simulate_keystrokes("cmd-r");
+        v.simulate_keystrokes("secondary-r");
         assert!(inspect(&mut v).contains("Access expired"));
         let form = act!(Action::Reconnect(0));
         assert!(!form.contains("Recover interrupted transfers"));

@@ -8,6 +8,7 @@ pub mod account_window;
 mod accounts;
 #[cfg(feature = "pilot")]
 mod app;
+mod commands;
 mod desk;
 pub mod desktop;
 #[cfg(feature = "pilot")]
@@ -28,6 +29,8 @@ mod painted;
 pub mod model;
 #[cfg(feature = "pilot")]
 mod network;
+mod over;
+mod palette;
 #[cfg(feature = "pilot")]
 pub mod pilot;
 #[cfg(feature = "pilot")]

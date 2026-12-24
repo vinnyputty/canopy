@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     desk::{
         freshness::slot,
-        position::{Ask, Goal, Position, visit},
+        position::{Ask, Goal, Position, Sights, visit},
     },
     live::intern_name,
     model::Arrangement,
@@ -17,6 +17,8 @@ use std::{
     fs::{self, TryLockError},
     io::ErrorKind,
     path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -45,6 +47,13 @@ pub(super) struct SavedView {
 }
 
 impl SavedView {
+    fn about(&self) -> String {
+        let mut about = format!("{}   {}", self.root, self.query).trim_end().to_owned();
+        for part in crate::desk::arrangement_summary(&self.arrangement) {
+            about.push_str(&format!("   ·   {part}"));
+        }
+        about
+    }
     pub(super) fn goal(&self) -> Goal {
         Goal::View(self.query.clone(), self.arrangement.clone())
     }
@@ -105,13 +114,103 @@ enum Unreadable {
     Newer,
 }
 
+#[derive(Clone)]
 pub(super) struct Store {
     profile: Profile,
     previous: Option<Vec<u8>>,
     data: BTreeMap<String, Workspace>,
     /// Whether the settings file was replaced since someone asked.
     restyled: bool,
+    /// Goes up whenever the window uses the file, which calls off every save still on its way.
+    turn: u64,
+    /// Held for as long as a save away from the window writes.
+    aside: Arc<Mutex<Aside>>,
 }
+
+/// What saves away from the window share with the window.
+#[derive(Default)]
+struct Aside {
+    /// The turn of the window's store.
+    turn: u64,
+    /// The file and its contents, until the window takes them over.
+    written: Option<(Option<Vec<u8>>, BTreeMap<String, Workspace>)>,
+}
+
+/// The tabs of one account, on their way to the file.
+struct Save {
+    store: Store,
+    account: Account,
+    shown: Shown,
+}
+
+impl Save {
+    /// Nobody asked for this save, so its problems aren't shown. Leaving the tree saves again and
+    /// tells the person if that fails.
+    fn run(self) -> Check<()> {
+        let mut store = self.store;
+        let shared = store.aside.clone();
+        let mut aside = held(&shared);
+        if aside.turn != store.turn {
+            return Err(BUSY);
+        }
+        if let Some(written) = aside.written.clone() {
+            (store.previous, store.data) = written;
+        }
+        if store.waiting()?.is_some() {
+            return Err(COPIED);
+        }
+        let before = store.get(&self.account).cloned().unwrap_or_default();
+        let _lock = store.locked()?;
+        // The window has to know when that ends, because it can bring back other settings.
+        if store.is_changing() {
+            return Err(CHANGED);
+        }
+        store.replace(&self.account, Some(self.shown.over(before)))?;
+        aside.written = Some((store.previous, store.data));
+        Ok(())
+    }
+}
+
+fn held(aside: &Mutex<Aside>) -> MutexGuard<'_, Aside> {
+    aside.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The tabs on screen and what is known about the ones that aren't.
+struct Shown {
+    sights: Sights,
+    closed: Vec<Position>,
+    recent: Vec<String>,
+    missing: Vec<Position>,
+    order: Vec<String>,
+}
+
+impl Shown {
+    /// The workspace `before` with these tabs.
+    fn over(self, mut before: Workspace) -> Workspace {
+        let (mut tabs, mut active) = (self.sights.positions(), self.sights.active);
+        for pos in self.missing {
+            let roots: Vec<_> = tabs.iter().map(|tab| tab.root.clone()).collect();
+            if !roots.iter().any(|root| root.eq_ignore_ascii_case(&pos.root)) {
+                let ix = slot(&self.order, &roots, &pos.root);
+                active += usize::from(ix <= active);
+                tabs.insert(ix, pos)
+            }
+        }
+        before.closed = self.closed;
+        before.closed.retain(|closed| {
+            !tabs
+                .iter()
+                .any(|tab| tab.root.eq_ignore_ascii_case(&closed.root))
+        });
+        before.recent = self.recent;
+        before.tabs = tabs;
+        before.active = active;
+        before
+    }
+}
+
+/// How long the tabs must stay as they are before they are saved.
+const SETTLED: Duration = Duration::from_millis(500);
 
 const FAILED: &str = "Cannot save workspace. Check available space and file permissions.";
 const BUSY: &str = "Workspace is busy. Try again.";
@@ -176,11 +275,27 @@ impl Store {
             previous: None,
             data: BTreeMap::new(),
             restyled: false,
+            turn: 0,
+            aside: Arc::default(),
         }
     }
     /// Whether the settings file has to be read again.
     pub(super) fn take_restyled(&mut self) -> bool {
         std::mem::take(&mut self.restyled)
+    }
+    /// Takes over what was saved away from the window, and calls off what is still on its way.
+    pub(super) fn claim(&mut self) {
+        let mut aside = held(&self.aside);
+        self.turn += 1;
+        aside.turn = self.turn;
+        if let Some(written) = aside.written.take() {
+            (self.previous, self.data) = written;
+        }
+    }
+    /// What is saved for `a`, for a change that is about to be saved.
+    pub(super) fn latest(&mut self, a: &Account) -> Workspace {
+        self.claim();
+        self.get(a).cloned().unwrap_or_default()
     }
     pub(super) fn view(&self, a: &Account, name: &str) -> Option<&SavedView> {
         self.get(a)?.views.get(name)
@@ -194,6 +309,7 @@ impl Store {
         })
     }
     pub(super) fn refresh(&mut self) -> Check<()> {
+        self.claim();
         self.carry_over()?;
         (self.previous, self.data) = self.current()?;
         self.recover_import();
@@ -289,6 +405,18 @@ impl Store {
             TryLockError::Error(_) => FAILED,
         })
     }
+    /// Takes the lock. If the file can't be read, that says more than that it's busy.
+    fn locked(&self) -> Check<Lock> {
+        self.lock().or_else(|e| self.current().and(Err(e)))
+    }
+    /// Takes the lock for a change that the window makes.
+    fn own(&mut self) -> Check<Lock> {
+        self.claim();
+        if self.carry_over()? {
+            return Err(COPIED);
+        }
+        self.locked()
+    }
     /// Replaces the workspace file in one step. The caller holds the lock.
     fn write(&self, bytes: &[u8]) -> Check<()> {
         self.profile
@@ -305,14 +433,16 @@ impl Store {
         if a.temporary {
             return Ok(());
         }
-        if self.carry_over()? {
-            return Err(COPIED);
-        }
-        let _lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
+        let _lock = self.own()?;
         // A new workspace could pass for the end of an import or an undo that is still open.
-        if self.profile.next_import().symlink_metadata().is_ok() {
+        if self.is_changing() {
             self.settle_import()?;
         }
+        self.replace(a, workspace)
+    }
+    /// Changes the saved workspace of `a`, unless something else changed the file. The caller holds
+    /// the lock.
+    fn replace(&mut self, a: &Account, workspace: Option<Workspace>) -> Check<()> {
         if self.current()?.0 != self.previous {
             return Err(CHANGED);
         }
@@ -340,7 +470,14 @@ pub(super) struct Task {
     account: usize,
     pub(super) root: String,
     pub(super) key: String,
-    label: String,
+    pub(super) label: String,
+}
+
+impl Task {
+    /// Finds it among the tasks again after they were read once more.
+    pub(super) fn id(&self) -> String {
+        format!("{} {} {}", self.account, self.root, self.key)
+    }
 }
 
 /// A tree and where it came from.
@@ -569,6 +706,18 @@ pub(super) fn load(
 }
 
 impl Workspace {
+    /// How many tabs there are, unless there are none.
+    pub(super) fn tab_count(&self) -> Option<String> {
+        match self.tabs.len() {
+            0 => None,
+            1 => Some("1 tab".into()),
+            count => Some(format!("{count} tabs")),
+        }
+    }
+    /// The saved views by name, and what each shows.
+    pub(super) fn views(&self) -> impl Iterator<Item = (&str, String)> {
+        self.views.iter().map(|(name, view)| (name.as_str(), view.about()))
+    }
     #[cfg(test)]
     pub(super) fn sample(tabs: Vec<Position>, views: &[(&str, &str, &str)]) -> Self {
         let views = views
@@ -595,7 +744,7 @@ impl Workspace {
 }
 
 impl Accounts {
-    pub(super) fn checkpoint(&mut self, cx: &App) -> Check<()> {
+    pub(super) fn checkpoint(&mut self, cx: &mut App) -> Check<()> {
         let (Some(i), Some(tree)) = (self.selected, self.tree.as_ref()) else {
             return Ok(());
         };
@@ -603,26 +752,57 @@ impl Accounts {
         if a.temporary {
             return Ok(());
         }
-        let (mut tabs, mut active) = tree.read(cx).capture();
-        for pos in &self.missing {
-            let roots: Vec<_> = tabs.iter().map(|tab| tab.root.clone()).collect();
-            if !roots.iter().any(|root| root.eq_ignore_ascii_case(&pos.root)) {
-                let ix = slot(&self.order, &roots, &pos.root);
-                active += usize::from(ix <= active);
-                tabs.insert(ix, pos.clone())
-            }
+        let shown = self.shown(tree.read(cx));
+        let before = self.store.latest(a);
+        let result = self.store.put(a, Some(shown.over(before)));
+        self.restyle(cx);
+        result
+    }
+
+    fn shown(&self, tree: &Desk) -> Shown {
+        Shown {
+            sights: tree.sights(),
+            closed: tree.closed.clone(),
+            recent: tree.recent.clone(),
+            missing: self.missing.clone(),
+            order: self.order.clone(),
         }
-        let mut ws = self.store.get(a).cloned().unwrap_or_default();
-        ws.closed = tree.read(cx).closed.clone();
-        ws.closed.retain(|closed| {
-            !tabs
-                .iter()
-                .any(|tab| tab.root.eq_ignore_ascii_case(&closed.root))
+    }
+
+    /// Saves the tabs once they have stayed as they are for a moment.
+    pub(super) fn keep(&mut self, cx: &mut Context<Self>) {
+        let (Some(i), Some(tree)) = (self.selected, self.tree.as_ref()) else {
+            return;
+        };
+        let mark = tree.read(cx).mark();
+        if self.book.entries[i].temporary || self.kept.as_ref() == Some(&mark) {
+            return;
+        }
+        self.kept = Some(mark);
+        // Replacing the task calls off the last one, so a person who is typing isn't interrupted.
+        self.keeping = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SETTLED).await;
+                let Ok(Some(save)) = this.update(cx, |s, cx| s.save(cx)) else {
+                    return;
+                };
+                if cx.background_spawn(async move { save.run() }).await != Err(BUSY) {
+                    return;
+                }
+            }
         });
-        ws.recent = tree.read(cx).recent.clone();
-        ws.tabs = tabs;
-        ws.active = active;
-        self.store.put(a, Some(ws))
+    }
+
+    fn save(&self, cx: &App) -> Option<Save> {
+        if self.leaves() {
+            return None;
+        }
+        let tree = self.tree.as_ref()?.read(cx);
+        Some(Save {
+            store: self.store.clone(),
+            account: self.book.entries[self.selected?].clone(),
+            shown: self.shown(tree),
+        })
     }
 
     pub(super) fn source(&self) -> Source {
@@ -706,7 +886,10 @@ impl Accounts {
             visit(&mut desk.recent, root);
             desk
         });
+        self.kept = Some(tree.read(cx).mark());
         cx.observe_in(&tree, w, |s, _, w, cx| {
+            palette::changed(cx);
+            s.keep(cx);
             s.settle(w, cx);
             s.drive(w, cx);
         })
@@ -733,21 +916,17 @@ impl Accounts {
         let l = look(cx);
         let mut out = div().flex().flex_col().gap(u(l.gap() - 2.));
         if let Some(ws) = self.store.get(a) {
-            if !ws.tabs.is_empty() {
+            if let Some(tabs) = ws.tab_count() {
                 out = out.child(
                     row()
-                        .child(button("resume", "Resume workspace", Action::Resume, cx))
-                        .child(label(l, format!("{} tabs", ws.tabs.len()))),
+                        .child(button("resume", Command::Resume.name(), Action::Resume, cx))
+                        .child(label(l, tabs)),
                 );
             }
-            for (i, (name, view)) in ws.views.iter().enumerate() {
-                let mut about = format!("{}   {}", view.root, view.query);
-                for part in crate::desk::arrangement_summary(&view.arrangement) {
-                    about.push_str(&format!("   ·   {part}"));
-                }
+            for (i, (name, about)) in ws.views().enumerate() {
                 out = out.child(
                     row()
-                        .child(button(("view", i), name.clone(), Action::View(i), cx))
+                        .child(button(("view", i), name.to_owned(), Action::View(i), cx))
                         .child(
                             label(l, about.clone())
                                 .id(("about-view", i))
@@ -767,7 +946,7 @@ impl Accounts {
         if a.temporary {
             return;
         }
-        let mut ws = self.store.get(a).cloned().unwrap_or_default();
+        let mut ws = self.store.latest(a);
         match action {
             NameView => {
                 self.view_name = input("View name", String::new(), false, w, cx);
@@ -809,7 +988,12 @@ impl Accounts {
                 }
             }
             View(index) => {
-                if let Some(view) = ws.views.values().nth(index) {
+                let Some(view) = ws.views.values().nth(index) else {
+                    return;
+                };
+                if self.tree.is_some() {
+                    self.open_root(view.root.clone(), Some(view.goal()), w, cx)
+                } else {
                     let request = (view.root.clone(), Some(view.position()));
                     self.open_workspace(i, Some(request), w, cx)
                 }
@@ -846,7 +1030,7 @@ impl Accounts {
         self.run(w, cx, move || Ok(tasks(roots, &source, now)), |s, result, _, _| {
             if let Ok(found) = result {
                 s.task_selected = s.tasks.get(s.task_selected)
-                    .and_then(|old| found.tasks.iter().position(|t| t.account == old.account && t.root == old.root && t.key == old.key))
+                    .and_then(|old| found.tasks.iter().position(|t| t.id() == old.id()))
                     .unwrap_or(0);
                 s.tasks = found.tasks;
                 s.task_scroll.scroll_to_item(s.task_selected);
@@ -909,7 +1093,7 @@ impl Accounts {
                 row()
                     .flex_none()
                     .child(button("done", "‹ Accounts", Action::Cancel, cx))
-                    .child(button("reload-tasks", "Refresh", Action::Tasks, cx)),
+                    .child(button("reload-tasks", Command::Refresh.name(), Action::Tasks, cx)),
             )
             .child(list)
     }
@@ -963,3 +1147,5 @@ impl Accounts {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod keeping_tests;

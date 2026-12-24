@@ -202,7 +202,7 @@ fn refresh_timing(cx: &mut TestAppContext) {
                 TITLE.fetch_add(1, Relaxed);
             }
             times.push(milliseconds(|| {
-                v.simulate_keystrokes("cmd-r");
+                v.simulate_keystrokes("secondary-r");
                 draw(&mut v);
             }) - read);
         }
@@ -220,7 +220,7 @@ fn refresh_timing(cx: &mut TestAppContext) {
     let tree = v.update(|_, cx| view.read(cx).tree.clone().unwrap());
     for steps in [0, 100] {
         for _ in 0..steps {
-            v.simulate_keystrokes("cmd-2 cmd-1");
+            v.simulate_keystrokes("secondary-2 secondary-1");
         }
         let times = (0..20).map(|_| {
             TITLE.fetch_add(1, Relaxed);

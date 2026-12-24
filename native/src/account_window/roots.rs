@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     account_roots::NOT_SELECTED,
     accounts::DENIED,
-    desk::position::{Ask, Position},
+    desk::position::{Ask, Goal, Position},
     limits::wait_message,
     live::intern_name,
 };
@@ -14,11 +14,14 @@ use gpui_kit::component::{
     popover::Popover,
 };
 
-const REOPEN_KEYS: &str = if cfg!(target_os = "macos") {
-    "⇧⌘T"
-} else {
-    "Ctrl+Shift+T"
-};
+pub(super) const UNPINNED: &str = "Session-only accounts don't keep pinned roots.";
+pub(super) const NONE_CLOSED: &str = "No closed tab to reopen.";
+
+/// A choice with its shortcut.
+fn with_keys(name: &str, command: Command) -> String {
+    let keys = command.shortcut().map(|keys| keys.shown).unwrap_or_default();
+    format!("{name}   {keys}")
+}
 
 fn heading(l: Look, name: &'static str) -> Stateful<Div> {
     label(l, name)
@@ -50,7 +53,7 @@ impl Accounts {
         })
     }
 
-    fn pinned(&self) -> &[String] {
+    pub(super) fn pinned(&self) -> &[String] {
         self.selected
             .and_then(|i| self.store.get(&self.book.entries[i]))
             .map(|ws| ws.pinned.as_slice())
@@ -58,7 +61,7 @@ impl Accounts {
     }
 
     /// The roots shown before the one on screen, newest first.
-    fn recent(&self, cx: &App) -> Vec<String> {
+    pub(super) fn recent(&self, cx: &App) -> Vec<String> {
         match &self.tree {
             Some(tree) => {
                 let tree = tree.read(cx);
@@ -75,19 +78,25 @@ impl Accounts {
     }
 
     /// The tab to open again. Roots that have a tab now are passed over.
-    fn last_closed(&self, cx: &App) -> Option<Position> {
+    pub(super) fn last_closed(&self, cx: &App) -> Option<Position> {
         let tree = self.tree.as_ref()?.read(cx);
         tree.closed.iter().find(|tab| !tree.has_root(&tab.root)).cloned()
+    }
+
+    /// The words that pin `root`, or unpin it.
+    pub(super) fn pin_name(&self, root: &str) -> String {
+        let pinned = self.pinned().iter().any(is(root));
+        format!("{} {root}", if pinned { "Unpin" } else { Command::Pin.name() })
     }
 
     fn change_pins(&mut self, change: impl FnOnce(&mut Vec<String>) -> String) {
         let Some(i) = self.selected else { return };
         let account = &self.book.entries[i];
         if account.temporary {
-            self.problem = Some("Session-only accounts don't keep pinned roots.");
+            self.problem = Some(UNPINNED);
             return;
         }
-        let mut workspace = self.store.get(account).cloned().unwrap_or_default();
+        let mut workspace = self.store.latest(account);
         let done = change(&mut workspace.pinned);
         self.problem = Some(match self.store.put(account, Some(workspace)) {
             Ok(()) => intern_name(&done),
@@ -127,31 +136,40 @@ impl Accounts {
             }
             Action::Pinned(ix) => {
                 if let Some(root) = self.pinned().get(ix).cloned() {
-                    self.open_root(root, w, cx);
+                    self.open_root(root, None, w, cx);
                 }
             }
             Action::Recent(ix) => {
                 if let Some(root) = self.recent(cx).get(ix).cloned() {
-                    self.open_root(root, w, cx);
+                    self.open_root(root, None, w, cx);
                 }
             }
             Action::Reopen => match self.last_closed(cx) {
-                Some(tab) => self.open_root(tab.root, w, cx),
-                None => self.problem = Some("No closed tab to reopen."),
+                Some(tab) => self.open_root(tab.root, None, w, cx),
+                None => self.problem = Some(NONE_CLOSED),
             },
             _ => {}
         }
     }
 
-    /// Opens a root of the selected account where the person left it.
-    fn open_root(&mut self, root: String, w: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a root of the selected account where the person left it, or at `goal`.
+    pub(super) fn open_root(
+        &mut self,
+        root: String,
+        goal: Option<Goal>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(i) = self.selected else { return };
         let Some(tree) = self.tree.clone() else {
             self.open_workspace(i, Some((root, None)), w, cx);
             return;
         };
         if tree.read(cx).has_root(&root) {
-            tree.update(cx, |t, cx| t.switch_to(&root, w, cx));
+            tree.update(cx, |t, cx| match &goal {
+                Some(goal) => drop(t.show(&root, goal, None, w, cx)),
+                None => t.switch_to(&root, w, cx),
+            });
             return;
         }
         let account = self.book.entries[i].clone();
@@ -173,7 +191,7 @@ impl Accounts {
                 // A title was saved in the meantime, so the answer may be older.
                 s.keep_titles(cx);
                 if s.refreshing.as_ref().is_some_and(|r| r.is_newer(&root, began)) {
-                    s.open_root(root, w, cx);
+                    s.open_root(root, goal, w, cx);
                     return;
                 }
                 match result {
@@ -184,6 +202,10 @@ impl Accounts {
                             s.accept_saved(&tree, &root, &opened, cx);
                         }
                         tree.update(cx, |t, cx| {
+                            if let Some(goal) = &goal {
+                                t.show(&root, goal, Some(opened.page), w, cx);
+                                return;
+                            }
                             if t.has_root(&root) {
                                 return t.switch_to(&root, w, cx);
                             }
@@ -254,7 +276,7 @@ impl Accounts {
         let trigger = Button::new("roots")
             .ghost()
             .small()
-            .label("Roots")
+            .label(Command::Roots.name())
             .aria_expanded(self.roots_open)
             .on_click(move |e, w, cx| {
                 if e.is_keyboard() {
@@ -287,14 +309,9 @@ impl Accounts {
             .is_none_or(|i| self.book.entries[i].temporary);
         let mut items = vec![];
         if !temporary {
-            let verb = if self.pinned().iter().any(is(&root)) {
-                "Unpin"
-            } else {
-                "Pin"
-            };
-            let name = format!("{verb} {root}");
+            let name = self.pin_name(&root);
             items.push(
-                self.root_button("pin", format!("{name}   P"), name, Action::Pin, cx)
+                self.root_button("pin", with_keys(&name, Command::Pin), name, Action::Pin, cx)
                     .into_any_element(),
             );
         }
@@ -305,7 +322,7 @@ impl Accounts {
         items.push(
             self.root_button(
                 "reopen",
-                format!("{name}   {REOPEN_KEYS}"),
+                with_keys(&name, Command::ReopenTab),
                 name,
                 Action::Reopen,
                 cx,

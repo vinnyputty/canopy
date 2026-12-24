@@ -97,7 +97,7 @@ impl App {
         self.desk(|desk, _, cx| desk.toggle_filter(facet, choice, cx));
     }
     fn refresh_tree(&mut self) {
-        self.v.simulate_keystrokes("cmd-r");
+        self.v.simulate_keystrokes("secondary-r");
         self.v.run_until_parked();
     }
 }

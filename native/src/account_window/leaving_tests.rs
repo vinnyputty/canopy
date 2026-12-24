@@ -6,6 +6,7 @@ use crate::{
     },
     desk::{edit::Problem, position::Goal},
     handoff::SWITCH,
+    palette,
     placement::Placement,
     profile::{Profile, tests::Home},
 };
@@ -680,4 +681,29 @@ fn the_window_is_remembered_after_it_stops_moving(cx: &mut TestAppContext) {
     let placement = Placement::load(&app.profile);
     app.v.update(|_, cx| placement.apply(&mut options, cx));
     assert!(options.window_bounds.is_some());
+}
+
+#[gpui_kit::test]
+fn the_list_of_commands_makes_way_at_once(cx: &mut TestAppContext) {
+    let mut app = with_draft(cx);
+    app.press("secondary-k");
+    let leave = |app: &mut App| {
+        assert!(app.v.update(|_, cx| palette::is_open(cx)));
+        // The window isn't in front, so nothing else notices that the focus moved.
+        app.v.deactivate_window();
+        app.update(|s, w, cx| {
+            assert!(!s.may_leave(w, cx));
+            assert!(!palette::is_open(cx));
+            s.leaving
+        })
+    };
+    assert_eq!(leave(&mut app), Some(Leaving::Asking));
+    app.update(|s, _, _| {
+        s.leaving = None;
+        s.saves.waiting += 1;
+    });
+    app.desk(|desk, w, cx| desk.stop_typing(w, cx));
+    app.v.update(|w, _| w.activate_window());
+    app.press("secondary-k");
+    assert_eq!(leave(&mut app), Some(Leaving::SavingTrees));
 }

@@ -1,4 +1,4 @@
-use crate::settings;
+use crate::{palette, settings};
 use gpui_kit::{
     App, Bounds, Window, WindowBounds, WindowOptions,
     px, size,
@@ -12,6 +12,7 @@ pub fn prepare(cx: &mut App) {
     #[cfg(target_os = "macos")]
     tell_focus();
     settings::offer(cx);
+    palette::offer(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit()

@@ -4,36 +4,30 @@ use super::{
     Choice, Choices, Palette, Settings, Spacing, TextSize, Theme, change, lasting,
 };
 use crate::{
+    commands::{Command, Group, Plan},
     desk::focus_list::FocusList,
     look::{look, u},
+    over,
+    palette::{self, Entry},
 };
 use gpui_kit::component::{
     Icon, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     popover::Popover,
     radio::{Radio, RadioGroup},
+    sheet::Sheet,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use std::rc::Rc;
 
 actions!(canopy, [OpenSettings]);
-
-pub(crate) const KEYS: &str = if cfg!(target_os = "macos") {
-    "⌘,"
-} else {
-    "Ctrl+,"
-};
 
 /// Below this width the screen covers the whole window.
 const BESIDE: Pixels = px(800.);
 
 /// Opens Settings from the keyboard in whichever window is in front.
 pub(crate) fn offer(cx: &mut App) {
-    let key = if cfg!(target_os = "macos") {
-        "cmd-,"
-    } else {
-        "ctrl-,"
-    };
-    cx.bind_keys([KeyBinding::new(key, OpenSettings, None)]);
+    Command::Settings.bind(OpenSettings, cx);
     cx.on_action(|_: &OpenSettings, cx| {
         // The window that sent the key is busy until it has handled it.
         cx.defer(|cx| {
@@ -45,64 +39,10 @@ pub(crate) fn offer(cx: &mut App) {
     });
 }
 
-/// Who has the keyboard while Settings lies over the window.
-struct Shown {
-    sheet: FocusHandle,
-    /// What has the focus in Settings.
-    inside: FocusHandle,
-    /// What gets it when Settings closes.
-    back: Option<FocusHandle>,
-}
-
-impl Global for Shown {}
-
-/// Whether Settings lies over the window.
-pub(crate) fn is_open(cx: &App) -> bool {
-    cx.has_global::<Shown>()
-}
-
-/// Keeps the focus in Settings while it is open. The view under it calls this before it draws, so
-/// that work which finishes there can ask for the focus as if Settings weren't open. The last to
-/// ask gets it when Settings closes, or `home` if that is gone by then.
-pub(crate) fn hold(home: &FocusHandle, w: &mut Window, cx: &mut App) {
-    if !is_open(cx) {
-        return;
-    }
-    if w.has_active_sheet(cx) {
-        return keep(w, cx);
-    }
-    if let Some(back) = cx.remove_global::<Shown>().back {
-        back.focus(w, cx);
-    }
-    let home = home.clone();
-    w.defer(cx, move |w, cx| {
-        if !w.focused(cx).is_some_and(|now| now.is_rendered(w)) {
-            home.focus(w, cx);
-        }
-    });
-}
-
-fn keep(w: &mut Window, cx: &mut App) {
-    let shown = cx.global::<Shown>();
-    let now = w.focused(cx);
-    let held = now.as_ref().is_some_and(|now| {
-        [&shown.sheet, &shown.inside].contains(&now) || shown.sheet.contains(now, w)
-    });
-    if held {
-        cx.global_mut::<Shown>().inside = now.unwrap();
-        return;
-    }
-    let inside = shown.inside.clone();
-    if now.is_some() {
-        cx.global_mut::<Shown>().back = now;
-    }
-    inside.focus(w, cx);
-}
-
-/// Puts an open menu away while Settings lies over the window. The menu keeps its focus and place,
-/// and comes back when Settings closes.
+/// Puts an open menu away while Settings or the list of commands lies over the window. The menu keeps
+/// its focus and place, and comes back afterwards.
 pub(crate) fn above(menu: Popover, cx: &App) -> Popover {
-    if !is_open(cx) {
+    if !over::is_open(cx) {
         return menu;
     }
     // Menus are drawn over everything else, so only a place outside the window hides one.
@@ -115,14 +55,14 @@ fn open(w: &mut Window, cx: &mut App) {
     if w.has_active_sheet(cx) {
         return;
     }
+    palette::close(w, cx);
     let screen = cx.new(|cx| {
         let mut list = FocusList::new(cx);
         list.rewind();
         Screen { list }
     });
     let inside = screen.read(cx).list.focus.clone();
-    let back = w.focused(cx);
-    w.open_sheet(cx, move |sheet, w, _| {
+    let sheet = move |sheet: Sheet, w: &mut Window, _: &mut App| {
         let size: DefiniteLength = if w.viewport_size().width < BESIDE {
             relative(1.)
         } else {
@@ -133,28 +73,14 @@ fn open(w: &mut Window, cx: &mut App) {
             .size(size)
             .resizable(false)
             .child(screen.clone())
-    });
-    // The kit gives a new sheet the focus.
-    let sheet = w.focused(cx).unwrap_or_else(|| inside.clone());
-    inside.focus(w, cx);
-    cx.set_global(Shown {
-        sheet,
-        inside,
-        back,
-    });
+    };
+    over::open(inside, |w, cx| w.open_sheet(cx, sheet), w, cx);
 }
 
 /// Closes Settings for something that needs an answer or the whole window.
-#[cfg(feature = "pilot")]
 pub(crate) fn close(w: &mut Window, cx: &mut App) {
-    if !w.has_active_sheet(cx) {
-        return;
-    }
-    keep(w, cx);
-    w.close_sheet(cx);
-    // Now, so that whoever closes Settings can still move the focus.
-    if let Some(back) = cx.global_mut::<Shown>().back.take() {
-        back.focus(w, cx);
+    if w.has_active_sheet(cx) {
+        over::close(|w, cx| w.close_sheet(cx), w, cx);
     }
 }
 
@@ -165,14 +91,36 @@ pub(crate) fn button(compact: bool) -> Button {
         .xsmall()
         .flex_none()
         .h(u(26.))
-        .accessibility_label("Settings")
+        .accessibility_label(Command::Settings.name())
         .map(|button| match compact {
             true => button
                 .w(u(26.))
                 .icon(Icon::empty().path("icons/settings.svg")),
-            false => button.px(u(8.)).label("Settings"),
+            false => button.px(u(8.)).label(Command::Settings.name()),
         })
         .on_click(|_, w, cx| open(w, cx))
+}
+
+/// One entry for each value of a setting.
+fn values<T: Choice>(name: &str, now: T, set: fn(&mut Choices, T)) -> Vec<Entry> {
+    let value = |(value, _, label): &(T, &str, &str)| {
+        let value = *value;
+        let run = move |_: &mut Window, cx: &mut App| change(cx, |c| set(c, value));
+        Entry::new(Group::Appearance, format!("{name}: {label}"), Rc::new(run)).on(value == now)
+    };
+    T::ALL.iter().map(value).collect()
+}
+
+/// Settings and each of its values, for the list of commands.
+pub(crate) fn offers(cx: &App) -> Vec<Entry> {
+    let now = cx.global::<Settings>().choices;
+    let open: Plan<()> = Plan::to(());
+    let mut entries = vec![Entry::command(Command::Settings, &open, Rc::new(self::open))];
+    entries.extend(values("Theme", now.theme, |c, to: Theme| c.theme = to));
+    entries.extend(values("Palette", now.palette, |c, to: Palette| c.palette = to));
+    entries.extend(values("Text size", now.text, |c, to: TextSize| c.text = to));
+    entries.extend(values("Row spacing", now.spacing, |c, to: Spacing| c.spacing = to));
+    entries
 }
 
 struct Screen {
