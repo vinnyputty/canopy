@@ -801,7 +801,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{Desk, base, px, size};
-    use crate::model::{ALL, Completeness, Description, Page};
+    use crate::desk::MORE;
+    use crate::model::{ALL, Completeness, Description, Gaps, Page};
     use gpui_kit::{AppContext, TestAppContext, VisualTestContext};
     use serde_json::Value;
 
@@ -883,6 +884,49 @@ mod tests {
             assert_eq!(s.page.selected, 902);
             assert_eq!(s.page.opened, Some(902));
             assert_eq!(s.page.query, "child");
+        });
+    }
+
+    #[cfg(feature = "pilot")]
+    #[gpui_kit::test]
+    fn a_direct_launch_takes_in_a_partial_tree(cx: &mut TestAppContext) {
+        use crate::{model::Provider, pilot::Session};
+        cx.update(gpui_kit::init);
+        let page = |title: &str, partial: bool| {
+            let links = serde_json::json!([
+                {"key":"OPS-3","id":"903","title":"Elsewhere","label":"blocks","direction":"outward"}
+            ]);
+            let links = if partial { serde_json::json!([]) } else { links };
+            let rows = serde_json::from_value(serde_json::json!([
+                {"key":"TEST-1","id":"901","title":"Parent","status":"Open","who":"Test",
+                    "done":false,"more":partial},
+                {"key":"TEST-2","id":"902","title":title,"parent":"TEST-1","status":"Open",
+                    "who":"Test","done":false,"childrenIncomplete":partial,
+                    "linksIncomplete":partial,"links":links}
+            ]));
+            crate::live::jira_page(rows.unwrap()).unwrap()
+        };
+        let fresh = page("Renamed", true);
+        let session = Session::new(move || Ok(fresh.clone()));
+        let mut desk = None;
+        let win = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+            let first = (session, Provider::Jira, page("Child", false));
+            let view = cx.new(|cx| Desk::pilot(w, cx, first));
+            desk = Some(view.clone());
+            base::Root::new(view, w, cx)
+        });
+        let mut v = VisualTestContext::from_window(win.into(), cx);
+        v.simulate_accessibility_activation();
+        tree(&mut v);
+        v.simulate_keystrokes("secondary-r");
+        let updated = tree(&mut v);
+        node(&updated, "TreeItem", "TEST-2 Children unavailable · Renamed");
+        node(&updated, "Status", MORE);
+        v.update(|_, cx| {
+            let s = desk.unwrap().read(cx);
+            assert!(s.trial.stale.is_none());
+            // A link that couldn't be read this time doesn't look removed.
+            assert_eq!(s.page.links_for(902).len(), 1);
         });
     }
 
@@ -1621,6 +1665,28 @@ mod tests {
             node(&state, role, label);
             node(&state, "TreeItem", "#417 Children unavailable");
             node(&state, "Status", "Some issues are unavailable");
+            visual.update(|_, cx| {
+                desk.update(cx, |s, cx| {
+                    let gap = |comments, not_selected| Gaps {
+                        comments,
+                        not_selected,
+                        ..Gaps::default()
+                    };
+                    let gaps = [(417, gap(true, false)), (419, gap(false, true))];
+                    s.page = s.page.clone().with_gaps(&gaps.into(), true);
+                    s.refresh(None);
+                    cx.notify();
+                })
+            });
+            let state = tree(&mut visual);
+            node(&state, "TreeItem", "#417 Children and comments unavailable");
+            node(&state, "TreeItem", "#419 Repository not selected");
+            node(&state, "Status", MORE);
+            assert!(state.to_string().contains("because its repository isn’t selected"));
+            visual.simulate_keystrokes("n");
+            let tasks = tree(&mut visual);
+            node(&tasks, "Status", &format!("Incomplete results. {MORE}"));
+            visual.simulate_keystrokes("escape");
         }
     }
 }

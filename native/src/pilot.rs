@@ -4,8 +4,9 @@ use crate::{
 };
 use std::{
     io::{self, BufRead, BufReader, IsTerminal, Write},
-    process::{Child, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
+    time::Duration,
 };
 
 #[derive(Clone)]
@@ -35,15 +36,73 @@ impl Session {
     }
 }
 
+/// The way to a reader. A reader without one gives up what it is reading and ends.
+type Input = Mutex<Option<ChildStdin>>;
+
+fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
 pub(crate) struct Reader {
     worker: Child,
+    input: Arc<Input>,
     output: BufReader<ChildStdout>,
 }
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        drop(self.worker.stdin.take());
+        drop(locked(&self.input).take());
         let _ = self.worker.wait();
+    }
+}
+
+/// Ends reads that nobody waits for, from any thread and for good.
+#[derive(Clone, Default)]
+pub struct Stop(Arc<(Mutex<Stopping>, Condvar)>);
+
+#[derive(Default)]
+struct Stopping {
+    over: bool,
+    readers: Vec<Weak<Input>>,
+}
+
+const STOPPED: &str = "This read was stopped.";
+
+impl Stop {
+    pub fn end(&self) {
+        let readers = {
+            let mut state = locked(&self.0.0);
+            state.over = true;
+            std::mem::take(&mut state.readers)
+        };
+        self.0.1.notify_all();
+        for input in readers.iter().filter_map(Weak::upgrade) {
+            drop(locked(&input).take());
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn is_over(&self) -> bool {
+        locked(&self.0.0).over
+    }
+    /// Waits before the next read. Fails at once when `end` is called.
+    pub(crate) fn wait(&self, time: Duration) -> Check<()> {
+        let (state, over) = &*self.0;
+        let waited = over.wait_timeout_while(locked(state), time, |state| !state.over);
+        let (state, _) = waited.unwrap_or_else(|broken| broken.into_inner());
+        if state.over { Err(STOPPED) } else { Ok(()) }
+    }
+    /// Lets `end` reach this reader too. Fails if that has happened.
+    pub(crate) fn watch(&self, reader: &Reader) -> Check<()> {
+        let mut state = locked(&self.0.0);
+        if state.over {
+            return Err(STOPPED);
+        }
+        let input = Arc::downgrade(&reader.input);
+        state.readers.retain(|known| known.strong_count() > 0);
+        if !state.readers.iter().any(|known| known.ptr_eq(&input)) {
+            state.readers.push(input);
+        }
+        Ok(())
     }
 }
 
@@ -58,12 +117,17 @@ impl Reader {
             .spawn()
             .map_err(|_| "Cannot start provider reader")?;
         let output = BufReader::new(worker.stdout.take().unwrap());
-        Ok(Self { worker, output })
+        let input = Arc::new(Mutex::new(worker.stdin.take()));
+        Ok(Self { worker, input, output })
+    }
+    fn send(&self, line: &str) -> io::Result<()> {
+        let mut input = locked(&self.input);
+        let input = input.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        writeln!(input, "{line}")
     }
     pub(crate) fn exchange(&mut self, message: &serde_json::Value) -> Check<serde_json::Value> {
-        let input = self.worker.stdin.as_mut().unwrap();
-        serde_json::to_writer(&mut *input, message).map_err(|_| "Cannot send request")?;
-        writeln!(input).map_err(|_| "Reader unavailable")?;
+        self.send(&message.to_string())
+            .map_err(|_| "Cannot send request")?;
         let mut line = String::new();
         self.output
             .read_line(&mut line)
@@ -85,14 +149,14 @@ impl Reader {
         };
         let email = next()?;
         let token = next()?;
-        let mut jira = Self::launch(helper, args)?;
-        writeln!(jira.worker.stdin.as_mut().unwrap(), "{email}\n{token}")
+        let jira = Self::launch(helper, args)?;
+        jira.send(&format!("{email}\n{token}"))
             .map_err(|_| "cannot initialize Jira reader")?;
         Ok(jira)
     }
     fn read(&mut self, key: Option<&str>) -> Check<Page> {
         let command = key.map_or_else(|| "read".to_owned(), |key| format!("read {key}"));
-        writeln!(self.worker.stdin.as_mut().unwrap(), "{command}")
+        self.send(&command)
             .map_err(|_| "Jira reader unavailable")?;
         let mut line = String::new();
         self.output

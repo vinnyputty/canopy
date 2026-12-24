@@ -14,7 +14,16 @@ fn check(
     number: u64,
     mut get: impl FnMut(&str) -> Check<Value>,
 ) -> Check<(usize, usize)> {
-    verify(|| github_tree("github-cli", repo, number, &mut get, false))
+    verify(|| {
+        let page = github_tree("github-cli", repo, number, &mut get, false)?;
+        if page.completeness() != model::Completeness::Complete {
+            return Err("some issues can't be read");
+        }
+        if page.rows().iter().any(|row| page.issue(row.id).facts.gaps.comments) {
+            return Err("some comments can't be read");
+        }
+        Ok(page)
+    })
 }
 
 fn verify(mut load: impl FnMut() -> Check<Page>) -> Check<(usize, usize)> {
@@ -135,6 +144,8 @@ mod live_tests {
             status_id: None,
             priority_id: None,
             priority_rank: None,
+            children_incomplete: false,
+            more: false,
         };
         let first = jira_for("site:first", vec![row(1, None)]).unwrap();
         let second = jira_for("site:second", vec![row(1, None)]).unwrap();
@@ -193,6 +204,26 @@ mod live_tests {
         })
         .unwrap();
         assert_ne!(partial.completeness(), crate::model::Completeness::Complete);
+    }
+
+    #[test]
+    fn missing_comments_fail_the_check() {
+        fn comments(count: usize) -> Check<Value> {
+            Ok(Value::Array(vec![json!({"body": "text"}); count]))
+        }
+        let run = |answer: fn(u64) -> Check<Value>| {
+            let mut root = issue(1);
+            root["comments"] = json!(150);
+            check("demo/project", 1, |path| match path.rsplit_once("page=") {
+                Some((_, page)) => answer(page.parse().unwrap()),
+                None => Ok(root.clone()),
+            })
+        };
+        assert_eq!(run(|page| comments(if page == 1 { 100 } else { 50 })), Ok((1, 150)));
+        let missing = Err("some comments can't be read");
+        assert_eq!(run(|page| comments(if page == 1 { 100 } else { 49 })), missing);
+        assert_eq!(run(|_| Err(DENIED)), missing);
+        assert_eq!(run(|_| Err("offline")), Err("offline"));
     }
 
     #[test]
@@ -262,9 +293,9 @@ mod live_tests {
                 "demo/project",
                 1,
                 repositories,
-                &mut |path| {
-                    requests.push(path.to_owned());
-                    Ok(match path {
+                &mut |paths: &[String]| {
+                    requests.extend_from_slice(paths);
+                    let answer = |path: &String| Ok(match path.as_str() {
                         "/repos/demo/project/issues/1" => {
                             let mut root = issue(1);
                             root["sub_issues_summary"]["total"] = json!(1);
@@ -286,7 +317,8 @@ mod live_tests {
                             json!([issue(7)])
                         }
                         _ => panic!("unexpected GET: {path}"),
-                    })
+                    });
+                    Ok(paths.iter().map(answer).collect())
                 },
                 true,
             );
@@ -300,7 +332,7 @@ mod live_tests {
                         .any(|p| p.contains("storage/issues/1/dependencies"))
                 );
             } else {
-                assert_eq!(result.err(), Some("unexpected repository or issue"));
+                assert_eq!(result.unwrap().rows().len(), 2);
                 assert_eq!(requests.len(), 2);
             }
         }
@@ -359,18 +391,11 @@ mod live_tests {
         let mut foreign = issue(2);
         foreign["html_url"] = json!("https://github.com/other/project/issues/2");
         foreign["comments"] = json!(1);
-        for (page, error) in [
-            (json!([foreign]), "unexpected repository or issue"),
-            (json!([]), "incomplete GitHub collection"),
-            (
-                json!([root.clone()]),
-                "duplicate issue or tree exceeds 100 issues",
-            ),
-        ] {
+        for page in [json!([foreign]), json!([]), json!([root.clone()])] {
             let mut replies = [root.clone(), page].into_iter();
             assert_eq!(
                 check("demo/project", 1, |_| Ok(replies.next().unwrap())),
-                Err(error)
+                Err("some issues can't be read")
             );
         }
     }

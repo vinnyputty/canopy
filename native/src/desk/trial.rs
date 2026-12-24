@@ -325,8 +325,10 @@ impl Desk {
                 let request = self.trial.begin();
                 let session = self.trial.session.clone().unwrap();
                 self.notice = Some("Refreshing live tree…");
-                let root = self.page.issue(self.page.root);
-                let read = cx.background_spawn(async move { session.read_target(&root) });
+                let page = self.page.clone();
+                let read = cx.background_spawn(async move {
+                    session.read_target(&page.issue(page.root))?.keeping_unread_links(&page)
+                });
                 cx.spawn_in(w, async move |this, cx| {
                     let result = read.await.map_err(|e| {
                         if e == crate::accounts::EXPIRED {
@@ -391,7 +393,7 @@ impl Desk {
             Ok(page) => page,
         };
         if self.trial.connected() {
-            if page.completeness() != Completeness::Complete || self.page.roots() != page.roots() {
+            if self.page.roots() != page.roots() {
                 self.notice = Some(if self.trial.jira {
                     "Incomplete Jira data. Showing the previous tree."
                 } else {
@@ -402,7 +404,8 @@ impl Desk {
             }
             self.trial.stale = None;
             self.apply_trial_page(&page);
-            if self.page.lost().is_some() {
+            // The bottom of the window then says what is missing.
+            if self.page.lost().is_some() || page.completeness() != Completeness::Complete {
                 self.notice = None;
                 return;
             }
@@ -570,7 +573,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Desk, DeskAction, Failure, Replay, Vault};
+    use super::{Desk, DeskAction, Failure, Page, Replay, Vault};
     use gpui_kit::{AppContext, TestAppContext, VisualTestContext, base, px, size};
 
     #[gpui_kit::test]
@@ -628,16 +631,19 @@ mod tests {
                 assert!(s.trial.can_edit());
                 assert!(s.trial.vault.authorize().is_err());
                 s.page.search("checksum".into());
-                let partial = crate::model::Page::from_issues(
-                    &crate::model::ALL,
-                    &[],
-                    crate::model::Completeness::Partial { next_cursor: None },
-                    400,
-                )
-                .unwrap();
+                let partial = s.page.clone().with_gaps(&Default::default(), true);
+                let request = s.trial.begin();
+                s.finish_trial(request, Ok(partial), w, cx);
+                assert!(s.trial.can_edit() && s.trial.stale.is_none());
+                assert!(s.page.has_more() && s.notice.is_none());
+                assert_eq!(s.page.query, "checksum");
+                let mut root = crate::model::ALL[0].clone();
+                (root.id, root.parent) = (7, 0);
+                let complete = crate::model::Completeness::Complete;
+                let elsewhere = Page::from_issues(&[root], &[], complete, 7).unwrap();
                 let request = s.trial.begin();
                 assert!(!s.trial.can_edit());
-                s.finish_trial(request, Ok(partial), w, cx);
+                s.finish_trial(request, Ok(elsewhere), w, cx);
                 assert!(!s.trial.can_edit());
                 assert_eq!(
                     s.notice,

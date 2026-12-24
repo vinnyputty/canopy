@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { handle, Memory } from './account-reader.mjs';
 const account = {
   provider: 'github',
@@ -11,6 +13,9 @@ const account = {
 };
 const response = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers });
+/** GitHub always says why. A 403 without a reason can mean anything. */
+const refusal = (status = 403) =>
+  response({ message: 'Must have admin rights: secret' }, status);
 test('verifies identity and selected repository access', async () => {
   const urls = [];
   const result = await handle(
@@ -50,9 +55,7 @@ test('sanitizes transport and provider failures', async () => {
     [500, 'offline'],
   ]) {
     assert.deepEqual(
-      await handle({ action: 'verify', account }, async () =>
-        response({ token: 'secret' }, status),
-      ),
+      await handle({ action: 'verify', account }, async () => refusal(status)),
       { ok: false, error },
     );
   }
@@ -122,6 +125,10 @@ test('a rate limit says when the provider allows the next read', async () => {
       { message: 'You have exceeded a secondary rate limit.' },
       null,
     ],
+    [github, 403, {}, { message: 'You triggered abuse detection.' }, null],
+    [github, 403, { 'retry-after': '90' }, { message: 'Forbidden' }, 90_000],
+    [github, 403, { 'retry-after': 'soon' }, { message: 'Forbidden' }, null],
+    [jira, 403, { 'retry-after': '90' }, {}, 90_000],
   ]) {
     assert.deepEqual(
       await handle(
@@ -450,7 +457,7 @@ test('GitHub reads sanitize access errors', async () => {
     assert.deepEqual(
       await handle(
         { action: 'github', account, path: '/repos/owner/repo/issues/1' },
-        async () => response({}, status),
+        async () => refusal(status),
       ),
       { ok: false, error },
     );
@@ -463,7 +470,7 @@ test('GitHub reads sanitize access errors', async () => {
           account,
           path: '/repos/owner/repo/issues/1/comments?per_page=100&page=1',
         },
-        async () => response({}, status),
+        async () => refusal(status),
       ),
       { ok: false, error: 'denied' },
     );
@@ -498,7 +505,11 @@ test('a moved GitHub root is refused and its new address gets no request', async
     // Only the root's own address says that the root was moved.
     const children = root + '/sub_issues?per_page=100&page=1';
     assert.deepEqual(await read(children), { ok: false, error: 'offline' });
-    assert.deepEqual(seen.splice(0), [['from', children]]);
+    // A read without an answer is tried once more.
+    assert.deepEqual(seen.splice(0), [
+      ['from', children],
+      ['from', children],
+    ]);
   } finally {
     to.close();
     from.close();
@@ -644,7 +655,7 @@ for (const provider of ['github', 'jira']) {
       assert.deepEqual(
         await handle(request, async (url, init) => {
           calls++;
-          return init.method ? response({}, 403) : response(issue('Old'));
+          return init.method ? refusal() : response(issue('Old'));
         }),
         { ok: false, error: 'denied' },
       );
@@ -1009,7 +1020,8 @@ for (const provider of ['github', 'jira']) {
         for (const step of ['read1', 'write1']) {
           if (step === 'read1' && error === 'refused') continue;
           const fake = fakeProvider(gh);
-          fake.before[step] = () => response({ secret: 1 }, status, headers);
+          fake.before[step] = () =>
+            response({ message: 'secret' }, status, headers);
           assert.deepEqual(
             await save(fake),
             { ok: false, error, ...more },
@@ -1047,7 +1059,7 @@ for (const provider of ['github', 'jira']) {
       for (const answer of [
         lost,
         () => response({}, 401),
-        () => response({}, 403),
+        () => refusal(),
         () => response({}, 500),
         () => response({ id: 99 }),
         () => response({ id: 42, key: 'A-1' }),
@@ -1416,7 +1428,7 @@ test('lists that make no sense, are too long or fail are refused', async () => {
       [403, 'denied'],
       [500, 'offline'],
     ]) {
-      fake.before.list = () => response({ secret: 1 }, status);
+      fake.before.list = () => refusal(status);
       assert.deepEqual(await listOf(gh, fake, field), {
         ok: false,
         error: reason,
@@ -1597,7 +1609,7 @@ test('a half-saved GitHub assignee shows who the issue has', async () => {
   ];
   for (const answer of [
     lost,
-    () => response({}, 403),
+    () => refusal(),
     () => response({}, 404),
     () => response({}, 422),
     () => response({}, 500),
@@ -1705,7 +1717,7 @@ test('half-saved GitHub labels show what the issue has', async () => {
   ];
   for (const answer of [
     lost,
-    () => response({}, 403),
+    () => refusal(),
     () => response({}, 404),
     () => response({}, 422),
     () => response({}, 500),
@@ -2049,7 +2061,7 @@ for (const provider of ['github', 'jira']) {
       ['issue2', lost],
       ['issue2', () => response({}, 401)],
       ['list1', lost],
-      ['list1', () => response({}, 403)],
+      ['list1', () => refusal()],
       ['list1', () => response(null)],
       ['list1', pause],
     ]) {
@@ -2072,7 +2084,7 @@ for (const provider of ['github', 'jira']) {
       [429, 'limited'],
     ]) {
       const fake = fakeThread(gh);
-      fake.before.write1 = () => response({}, status);
+      fake.before.write1 = () => refusal(status);
       const result = await fake.comment({ time: START, seen: [] });
       assert.deepEqual([result.ok, result.error], [false, error]);
       assert.deepEqual(fake.requests, ['issue', 'write']);
@@ -2347,7 +2359,7 @@ for (const provider of ['github', 'jira']) {
       assert.deepEqual(await edit(fake), has(arrives ? 'New' : 'Old'));
       assert.equal(fake.writes.length, 1);
     }
-    for (const answer of [lost, () => response({}, 403), () => response({})]) {
+    for (const answer of [lost, () => refusal(), () => response({})]) {
       const fake = fakeThread(gh);
       fake.description = stored('Old');
       fake.before.issue2 = answer;
@@ -2365,7 +2377,7 @@ for (const provider of ['github', 'jira']) {
     ]) {
       const fake = fakeThread(gh);
       fake.description = stored('Old');
-      fake.before.write1 = () => response({}, status);
+      fake.before.write1 = () => refusal(status);
       const result = await edit(fake);
       assert.deepEqual([result.ok, result.error], [false, error]);
       assert.deepEqual(fake.requests, ['issue', 'write']);
@@ -2589,4 +2601,341 @@ test('Jira comments out of order or miscounted are not trusted', async () => {
     page(change)(fake);
     assert.deepEqual(await fake.check(mark), result);
   }
+});
+
+const list = (n, what = 'sub_issues', page = 1) =>
+  `/repos/owner/repo/issues/${n}/${what}?per_page=100&page=${page}`;
+const several = (paths, transport, ...rest) =>
+  handle({ action: 'github', account, paths }, transport, ...rest);
+const numberOf = (url) => Number(/issues\/(\d+)/.exec(url)[1]);
+
+test('several GitHub lists are read six at a time and answered in the order asked', async () => {
+  let open = 0;
+  let most = 0;
+  const paths = Array.from({ length: 40 }, (_, i) => list(i + 1));
+  const result = await several(paths, async (url) => {
+    most = Math.max(most, ++open);
+    await sleep((numberOf(url) * 7) % 11);
+    open--;
+    return response([numberOf(url)]);
+  });
+  assert.deepEqual(result, {
+    ok: true,
+    data: paths.map((_, i) => ({ data: [i + 1] })),
+  });
+  assert.equal(most, 6);
+});
+
+test('a GitHub list that is refused for good leaves the others alone', async () => {
+  for (const status of [403, 404, 410]) {
+    let refused = 0;
+    const result = await several([list(1), list(2), list(3)], async (url) => {
+      if (numberOf(url) !== 2) return response([]);
+      refused++;
+      return response({ message: 'secret' }, status);
+    });
+    assert.deepEqual(result, {
+      ok: true,
+      data: [{ data: [] }, { error: 'denied' }, { data: [] }],
+    });
+    assert.equal(refused, 1);
+  }
+  const long = await several([list(1), list(2)], async (url) =>
+    numberOf(url) === 2
+      ? new Response(JSON.stringify(['x'.repeat(8 * 1024 * 1024)]))
+      : response([]),
+  );
+  assert.deepEqual(long.data, [{ data: [] }, { error: 'denied' }]);
+});
+
+test('GitHub trouble that may pass is tried once more and then fails every list', async () => {
+  const flaky = (failures, what) => {
+    let sent = 0;
+    return async (url) => {
+      if (!url.includes(what) || ++sent > failures) return response([]);
+      if (sent % 2) return response({}, 503);
+      throw Error('secret');
+    };
+  };
+  const paths = [list(1), list(2, 'dependencies/blocked_by')];
+  const good = [{ data: [] }, { data: [] }];
+  assert.deepEqual(await several(paths, flaky(1, 'sub_issues')), {
+    ok: true,
+    data: good,
+  });
+  assert.deepEqual(await several(paths, flaky(2, 'sub_issues')), {
+    ok: false,
+    error: 'offline',
+  });
+  assert.deepEqual(await several(paths, flaky(2, 'dependencies')), {
+    ok: true,
+    data: [good[0], { error: 'offline' }],
+  });
+  assert.deepEqual(await several(paths, async () => response({}, 401)), {
+    ok: false,
+    error: 'expired',
+  });
+});
+
+test('a GitHub 403 that says nothing usable may pass', async () => {
+  const cut = () =>
+    new ReadableStream({
+      pull: (controller) => controller.error(Error('secret')),
+    });
+  for (const body of [() => '', () => '<html>', () => '{}', cut]) {
+    for (const failures of [1, 2]) {
+      let sent = 0;
+      const result = await several([list(1), list(2)], async (url) =>
+        numberOf(url) === 2 && ++sent <= failures
+          ? new Response(body(), { status: 403 })
+          : response([]),
+      );
+      const whole = { ok: true, data: [{ data: [] }, { data: [] }] };
+      assert.deepEqual(
+        result,
+        failures === 1 ? whole : { ok: false, error: 'offline' },
+      );
+    }
+  }
+});
+
+test('a rate limit stops the other GitHub lists that are being read', async () => {
+  const sent = [];
+  const ended = [];
+  const begun = Date.now();
+  const result = await several(
+    Array.from({ length: 30 }, (_, i) => list(i + 1)),
+    async (url, { signal }) => {
+      const n = numberOf(url);
+      sent.push(n);
+      if (n === 3) return response({}, 429, { 'retry-after': '90' });
+      // An answer that is on its way already doesn't end the pause.
+      if (n === 2) return sleep(50).then(() => response([]));
+      await sleep(5000, undefined, { signal }).catch((error) => {
+        ended.push(n);
+        throw error;
+      });
+      return response([]);
+    },
+  );
+  assert.deepEqual(result, {
+    ok: false,
+    error: 'limited',
+    pause: { wait: 90_000 },
+  });
+  assert.deepEqual(sent, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(ended.sort(), [1, 4, 5, 6]);
+  assert.ok(Date.now() - begun < 2000);
+});
+
+test('GitHub lists are read again by their tags', async () => {
+  const memory = new Memory();
+  const tags = [];
+  const read = () =>
+    several(
+      [list(1), list(2)],
+      async (url, init) => {
+        const tag = `"${numberOf(url)}"`;
+        tags.push(init.headers['If-None-Match']);
+        return tags.at(-1) === tag
+          ? new Response(null, { status: 304 })
+          : response([numberOf(url)], 200, { etag: tag });
+      },
+      memory,
+    );
+  assert.deepEqual(await read(), await read());
+  assert.deepEqual(tags, [undefined, undefined, '"1"', '"2"']);
+});
+
+test('one address outside the selected repositories keeps all of them unread', async () => {
+  for (const paths of [
+    [list(1), '/repos/owner/other/issues/1'],
+    [list(1), list(1, 'comments', 11)],
+    [list(1), null],
+    Array(101).fill(list(1)),
+    'x',
+  ]) {
+    let sent = 0;
+    const result = await several(paths, async () => response([++sent]));
+    assert.deepEqual(result, { ok: false, error: 'invalid' });
+    assert.equal(sent, 0);
+  }
+});
+
+test('a read ends at once when the app closes the input', async () => {
+  // Never answers, and never sends anything.
+  const network =
+    'data:text/javascript,' +
+    encodeURIComponent(
+      `globalThis.fetch = (url, { signal }) => new Promise((_, stop) => {
+        process.stderr.write('sent\\n');
+        signal.addEventListener('abort', () => stop(signal.reason));
+      })`,
+    );
+  const reader = spawn(process.execPath, [
+    '--import',
+    network,
+    realpathSync(new URL('account-reader.mjs', import.meta.url)),
+  ]);
+  try {
+    let said = '';
+    reader.stdout.on('data', (data) => (said += data));
+    const ended = once(reader, 'exit');
+    reader.stdin.write(
+      JSON.stringify({ action: 'github', account, paths: [list(1)] }) + '\n',
+    );
+    await once(reader.stderr, 'data');
+    const begun = Date.now();
+    reader.stdin.end();
+    assert.deepEqual(await ended, [0, null]);
+    assert.ok(Date.now() - begun < 2000);
+    assert.deepEqual(JSON.parse(said), { ok: false, error: 'offline' });
+  } finally {
+    reader.kill();
+  }
+});
+
+/** A Jira tree in which every issue except the root is under the parent that `parents` names. */
+const wideJira = (parents, answer = () => undefined) => {
+  const issue = (n) => ({
+    id: String(n),
+    key: 'A-' + n,
+    fields: {
+      summary: 'Issue ' + n,
+      status: { name: 'Open', statusCategory: { key: 'new' } },
+      parent: n === 1 ? null : { key: 'A-' + parents[n] },
+      issuetype: { name: 'Task' },
+      issuelinks: [],
+    },
+  });
+  return async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith('/comment'))
+      return response({ startAt: 0, total: 0, comments: [] });
+    if (pathname.endsWith('/issue/A-1')) return response(issue(1));
+    const jql = searchParams.get('jql');
+    if (!jql.startsWith('parent'))
+      return response({ issues: [], isLast: true });
+    const at = Number(searchParams.get('nextPageToken') ?? 0);
+    const special = answer(jql, at, issue);
+    if (special) return special;
+    const found = Object.keys(parents)
+      .map(Number)
+      .filter((n) => jql.includes(`"A-${parents[n]}"`));
+    const more = at + 100 < found.length;
+    return response({
+      issues: found.slice(at, at + 100).map(issue),
+      isLast: !more,
+      ...(more ? { nextPageToken: String(at + 100) } : {}),
+    });
+  };
+};
+const readWide = (transport) =>
+  handle({ action: 'jira', account: jiraAccount, key: 'A-1' }, transport);
+const marked = ({ data }) =>
+  data.filter((row) => row.childrenIncomplete).map((row) => row.key);
+/** `count` issues under the root. */
+const flat = (count) =>
+  Object.fromEntries(Array.from({ length: count - 1 }, (_, i) => [i + 2, 1]));
+
+test('Jira opens a thousand issues, and the first thousand of more', async () => {
+  const whole = await readWide(wideJira(flat(1000)));
+  assert.equal(whole.data.length, 1000);
+  assert.deepEqual(marked(whole), []);
+  assert.equal(whole.data[0].more, false);
+  const cut = await readWide(wideJira(flat(1001)));
+  assert.equal(cut.data.length, 1000);
+  assert.equal(cut.data[0].more, true);
+  // Nobody asked what is under the others, so none of them counts as an issue without children.
+  assert.equal(marked(cut).length, 1000);
+});
+
+test('a Jira list that is refused or cut off keeps what was read', async () => {
+  const tree = { 2: 1, 3: 1, 4: 2 };
+  const under2 = (jql) => jql.includes('"A-2"');
+  for (const status of [403, 404, 410]) {
+    const result = await readWide(
+      wideJira(tree, (jql) => under2(jql) && response({}, status)),
+    );
+    assert.equal(result.ok, true, String(status));
+    assert.deepEqual(marked(result), ['A-2', 'A-3']);
+    assert.equal(result.data[0].more, false);
+  }
+  const secondPage = await readWide(
+    wideJira(flat(151), (jql, at) => at === 100 && response({}, 403)),
+  );
+  assert.equal(secondPage.data.length, 101);
+  assert.equal(marked(secondPage)[0], 'A-1');
+});
+
+test('Jira trouble that may pass is tried once more and then fails the tree', async () => {
+  const tree = { 2: 1, 3: 2 };
+  for (const [failures, status, error] of [
+    [1, 503, undefined],
+    [2, 503, 'offline'],
+    [1, 429, 'limited'],
+    [1, 401, 'expired'],
+  ]) {
+    let sent = 0;
+    const result = await readWide(
+      wideJira(
+        tree,
+        (jql) =>
+          jql.includes('"A-3"') && ++sent <= failures && response({}, status),
+      ),
+    );
+    assert.equal(result.error, error, String(status));
+    if (!error) assert.deepEqual(marked(result), []);
+    assert.equal(sent, status === 503 ? 2 : 1);
+  }
+});
+
+test('a Jira answer that makes no sense fails the tree', async () => {
+  for (const answer of [
+    () => response({ errorMessages: ["'A-3' does not exist"] }, 400),
+    () => response({ isLast: true }),
+    () => response(null),
+    () => new Response('{"issues": ['),
+    () => response({ issues: [], isLast: false }),
+  ]) {
+    let sent = 0;
+    const result = await readWide(
+      wideJira({ 2: 1, 3: 1, 4: 2 }, (jql) => {
+        if (jql.includes('"A-3"') && ++sent) return answer();
+      }),
+    );
+    assert.deepEqual(result, { ok: false, error: 'offline' });
+    assert.equal(sent, 1);
+  }
+});
+
+test('a Jira list that is refused is no refusal while Jira asks for a pause', async () => {
+  const result = await readWide(
+    wideJira(
+      { 2: 1, 3: 2 },
+      (jql) =>
+        jql.includes('"A-3"') && response({}, 403, { 'retry-after': '90' }),
+    ),
+  );
+  assert.deepEqual(result, {
+    ok: false,
+    error: 'limited',
+    pause: { wait: 90_000 },
+  });
+});
+
+test('a Jira issue that turns up twice is shown once and marked where it is missing', async () => {
+  const result = await readWide(
+    wideJira({ 2: 1, 3: 2 }, (jql, at, issue) => {
+      if (!jql.includes('"A-3"')) return undefined;
+      const moved = issue(2);
+      moved.fields.parent.key = 'A-3';
+      return response({ issues: [moved], isLast: true });
+    }),
+  );
+  assert.deepEqual(
+    result.data.map((row) => row.key),
+    ['A-1', 'A-2', 'A-3'],
+  );
+  assert.deepEqual(marked(result), ['A-3']);
 });

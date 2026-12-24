@@ -276,3 +276,27 @@ test('native comment pagination retains earlier pages on failure and readable AD
   assert.deepEqual(result[0][0].comments, ['Reader · today\nfirst']);
   assert.equal(result[0][0].commentsIncomplete, true);
 });
+test('a direct read tells a refused list from trouble that may pass', async () => {
+  const read = (answer) =>
+    readJira(
+      args,
+      input,
+      async (url) =>
+        new URL(url).pathname.endsWith('issue/A-1')
+          ? Response.json(issue(1))
+          : answer(),
+      { single: true, partial: true },
+    );
+  const refused = await read(() => new Response('', { status: 403 }));
+  assert.deepEqual(
+    refused[0].map((row) => [row.key, row.childrenIncomplete]),
+    [['A-1', true]],
+  );
+  for (const answer of [
+    () => new Response('', { status: 400 }),
+    () => new Response('', { status: 403, headers: { 'retry-after': '9' } }),
+    () => new Response('', { status: 503 }),
+    () => Response.json({ isLast: true }),
+  ])
+    await assert.rejects(read(answer), { temporary: true });
+});

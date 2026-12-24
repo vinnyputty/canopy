@@ -15,6 +15,7 @@ pub(in crate::account_window::workspace) fn accounts() -> Vec<Account> {
         label: label.into(),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
     };
     vec![
         account(

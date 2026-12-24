@@ -261,7 +261,7 @@ fn fields(raw: &Value, field: &str) -> Vec<String> {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Location {
-    repo: &'static str,
+    pub(crate) repo: &'static str,
     number: u64,
 }
 impl Location {

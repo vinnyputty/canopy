@@ -211,6 +211,29 @@ fn import_tour(see: impl Fn(&mut App, &str)) {
 }
 
 /// What the provider offers for the issue with the long names, 30 at a time.
+/// A GitHub tree that could only be read in part.
+fn partial_tour(see: impl Fn(&mut App, &str)) {
+    painted::run(|cx| {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let mut app = App::new(cx);
+        app.act(Action::Resume);
+        app.shown();
+        let [some, many] = crate::live::marked();
+        for (page, name) in [(some, "partial"), (many, "partial-many")] {
+            app.desk(|desk, _, cx| desk.show_page(page, cx));
+            app.press("home");
+            see(&mut app, name);
+            app.press("n");
+            see(&mut app, &format!("{name}-tasks"));
+            app.press("escape");
+        }
+        app.press("home down down down down down enter");
+        see(&mut app, "partial-details");
+        app.press("g");
+        see(&mut app, "graph-partial");
+    });
+}
+
 fn choices(field: Facet, query: &str) -> Choices {
     let choice = |id: String, name: &str| crate::fields::Choice {
         id,
@@ -552,6 +575,11 @@ fn changing_a_field_stands_out_in_every_theme() {
 }
 
 #[test]
+fn a_partial_tree_stands_out_in_every_theme() {
+    stands_out(|see| partial_tour(see));
+}
+
+#[test]
 fn writing_stands_out_in_every_theme() {
     stands_out(|see| writing_tour(see));
 }
@@ -668,6 +696,11 @@ fn no_letter_of_a_changed_field_is_cut_or_covered_in_any_size() {
 }
 
 #[test]
+fn no_letter_of_a_partial_tree_is_cut_or_covered_in_any_size() {
+    fits(|see| partial_tour(see));
+}
+
+#[test]
 fn no_letter_of_a_text_is_cut_or_covered_in_any_size() {
     fits(|see| writing_tour(see));
 }
@@ -682,7 +715,7 @@ fn fits(tour: fn(See)) {
                 let page = app.update(|s, _, _| s.tree.is_none() || s.leaving.is_some());
                 for problem in broken(&frame, page, |area| match name {
                     "edit" | "commands-edit" => area.size.height < px(24.),
-                    "graph" | "graph-end" => area.right() == size.width || area.left() == px(0.),
+                    "graph" | "graph-end" | "graph-partial" => area.right() == size.width || area.left() == px(0.),
                     _ => false,
                 }) {
                     problems
@@ -848,7 +881,8 @@ fn page_keys_show_every_line_of_a_description() {
 }
 
 /// Saves pictures of every screen in the folder `CANOPY_PICTURES` names, or of an import, a
-/// changed field or a text if `CANOPY_TOUR` is `import`, `fields` or `writing`.
+/// changed field, a text or a partial tree if `CANOPY_TOUR` is `import`, `fields`, `writing` or
+/// `partial`.
 #[test]
 #[ignore = "Saves pictures for people to look at"]
 fn pictures() {
@@ -877,6 +911,7 @@ fn pictures() {
         Ok("import") => import_tour(see),
         Ok("fields") => field_tour(see),
         Ok("writing") => writing_tour(see),
+        Ok("partial") => partial_tour(see),
         _ => tour(see),
     }
 }

@@ -1,23 +1,22 @@
 use crate::desk::edit::Problem;
 use crate::{
     account_roots, account_store,
-    limits::{Limit, wait_message},
+    limits::{Limit, Reads, wait_message},
     live::{self, Check},
     model::{Connection, Page, Provider},
-    pilot::{Reader, Session},
+    pilot::{Reader, Session, Stop},
     profile::Profile,
 };
+pub(crate) use crate::live::{DENIED, GONE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 mod fields;
 pub(crate) mod text;
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
-pub const DENIED: &str = "Access denied. Check the selected repositories or Jira permissions.";
-pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
 pub const UNAVAILABLE: &str = "This can't be changed on this issue.";
 /// The account added a comment that may be the one a check looks for.
@@ -45,6 +44,9 @@ pub struct Account {
     pub temporary: bool,
     #[serde(skip)]
     pub limit: Limit,
+    /// Ends the reads of trees. Changes are always finished.
+    #[serde(skip)]
+    pub stop: Stop,
 }
 
 /// Sends a new title to the provider, or only checks whether one arrived.
@@ -151,7 +153,22 @@ fn request(
     if response["ok"] == true {
         return Ok(response["data"].take());
     }
-    Err(match response["error"].as_str() {
+    Err(reason(&response))
+}
+
+/// Waits until `count` more reads stay within what GitHub allows this account, whoever else reads.
+fn room(limit: &Limit, stop: &Stop, count: usize) -> Check<Reads> {
+    loop {
+        match limit.reads(count, Instant::now()) {
+            Ok(reads) => return Ok(reads),
+            Err(_) if limit.until(SystemTime::now()).is_some() => return Err(LIMITED),
+            Err(wait) => stop.wait(wait)?,
+        }
+    }
+}
+
+fn reason(response: &Value) -> &'static str {
+    match response["error"].as_str() {
         Some("expired") => EXPIRED,
         Some("denied") => DENIED,
         Some("gone") => GONE,
@@ -160,7 +177,17 @@ fn request(
         Some("unavailable") => UNAVAILABLE,
         Some("another") => ANOTHER,
         _ => DETAILS,
-    })
+    }
+}
+
+/// What each GitHub address of one request brought.
+fn answers(mut data: Value) -> Check<Vec<Check<Value>>> {
+    let answers = data.as_array_mut().ok_or("Invalid provider response")?;
+    let each = answers.iter_mut().map(|answer| match answer.get_mut("data") {
+        Some(data) => Ok(data.take()),
+        None => Err(reason(answer)),
+    });
+    Ok(each.collect())
 }
 
 /// Why a check couldn't say anything, if the reader said so.
@@ -178,13 +205,15 @@ fn unanswered(error: Option<&str>) -> Option<&'static str> {
 /// The provider reader, started when it is first needed and again after it stops.
 struct Worker {
     start: fn() -> Check<Reader>,
+    stop: Stop,
     running: Option<Reader>,
 }
 
 impl Worker {
-    fn new(start: fn() -> Check<Reader>) -> Self {
+    fn new(start: fn() -> Check<Reader>, stop: Stop) -> Self {
         Self {
             start,
+            stop,
             running: None,
         }
     }
@@ -193,6 +222,7 @@ impl Worker {
             Some(reader) => reader,
             None => (self.start)()?,
         };
+        self.stop.watch(&reader)?;
         let response = reader.exchange(message)?;
         self.running = Some(reader);
         Ok(response)
@@ -291,6 +321,7 @@ impl Account {
             label: field("label")?,
             temporary: false,
             limit,
+            stop: Stop::default(),
         })
     }
     pub(crate) fn edit_title(
@@ -398,7 +429,8 @@ impl Account {
         let c = self.credentials.clone();
         let limit = self.limit.clone();
         let identity = self.connection().account;
-        let mut worker = Worker::new(reader);
+        let stop = self.stop.clone();
+        let mut worker = Worker::new(reader, stop.clone());
         let connected = if c.provider == "github" {
             let (repo, n) = account_roots::github(&c.repositories, input)?;
             let repo = live::intern_name(&repo);
@@ -425,13 +457,14 @@ impl Account {
                         repo,
                         n,
                         &repositories,
-                        &mut |path| {
-                            request(
+                        &mut |paths: &[String]| {
+                            let _reads = room(&limit, &stop, paths.len())?;
+                            answers(request(
                                 &limit,
                                 SystemTime::now,
-                                &json!({"action":"github","account":c,"path":path}),
+                                &json!({"action":"github","account":c,"paths":paths}),
                                 |message| worker.exchange(message),
-                            )
+                            )?)
                         },
                         true,
                     )

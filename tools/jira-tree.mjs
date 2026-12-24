@@ -49,6 +49,8 @@ async function priorityOrder(reader, issues, known, now) {
   return order;
 }
 
+export const MOST_ISSUES = 1000;
+
 /** How long the requests for one answer may take together, in milliseconds. */
 export const LONGEST_REQUEST = 60_000;
 
@@ -59,12 +61,14 @@ export async function readJira(
   {
     single = false,
     descriptions = false,
+    partial = false,
     known = new Map(),
     priorities = new Map(),
     now = Date.now,
   } = {},
 ) {
   let step = 'expected jira SITE.atlassian.net ISSUE-123 [--scoped]';
+  let temporary = false;
   try {
     if (
       provider !== 'jira' ||
@@ -91,6 +95,10 @@ export async function readJira(
       const bodies = new Map();
       const rawLinks = new Map();
       const labels = new Map();
+      // Which issues Jira listed under which parent, and the parents whose list ended.
+      const listed = [];
+      const finished = new Set();
+      let refused = false;
       const reader = new JiraProvider(async (path, init = {}) => {
         step = phase + ' refused unexpected Jira request';
         if (path === '/rest/api/3/permissions/check')
@@ -132,9 +140,18 @@ export async function readJira(
           endpoint = url.pathname + url.search;
         }
         step = phase + ' Jira GET';
-        const response = await fetch(base + endpoint, { ...options, headers });
+        let response;
+        try {
+          response = await fetch(base + endpoint, { ...options, headers });
+        } catch (error) {
+          refused ||= ['denied', 'gone'].includes(error?.reason);
+          throw error;
+        }
         if (!response.ok) {
           step += ' HTTP ' + response.status;
+          refused ||=
+            [403, 404, 410].includes(response.status) &&
+            !response.headers.get('retry-after');
           if (
             response.status === 400 &&
             /field ['"]?rank['"]? does not exist|unknown field ['"]?rank/i.test(
@@ -163,19 +180,42 @@ export async function readJira(
           !data.nextPageToken
         )
           throw Error();
+        const [, parents] =
+          /^parent in \((.*?)\)/.exec(JSON.parse(init.body ?? '{}').jql) ?? [];
+        if (parents) {
+          for (const raw of data.issues ?? [])
+            listed.push([raw.key, raw.fields?.parent?.key]);
+          if (!data.nextPageToken)
+            for (const parent of parents.split(', '))
+              finished.add(JSON.parse(parent));
+        }
         return data;
       });
       const tree = await reader.tree(key, {
-        maxIssues: 1000,
+        maxIssues: MOST_ISSUES,
         maxCalls: 64,
+        allowPartial: partial,
         signal: options.signal,
       });
+      // Anything else can be different the next time, and would take issues away until then.
+      temporary =
+        Boolean(tree.incomplete) &&
+        !refused &&
+        !/^Tree (?:issue|request) budget/.test(tree.incomplete.reason);
+      if (temporary) throw Error();
       step = phase + ' incomplete Jira tree';
       if (
         tree.rootKey !== key ||
-        tree.warnings.some((w) => !w.startsWith('Rank ordering is unavailable'))
+        (!partial &&
+          tree.warnings.some(
+            (w) => !w.startsWith('Rank ordering is unavailable'),
+          ))
       )
         throw Error();
+      const parentOf = new Map(tree.issues.map((i) => [i.key, i.parentKey]));
+      for (const [child, parent] of listed)
+        if (parent && parentOf.get(child) !== parent) finished.delete(parent);
+      const cut = tree.incomplete?.reason.startsWith('Tree issue budget');
       const comments = new Map();
       const order = descriptions
         ? await priorityOrder(reader, tree.issues, priorities, now())
@@ -255,6 +295,12 @@ export async function readJira(
           done: issue.status.category === 'done',
           who: issue.assignee?.name ?? 'Unassigned',
           priority: issue.priority?.name,
+          ...(partial
+            ? {
+                childrenIncomplete: !finished.has(issue.key),
+                more: i === 0 && Boolean(cut),
+              }
+            : {}),
           ...(descriptions
             ? {
                 whoId: issue.assignee?.id ?? null,
@@ -293,7 +339,7 @@ export async function readJira(
     }
     return snapshots;
   } catch {
-    throw Error(step);
+    throw Object.assign(Error(step), { temporary });
   }
 }
 

@@ -269,6 +269,8 @@ struct Data {
     /// Issues whose links could not all be read.
     unread: BTreeSet<Id>,
     completeness: Completeness,
+    /// The provider has more issues than are here.
+    more: bool,
 }
 impl Data {
     fn place(&self, id: Id) -> Option<Place> {
@@ -482,6 +484,7 @@ impl Page {
             previews: BTreeMap::new(),
             unread: BTreeSet::new(),
             completeness,
+            more: false,
         };
         let mut paths = BTreeSet::new();
         for issue in issues {
@@ -592,6 +595,75 @@ impl Page {
             Arc::make_mut(&mut self.data).unread = unread;
         }
         self
+    }
+
+    /// Marks the issues that could not be read in full. `more` says that the provider has issues
+    /// beyond the most that are shown. Missing comments alone leave the tree itself complete.
+    pub fn with_gaps(mut self, gaps: &BTreeMap<Id, Gaps>, more: bool) -> Self {
+        let data = Arc::make_mut(&mut self.data);
+        for (id, gaps) in gaps {
+            let Some(issue) = data.issues.get_mut(id) else {
+                continue;
+            };
+            issue.children_unknown |= gaps.children || gaps.not_selected;
+            issue.facts.gaps = Gaps { children: false, ..*gaps };
+            if issue.children_unknown {
+                data.completeness = Completeness::Partial { next_cursor: None };
+            }
+        }
+        data.more = more;
+        if more {
+            data.completeness = Completeness::Partial { next_cursor: None };
+        }
+        self
+    }
+
+    /// Whether the links of some issue could not be read.
+    #[cfg(any(feature = "pilot", test))]
+    pub(crate) fn lacks_links(&self) -> bool {
+        !self.data.unread.is_empty()
+    }
+
+    /// Whether the provider has more issues in this tree than are shown.
+    pub fn has_more(&self) -> bool {
+        self.data.more
+    }
+
+    /// The same for its details, in full.
+    pub fn gap_note(&self, id: Id) -> Option<String> {
+        let id = self.destination(id).ok()?;
+        let issue = self.data.issues.get(&id)?;
+        if issue.facts.gaps.not_selected {
+            return Some(
+                "Canopy didn’t read the sub-issues, links and comments of this issue, because its repository isn’t selected for this account."
+                    .into(),
+            );
+        }
+        let missing = match (issue.children_unknown, issue.facts.gaps.comments) {
+            (true, true) => "sub-issues and comments",
+            (true, false) => "sub-issues",
+            (false, true) => "comments",
+            (false, false) => return None,
+        };
+        Some(format!("Canopy couldn’t read all {missing} of this issue."))
+    }
+
+    /// What to say on the row of an issue that could not be read in full.
+    pub fn gap(&self, id: Id) -> Option<&'static str> {
+        let issue = self.data.issues.get(&id)?;
+        if issue.facts.gaps.not_selected {
+            return Some("Repository not selected");
+        }
+        let some = !self.data.children_of(id).is_empty();
+        Some(match (issue.children_unknown, issue.facts.gaps.comments) {
+            (true, false) if some => "Some children unavailable",
+            (true, false) => "Children unavailable",
+            (true, true) if some => "Some children and comments unavailable",
+            (true, true) => "Children and comments unavailable",
+            (false, true) if issue.comments.is_empty() => "Comments unavailable",
+            (false, true) => "Some comments unavailable",
+            (false, false) => return None,
+        })
     }
 
     /// Adds the links `before` had for issues whose links could not be read this time, so that a

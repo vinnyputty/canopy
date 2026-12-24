@@ -1,8 +1,8 @@
 use crate::github;
-use crate::model::{Completeness, Link, Page};
+use crate::model::{Completeness, Gaps, Id, Link, Page};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     process::Command,
 };
 
@@ -43,20 +43,24 @@ pub(crate) fn get(path: &str) -> Check<Value> {
         .output()
         .map_err(|_| "cannot start GitHub CLI")?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(
-            if stderr.contains("rate limit") || stderr.contains("HTTP 429") {
-                "GitHub rate limit"
-            } else if stderr.contains("HTTP 401") {
-                "GitHub login expired"
-            } else if stderr.contains("HTTP 403") || stderr.contains("HTTP 404") {
-                "GitHub read denied or unavailable"
-            } else {
-                "GitHub request failed; check gh login and network"
-            },
-        );
+        return Err(failure(&String::from_utf8_lossy(&out.stderr)));
     }
     serde_json::from_slice(&out.stdout).map_err(|_| "invalid GitHub response")
+}
+
+/// What `gh` said went wrong.
+fn failure(said: &str) -> &'static str {
+    let has = |parts: &[&str]| parts.iter().any(|part| said.contains(part));
+    if has(&["rate limit", "secondary", "abuse", "HTTP 429"]) {
+        "GitHub rate limit"
+    } else if has(&["HTTP 401"]) {
+        "GitHub login expired"
+    } else if has(&["(HTTP 403)", "HTTP 404", "HTTP 410"]) {
+        // Without GitHub's own words, `gh` leaves out the brackets, and a 403 can mean anything.
+        REFUSED
+    } else {
+        "GitHub request failed; check gh login and network"
+    }
 }
 
 pub(crate) fn github_for(
@@ -81,128 +85,291 @@ pub(crate) fn github_tree(
     get: &mut impl FnMut(&str) -> Check<Value>,
     include_links: bool,
 ) -> Check<Page> {
-    github_selected_tree(account, repo, number, &[repo], get, include_links)
+    github_selected_tree(account, repo, number, &[repo], &mut in_turn(get), include_links)
 }
 
+/// The most issues shown of one tree.
+pub(crate) const MOST_ISSUES: usize = 1000;
+/// How many lists are asked for together. A read can only be stopped between two of these or by
+/// ending the reader.
+const TOGETHER: usize = 60;
+const LONGEST_LIST: usize = 10;
+
+pub(crate) const DENIED: &str =
+    "Access denied. Check the selected repositories or Jira permissions.";
+pub(crate) const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
+/// `gh` doesn't tell the two apart.
+const REFUSED: &str = "GitHub read denied or unavailable";
+
+/// Whether asking again would bring the same answer.
+fn refused(reason: &str) -> bool {
+    [DENIED, GONE, REFUSED].contains(&reason)
+}
+
+/// Reads several GitHub addresses. An error of its own means that nothing can be said about any of
+/// them, and one inside is about that address alone.
+pub(crate) trait Lists: FnMut(&[String]) -> Check<Vec<Check<Value>>> {}
+impl<T: FnMut(&[String]) -> Check<Vec<Check<Value>>>> Lists for T {}
+
+/// Reads one address after the other. Only the links of an issue may be missing for a while.
+fn in_turn(get: &mut impl FnMut(&str) -> Check<Value>) -> impl Lists {
+    move |paths: &[String]| {
+        let mut read = |path: &String| match get(path) {
+            Err(reason) if !refused(reason) && !path.contains("/dependencies/") => Err(reason),
+            answer => Ok(answer),
+        };
+        paths.iter().map(&mut read).collect()
+    }
+}
+
+/// One list of an issue, as far as it could be read.
+struct List {
+    path: String,
+    /// How many entries the issue says it has.
+    count: Option<u64>,
+    items: Vec<Value>,
+    refused: bool,
+    /// Its last page was read.
+    ended: bool,
+}
+
+impl List {
+    fn new(path: String, count: Option<u64>) -> Self {
+        Self {
+            path,
+            count,
+            items: vec![],
+            refused: false,
+            ended: count == Some(0),
+        }
+    }
+    /// A list that is known to have entries nobody will see.
+    fn skipped() -> Self {
+        Self {
+            refused: true,
+            ..Self::new(String::new(), None)
+        }
+    }
+    fn whole(&self) -> bool {
+        self.ended && self.count.is_none_or(|count| count == self.items.len() as u64)
+    }
+}
+
+/// Reads the lists page by page. Which answer comes first makes no difference.
+fn read_lists(lists: &mut [List], read: &mut impl Lists) -> Check<()> {
+    let mut pages = vec![0; lists.len()];
+    loop {
+        let mut wanted = vec![];
+        for (ix, list) in lists.iter().enumerate() {
+            if list.ended || list.refused || pages[ix] == LONGEST_LIST {
+                continue;
+            }
+            let expected = list.count.map_or(1, |count| count.div_ceil(100) as usize);
+            let last = expected.clamp(pages[ix] + 1, LONGEST_LIST);
+            for page in pages[ix] + 1..=last {
+                wanted.push((ix, format!("{}?per_page=100&page={page}", list.path)));
+            }
+            pages[ix] = last;
+        }
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        for part in wanted.chunks(TOGETHER) {
+            let paths: Vec<_> = part.iter().map(|(_, path)| path.clone()).collect();
+            let answers = read(&paths)?;
+            if answers.len() != paths.len() {
+                return Err("invalid GitHub response");
+            }
+            for ((ix, _), answer) in part.iter().zip(answers) {
+                let list = &mut lists[*ix];
+                // What comes after a missing page would leave a hole.
+                if list.refused || list.ended {
+                    continue;
+                }
+                match answer {
+                    Ok(Value::Array(items)) => {
+                        let last = items.len() < 100;
+                        list.items.extend(items);
+                        list.ended = last || list.count == Some(list.items.len() as u64);
+                    }
+                    Ok(_) => return Err("invalid GitHub page"),
+                    Err(_) => list.refused = true,
+                }
+            }
+        }
+    }
+}
+
+/// The repository and number in the address of an issue, wherever it is.
+fn address(raw: &Value) -> Option<(&'static str, &str)> {
+    let (repo, number) = raw["html_url"]
+        .as_str()?
+        .strip_prefix("https://github.com/")?
+        .split_once("/issues/")?;
+    let (owner, name) = repo.split_once('/')?;
+    let plain = |text: &str, extra: &[u8]| {
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+    };
+    let valid = plain(owner, b"-")
+        && plain(name, b"_.-")
+        && ![".", ".."].contains(&name)
+        && number.bytes().all(|b| b.is_ascii_digit());
+    valid.then(|| (intern_name(&repo.to_ascii_lowercase()), number))
+}
+
+/// An issue of a tree that is being read.
+struct Node {
+    at: github::Location,
+    id: Id,
+    raw: Value,
+    children: Vec<usize>,
+    comments: Vec<Value>,
+    gaps: Gaps,
+}
+
+impl Node {
+    /// `known` holds the repositories issues may be in, and gets the one of this issue.
+    fn new(raw: Value, known: &mut Vec<&'static str>) -> Option<Self> {
+        let at = github::location(&raw, known).ok().or_else(|| {
+            known.push(address(&raw)?.0);
+            github::location(&raw, known).ok()
+        })?;
+        let id = usize::try_from(raw["id"].as_u64()?).ok().filter(|id| *id > 0)?;
+        Some(Self {
+            at,
+            id,
+            raw,
+            children: vec![],
+            comments: vec![],
+            gaps: Gaps::default(),
+        })
+    }
+}
+
+/// Reads a tree level by level and shows what can be read. Issues in repositories that weren't
+/// selected are shown as their parent lists them, and nothing more is asked about them.
 pub(crate) fn github_selected_tree(
     account: &'static str,
     repo: &'static str,
     number: u64,
     repositories: &[&'static str],
-    get: &mut impl FnMut(&str) -> Check<Value>,
+    read: &mut impl Lists,
     include_links: bool,
 ) -> Check<Page> {
+    const STRANGE: &str = "unexpected repository or issue";
     let root = format!("/repos/{repo}/issues/{number}");
-    let mut responses = json!({});
-    let mut queue = VecDeque::from([get(&root)?]);
-    let mut seen = BTreeSet::new();
+    let first = read(std::slice::from_ref(&root))?
+        .pop()
+        .ok_or("invalid GitHub response")??;
+    if github::location(&first, repositories).map_err(|_| STRANGE)?.path() != root {
+        return Err(STRANGE);
+    }
+    let mut known = repositories.to_vec();
+    let first = Node::new(first, &mut known).ok_or("invalid GitHub ID")?;
+    let mut seen = BTreeSet::from([first.at]);
+    let mut ids = BTreeSet::from([first.id]);
+    let mut nodes = vec![first];
     let mut dependencies = vec![];
     let mut incomplete = false;
     let mut unread = BTreeSet::new();
-    while let Some(issue) = queue.pop_front() {
-        let at =
-            github::location(&issue, repositories).map_err(|_| "unexpected repository or issue")?;
-        let path = at.path();
-        if seen.is_empty() && path != root {
-            return Err("unexpected repository or issue");
-        }
-        if !seen.insert(at) || seen.len() > 100 {
-            return Err("duplicate issue or tree exceeds 100 issues");
-        }
-        for (suffix, count) in [
-            ("sub_issues", issue["sub_issues_summary"]["total"].as_u64()),
-            ("comments", issue["comments"].as_u64()),
-        ] {
-            if count == Some(0) {
+    let mut more = false;
+    let mut level = 0..1;
+    while !level.is_empty() {
+        let mut lists = vec![];
+        for node in &mut nodes[level.clone()] {
+            let path = node.at.path();
+            if !repositories.contains(&node.at.repo) {
+                node.gaps.not_selected = true;
                 continue;
             }
-            let key = format!("{path}/{suffix}");
-            let mut pages = vec![];
-            let mut total = 0;
-            loop {
-                if pages.len() >= 10 {
-                    return Err("collection exceeds page limit");
-                }
-                let page = get(&format!("{key}?per_page=100&page={}", pages.len() + 1))?;
-                let items = page.as_array().ok_or("invalid GitHub page")?;
-                let len = items.len();
-                total += len;
-                if suffix == "sub_issues" {
-                    queue.extend(items.iter().cloned())
-                }
-                pages.push(page);
-                if len < 100 {
-                    break;
-                }
+            let children = node.raw["sub_issues_summary"]["total"].as_u64();
+            lists.push(if ids.len() >= MOST_ISSUES && children.is_some_and(|count| count > 0) {
+                more = true;
+                List::skipped()
+            } else {
+                List::new(format!("{path}/sub_issues"), children)
+            });
+            lists.push(List::new(format!("{path}/comments"), node.raw["comments"].as_u64()));
+            for suffix in ["blocked_by", "blocking"] {
+                let summary = &node.raw["issue_dependencies_summary"];
+                let count = summary[format!("total_{suffix}")]
+                    .as_u64()
+                    .or_else(|| summary[suffix].as_u64())
+                    .filter(|_| include_links)
+                    .or((!include_links).then_some(0));
+                lists.push(List::new(format!("{path}/dependencies/{suffix}"), count));
             }
-            if count.is_some_and(|c| c != total as u64) {
-                return Err("incomplete GitHub collection");
-            }
-            responses[key] = Value::Array(pages);
         }
-        for (suffix, label) in [("blocked_by", "Blocked by"), ("blocking", "Blocks")] {
-            let summary = &issue["issue_dependencies_summary"];
-            let count = summary[format!("total_{suffix}")]
-                .as_u64()
-                .or_else(|| summary[suffix].as_u64());
-            if !include_links || count == Some(0) {
+        read_lists(&mut lists, read)?;
+        let mut lists = lists.into_iter();
+        let next = nodes.len();
+        for ix in level {
+            if nodes[ix].gaps.not_selected {
                 continue;
             }
-            let start = dependencies.len();
-            let mut finished = false;
-            for page in 1..=10 {
-                let key = format!("{path}/dependencies/{suffix}?per_page=100&page={page}");
-                let Ok(Value::Array(items)) = get(&key) else {
-                    incomplete = true;
-                    break;
+            let [children, comments, blocked_by, blocking] =
+                std::array::from_fn(|_| lists.next().expect("four lists for each issue"));
+            let mut whole = children.whole();
+            for child in children.items {
+                let Some(child) = Node::new(child, &mut known) else {
+                    whole = false;
+                    continue;
                 };
-                let len = items.len();
-                let from = issue["id"].as_u64().ok_or("invalid GitHub ID")? as usize;
-                dependencies.extend(items.into_iter().map(|target| (from, label, target)));
-                if len < 100 || count == Some((dependencies.len() - start) as u64) {
-                    finished = true;
+                if seen.contains(&child.at) || ids.contains(&child.id) {
+                    whole = false;
+                    continue;
+                }
+                if ids.len() >= MOST_ISSUES {
+                    more = true;
+                    whole = false;
                     break;
                 }
+                seen.insert(child.at);
+                ids.insert(child.id);
+                let at = nodes.len();
+                nodes[ix].children.push(at);
+                nodes.push(child);
             }
-            if !finished || count.is_some_and(|n| n != (dependencies.len() - start) as u64) {
-                incomplete = true;
-                unread.extend(issue["id"].as_u64().map(|id| id as usize));
+            let node = &mut nodes[ix];
+            node.gaps.children = !whole;
+            node.gaps.comments = !comments.whole();
+            node.comments = comments.items;
+            for (list, label) in [(blocked_by, "Blocked by"), (blocking, "Blocks")] {
+                if !list.whole() {
+                    incomplete = true;
+                    unread.insert(node.id);
+                }
+                dependencies.extend(list.items.into_iter().map(|raw| (node.id, label, raw)));
             }
         }
-        if path == root {
-            responses[&root] = issue
-        }
+        level = next..nodes.len();
     }
+    let mut responses = json!({});
+    let mut gaps = BTreeMap::new();
+    for node in &mut nodes {
+        // The decoder takes a comment that wasn't read for a sign that the tree is partial.
+        node.raw["comments"] = json!(node.comments.len());
+        gaps.insert(node.id, node.gaps);
+    }
+    for node in &nodes {
+        let path = node.at.path();
+        let children: Vec<_> = node.children.iter().map(|child| &nodes[*child].raw).collect();
+        responses[format!("{path}/sub_issues")] = json!([children]);
+        responses[format!("{path}/comments")] = json!([node.comments]);
+    }
+    let count = nodes.len();
+    responses[&root] = nodes.swap_remove(0).raw;
     let page = github::Replay::from_responses(responses)
-        .decode(repositories, &[&root], account, None)
+        .decode(&known, &[&root], account, None)
         .map_err(|_| "native GitHub decoding failed")?;
-    if page.completeness() != Completeness::Complete || page.rows().len() != seen.len() {
+    if page.rows().len() != count {
         return Err("incomplete native tree");
     }
     let mut links = vec![];
     let mut previews = vec![];
     for (from, label, mut raw) in dependencies {
         let preview = (|| {
-            let url = raw["html_url"].as_str()?;
-            let (target_repo, number) = url
-                .strip_prefix("https://github.com/")?
-                .split_once("/issues/")?;
-            let (owner, name) = target_repo.split_once('/')?;
-            if owner.is_empty()
-                || name.is_empty()
-                || name == "."
-                || name == ".."
-                || !owner
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                || !number.bytes().all(|b| b.is_ascii_digit())
-            {
-                return None;
-            }
-            let target_repo = intern_name(&target_repo.to_ascii_lowercase());
+            let (target_repo, number) = address(&raw)?;
             let target_path = format!("/repos/{target_repo}/issues/{number}");
             raw["comments"] = json!(0);
             let mut response = json!({});
@@ -230,7 +397,7 @@ pub(crate) fn github_selected_tree(
         });
     }
     let page = page.with_live_links(&links, previews, incomplete)?;
-    Ok(page.with_unread_links(unread))
+    Ok(page.with_unread_links(unread).with_gaps(&gaps, more))
 }
 
 #[derive(serde::Deserialize)]
@@ -271,6 +438,11 @@ pub(crate) struct JiraRow {
     pub(crate) priority_id: Option<String>,
     #[serde(default, rename = "priorityRank")]
     pub(crate) priority_rank: Option<u32>,
+    #[serde(default, rename = "childrenIncomplete")]
+    pub(crate) children_incomplete: bool,
+    /// On the root, whether the tree has more issues than are shown.
+    #[serde(default)]
+    pub(crate) more: bool,
 }
 
 pub(crate) fn jira_page(rows: Vec<JiraRow>) -> Check<Page> {
@@ -287,6 +459,8 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
     let mut unread = BTreeSet::new();
     let mut ids = std::collections::BTreeMap::new();
     let mut issues = Vec::new();
+    let mut gaps = BTreeMap::new();
+    let more = rows.first().is_some_and(|root| root.more);
     for row in rows {
         let id = row.id.parse::<usize>().map_err(|_| "invalid Jira ID")?;
         let parent = match row.parent {
@@ -298,6 +472,8 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
             return Err("invalid Jira issue");
         }
         let (project, _) = row.key.split_once('-').ok_or("invalid Jira key")?;
+        let children = row.children_incomplete;
+        gaps.insert(id, Gaps { children, ..Gaps::default() });
         if row.links_incomplete {
             incomplete = true;
             unread.insert(id);
@@ -408,6 +584,7 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
                 status_id: row.status_id,
                 priority_id: row.priority_id,
                 priority_rank: row.priority_rank,
+                gaps: Gaps::default(),
             },
             comments: {
                 let mut comments = row.comments;
@@ -423,9 +600,16 @@ pub(crate) fn jira_for(account: &'static str, rows: Vec<JiraRow>) -> Check<Page>
     Ok(
         Page::from_issues(&issues, &[], Completeness::Complete, root)?
             .with_live_links(&links, previews, incomplete)?
-            .with_unread_links(unread),
+            .with_unread_links(unread)
+            .with_gaps(&gaps, more),
     )
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tree_tests;
+#[cfg(test)]
+pub(crate) use tree_tests::marked;
 
 /// What a defect in the app itself looks like to the person.
 pub(crate) const BROKE: &str = "Something went wrong inside Canopy.";

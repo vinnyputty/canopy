@@ -406,13 +406,17 @@ fn a_provider_pause_holds_text() {
 
 #[test]
 fn nothing_is_asked_about_issues_of_another_account() {
-    for kind in 0..4 {
+    for kind in 0..5 {
         let mut place = Place::new(Provider::Github);
         assert_eq!(place.send("Hello", Err("lost")).0, Err(TextProblem::Unknown));
         match kind {
             0 => place.account.temporary = true,
             1 => place.issue.identity.project.connection.account = "owner:other",
             2 => place.issue.identity.project.name = "owner/other",
+            3 => {
+                place.issue.key = "owner/other#1".into();
+                place.issue.identity.project.name = "owner/other";
+            }
             _ => place.issue.key = "other/repository#1".into(),
         }
         let Place { account, drafts, permit, issue, .. } = &place;

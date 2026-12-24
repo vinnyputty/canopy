@@ -25,7 +25,7 @@ use crate::{
     look::{Look, look, u},
     model::{Page, Provider},
     over, palette,
-    pilot::Session,
+    pilot::{Session, Stop},
     placement::Placement,
     profile::Profile,
     saved_trees::{Permit, SavedTrees, Turn},
@@ -163,6 +163,8 @@ pub struct Accounts {
     leaving: Option<leaving::Leaving>,
     stopping: bool,
     pending: bool,
+    /// Ends the reads of the open tree and of the one that is being opened.
+    stop: Stop,
     generation: u64,
     problem: Option<&'static str>,
     /// Good news, until the next thing the person does.
@@ -256,6 +258,7 @@ impl Accounts {
             leaving: None,
             stopping: false,
             pending: false,
+            stop: Stop::default(),
             generation: 0,
             problem: None,
             notice: None,
@@ -357,8 +360,13 @@ impl Accounts {
         })
         .detach()
     }
-    fn select(&mut self, i: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+    /// Closes the open tree and stops reading for it and for anything that was to replace it.
+    fn end_reads(&mut self) {
         self.tree = None;
+        std::mem::take(&mut self.stop).end();
+    }
+    fn select(&mut self, i: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        self.end_reads();
         self.screen = Screen::List;
         self.selected = i;
         self.root = input("Issue key or URL", String::new(), false, w, cx);
@@ -399,7 +407,7 @@ impl Accounts {
         true
     }
     fn edit(&mut self, jira: bool, replace: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
-        self.tree = None;
+        self.end_reads();
         let previous = replace.map(|i| &self.book.entries[i].credentials);
         self.scoped = previous.is_none_or(|c| c.scoped);
         self.scope = input(
@@ -579,7 +587,7 @@ impl Accounts {
                 self.fallback = None;
                 self.pending = false;
                 self.generation += 1;
-                self.tree = None;
+                self.end_reads();
                 self.problem = self.refresh_store(cx).err();
                 self.token = input("", String::new(), true, w, cx);
                 if self.screen == Screen::Import {
@@ -598,7 +606,7 @@ impl Accounts {
                 cx,
             ),
             Remove(i) => {
-                self.tree = None;
+                self.end_reads();
                 self.screen = Screen::Confirm(i);
                 self.look_for_drafts(i, cx);
                 self.focus.focus(w, cx)
@@ -1118,6 +1126,7 @@ mod tests {
             credentials,
             temporary: false,
             limit: Default::default(),
+            stop: Default::default(),
         })
     }
     fn inspect(v: &mut VisualTestContext) -> String {

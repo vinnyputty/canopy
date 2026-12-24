@@ -96,6 +96,7 @@ impl Snapshot {
 /// Where `columns` keeps the row of tools. No issue has this ID.
 #[cfg(test)]
 const TOOLS: Id = 0;
+const MORE: &str = "This tree has more than 1,000 issues. Canopy shows the first 1,000.";
 
 pub struct Desk {
     #[cfg(test)]
@@ -303,6 +304,12 @@ impl Desk {
         if end > px(0.) {
             self.body_part.set(Some(at / end));
         }
+    }
+    #[cfg(all(test, feature = "pilot"))]
+    pub(crate) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.refresh(None);
+        cx.notify();
     }
     fn refresh(&mut self, top: Option<ListOffset>) {
         self.reset_rows(self.page.rows(), top);
@@ -860,6 +867,10 @@ impl Desk {
             description.push('\n');
             description.push_str(&comment);
         }
+        if let Some(note) = self.page.gap_note(n) {
+            description.push('\n');
+            description.push_str(&note);
+        }
         let body = div()
             .id(("description", n))
             .role(role)
@@ -952,10 +963,9 @@ impl Desk {
         let active = self.page.selected == n;
         let open = self.page.opened == Some(n);
         let link = r.relation.is_some();
-        let title = if i.children_unknown && !link {
-            format!("Children unavailable · {}", i.title)
-        } else {
-            i.title.clone()
+        let title = match self.page.gap(n) {
+            Some(gap) => format!("{gap} · {}", i.title),
+            None => i.title.clone(),
         };
         let col = if link { l.link } else { l.ink };
         let line = div();
@@ -1461,6 +1471,7 @@ impl Render for Desk {
             .or(self.trial.stale)
             .or_else(|| match self.page.completeness() {
                 Completeness::Complete => None,
+                Completeness::Partial { .. } if self.page.has_more() => Some(MORE),
                 Completeness::Partial { .. } => Some(if self.trial.is_live() {
                     "Some issues or links are unavailable"
                 } else {

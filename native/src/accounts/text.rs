@@ -270,7 +270,7 @@ impl Account {
         issue: &Issue,
         text: &str,
     ) -> Settled<Result<(), TextProblem>> {
-        let mut worker = super::Worker::new(reader);
+        let mut worker = super::Worker::new(reader, Default::default());
         self.send_comment_with(drafts, permit, issue, text, |message| worker.exchange(message))
     }
 

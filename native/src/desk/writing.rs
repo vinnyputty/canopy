@@ -220,7 +220,7 @@ impl Desk {
             Plan::to(DeskAction::Edit(Action::Write(kind)))
                 .named(format!("{name}…"))
                 .unless(!self.rows.iter().any(|row| row.id == n), offers::NO_ISSUE)
-                .unless(!self.writable(), "The selected issue can’t be edited here."),
+                .unless(!self.writable(), self.refusal().unwrap_or(edit::NOT_HERE)),
         )
     }
 

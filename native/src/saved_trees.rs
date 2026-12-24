@@ -67,6 +67,8 @@ struct SavedTree {
     /// Seconds since 1970, when the provider sent this tree.
     loaded: u64,
     complete: bool,
+    #[serde(default)]
+    more: bool,
     issues: Vec<SavedIssue>,
     linked: Vec<SavedIssue>,
     links: Vec<SavedLink>,
@@ -128,6 +130,7 @@ fn encode(account: &str, page: &Page, loaded: SystemTime) -> Option<Vec<u8>> {
         root: page.issue(page.root).key,
         loaded: loaded.duration_since(UNIX_EPOCH).ok()?.as_secs(),
         complete: page.completeness() == Completeness::Complete,
+        more: page.has_more(),
         issues: issues.into_iter().map(SavedIssue::new).collect(),
         linked: linked.into_iter().map(SavedIssue::new).collect(),
         links: links
@@ -180,6 +183,7 @@ fn decode(
         .collect();
     let page = Page::from_issues(&issues, &[], Completeness::Complete, first.id)
         .and_then(|page| page.with_live_links(&links, restore(tree.linked), !tree.complete))
+        .map(|page| page.with_gaps(&BTreeMap::new(), tree.more))
         .ok()?;
     let shown = page.rows();
     if shown.iter().filter(|row| row.relation.is_none()).count() != issues.len() {
