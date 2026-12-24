@@ -15,6 +15,8 @@ const ACCOUNTS_LOCK: &str = "accounts-v1.lock";
 pub struct Profile {
     directory: PathBuf,
     pilot: Option<PathBuf>,
+    /// Electron's folder.
+    electron: Option<PathBuf>,
     isolated: Option<String>,
 }
 
@@ -46,6 +48,24 @@ impl Drop for Lock {
         // A process being launched on another thread briefly shares this file. Closing our copy
         // would leave the lock held until that launch finishes.
         let _ = self.0.unlock();
+    }
+}
+
+/// The next contents of a file. They are removed again unless they are committed.
+pub struct Staged {
+    tmp: PathBuf,
+    path: PathBuf,
+}
+
+impl Staged {
+    pub fn commit(self) -> std::io::Result<()> {
+        fs::rename(&self.tmp, &self.path)
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.tmp);
     }
 }
 
@@ -98,6 +118,7 @@ impl Profile {
                 .native
                 .ok_or("Your home folder is unknown. Set HOME and try again.")?,
             pilot: folders.pilot,
+            electron: folders.electron,
             isolated: None,
         })
     }
@@ -162,6 +183,7 @@ impl Profile {
         Ok(Self {
             directory,
             pilot: None,
+            electron: folders.electron.clone(),
             isolated: Some(name),
         })
     }
@@ -202,21 +224,25 @@ impl Profile {
 
     /// Replaces one of this profile's files in one step, or leaves it as it was.
     pub fn replace(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let tmp = path.with_extension("tmp");
-        let _ = fs::remove_file(&tmp);
-        OpenOptions::new()
+        self.stage(path, bytes)?.commit()
+    }
+
+    /// Writes the next contents of a file beside it. Only `commit` changes the file, and it needs no
+    /// more space.
+    pub fn stage(&self, path: &Path, bytes: &[u8]) -> std::io::Result<Staged> {
+        let staged = Staged {
+            tmp: path.with_extension("tmp"),
+            path: path.to_owned(),
+        };
+        let _ = fs::remove_file(&staged.tmp);
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&tmp)
-            .and_then(|mut file| {
-                file.write_all(bytes)?;
-                file.sync_all()
-            })
-            .and_then(|_| fs::rename(&tmp, path))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&tmp);
-            })
+            .open(&staged.tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(staged)
     }
 
     /// The folder other launches reach the running copy through.
@@ -231,6 +257,26 @@ impl Profile {
 
     pub fn settings(&self) -> PathBuf {
         self.directory.join("settings-v1.json")
+    }
+
+    /// What the last import from Electron changed.
+    pub fn import(&self) -> PathBuf {
+        self.directory.join("import-v1.json")
+    }
+
+    /// The same for an import that is under way.
+    pub fn next_import(&self) -> PathBuf {
+        self.directory.join("import-v1.next.json")
+    }
+
+    /// Electron's folder, if this profile looks for a workspace there.
+    pub fn electron(&self) -> Option<&Path> {
+        self.electron_private().filter(|_| self.isolated.is_none())
+    }
+
+    /// Electron's folder, which no profile may read private data from.
+    pub fn electron_private(&self) -> Option<&Path> {
+        self.electron.as_deref()
     }
 
     pub fn window(&self) -> PathBuf {

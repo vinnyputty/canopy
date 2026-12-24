@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { readJira, jiraConnection, retryAfterTime } from './jira-tree.mjs';
@@ -349,6 +350,14 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const memory = new Memory();
+  // Reads Electron workspaces and nothing else. Such a process never sees a token.
+  const workspace = process.argv[2] === 'workspace';
+  const longest = workspace ? 32 * 1024 * 1024 : 1024 * 1024;
+  const { readForNative } = !workspace
+    ? {}
+    : import.meta.bundled
+      ? await import('../src/shared/native-import.ts')
+      : createRequire(import.meta.url)('../src/shared/native-import.ts');
   for await (const line of createInterface({
     input: process.stdin,
     crlfDelay: Infinity,
@@ -356,9 +365,11 @@ if (
     let result;
     try {
       result =
-        line.length > 1024 * 1024
+        line.length > longest
           ? { ok: false, error: 'limited' }
-          : await handle(JSON.parse(line), globalThis.fetch, memory);
+          : workspace
+            ? readForNative(JSON.parse(line).contents)
+            : await handle(JSON.parse(line), globalThis.fetch, memory);
     } catch {
       result = { ok: false, error: 'invalid' };
     }

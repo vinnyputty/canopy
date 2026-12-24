@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { handle, Memory } from './account-reader.mjs';
 const account = {
@@ -687,4 +689,30 @@ test('title scope and input refusals perform no transport', async () => {
     );
     assert.equal(calls, 0);
   }
+});
+
+test('reads an Electron workspace of any size only when started for that', () => {
+  const empty = {
+    tabs: [],
+    activeTabId: null,
+    shortcuts: {},
+    theme: 'system',
+    sidebarCollapsed: false,
+  };
+  const contents = JSON.stringify(empty) + ' '.repeat(2_000_000);
+  // The packaging check runs this file beside a link to the bundled reader.
+  const reader = realpathSync(new URL('account-reader.mjs', import.meta.url));
+  const ask = (...mode) => {
+    const lines = [JSON.stringify({ contents }), 'junk', ''];
+    const { stdout } = spawnSync(process.execPath, [reader, ...mode], {
+      input: lines.join('\n'),
+      encoding: 'utf8',
+    });
+    return stdout.trim().split('\n').map(JSON.parse);
+  };
+  const [read, junk] = ask('workspace');
+  assert.equal(read.ok, true);
+  assert.deepEqual(read.data.tabs, []);
+  assert.deepEqual(junk, { ok: false, error: 'invalid' });
+  assert.deepEqual(ask()[0], { ok: false, error: 'limited' });
 });

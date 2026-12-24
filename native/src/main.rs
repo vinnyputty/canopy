@@ -10,6 +10,8 @@ mod accounts;
 mod app;
 mod desk;
 mod desktop;
+#[cfg(feature = "pilot")]
+mod electron;
 mod github;
 #[cfg(feature = "pilot")]
 mod handoff;

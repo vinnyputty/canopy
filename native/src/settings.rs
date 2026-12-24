@@ -102,6 +102,18 @@ impl Choices {
     }
 }
 
+/// Puts everything in `from` over what `into` has. Groups keep their other values.
+pub(crate) fn merge(into: &mut Map<String, Value>, from: &Map<String, Value>) {
+    for (name, value) in from {
+        match (into.get_mut(name), value) {
+            (Some(Value::Object(into)), Value::Object(from)) => merge(into, from),
+            _ => {
+                into.insert(name.clone(), value.clone());
+            }
+        }
+    }
+}
+
 /// Whether the choices were saved.
 type Save = Box<dyn Fn(&[u8]) -> bool>;
 
@@ -140,8 +152,8 @@ pub(crate) struct Settings {
     pub(crate) choices: Choices,
     stored: Map<String, Value>,
     save: Option<Save>,
-    /// The last choice could not be saved.
-    pub(crate) unsaved: bool,
+    /// Choices that could not be saved yet. They last until the app closes.
+    unsaved: Map<String, Value>,
     system_dark: bool,
     /// What GPUI last said about the desktop. On Linux it can be behind `system_dark`.
     reported: WindowAppearance,
@@ -152,6 +164,16 @@ impl Global for Settings {}
 impl Settings {
     pub(crate) fn lasting(&self) -> bool {
         self.save.is_some()
+    }
+    #[cfg(feature = "pilot")]
+    pub(crate) fn unsaved(&self) -> &Map<String, Value> {
+        &self.unsaved
+    }
+    fn store(&mut self) {
+        let bytes = serde_json::to_vec(&self.stored);
+        if self.save.as_ref().is_none_or(|save| bytes.is_ok_and(|bytes| save(&bytes))) {
+            self.unsaved.clear();
+        }
     }
 }
 
@@ -164,18 +186,42 @@ pub(crate) fn is_dark(appearance: WindowAppearance) -> bool {
 
 /// Draws everything as the stored choices say. Settings that can't be read are the defaults.
 pub(crate) fn start(kept: Kept, system: WindowAppearance, cx: &mut App) {
-    let stored = kept
+    show(kept, Map::new(), is_dark(system), cx.window_appearance(), cx);
+}
+
+/// Draws everything again after something else wrote the settings of `profile`. Choices that weren't
+/// saved yet stay, and are saved now if that works.
+#[cfg(feature = "pilot")]
+pub(crate) fn reload(profile: &crate::profile::Profile, cx: &mut App) {
+    let now = cx.global::<Settings>();
+    let unsaved = now.unsaved.clone();
+    show(Kept::load(profile), unsaved, now.system_dark, now.reported, cx);
+}
+
+fn show(
+    kept: Kept,
+    unsaved: Map<String, Value>,
+    system_dark: bool,
+    reported: WindowAppearance,
+    cx: &mut App,
+) {
+    let mut stored = kept
         .stored
         .and_then(|bytes| serde_json::from_slice::<Map<String, Value>>(&bytes).ok())
         .unwrap_or_default();
-    cx.set_global(Settings {
+    merge(&mut stored, &unsaved);
+    let mut settings = Settings {
         choices: Choices::read(&stored),
         stored,
         save: kept.save,
-        unsaved: false,
-        system_dark: is_dark(system),
-        reported: cx.window_appearance(),
-    });
+        unsaved,
+        system_dark,
+        reported,
+    };
+    if !settings.unsaved.is_empty() {
+        settings.store();
+    }
+    cx.set_global(settings);
     apply(cx);
 }
 
@@ -205,14 +251,12 @@ pub(crate) fn change(cx: &mut App, change: impl FnOnce(&mut Choices)) {
     let settings = cx.global_mut::<Settings>();
     let before = settings.choices;
     change(&mut settings.choices);
-    if settings.choices == before && !settings.unsaved {
+    if settings.choices == before && settings.unsaved.is_empty() {
         return;
     }
     settings.choices.write(before, &mut settings.stored);
-    if let Some(save) = &settings.save {
-        let bytes = serde_json::to_vec(&settings.stored);
-        settings.unsaved = !bytes.is_ok_and(|bytes| save(&bytes));
-    }
+    settings.choices.write(before, &mut settings.unsaved);
+    settings.store();
     apply(cx);
 }
 
@@ -239,7 +283,7 @@ fn apply(cx: &mut App) {
 
 /// A line under the settings about how long they last, if that isn't for good.
 fn lasting(settings: &Settings) -> Option<(SharedString, bool)> {
-    if settings.unsaved {
+    if !settings.unsaved.is_empty() {
         Some((
             "Canopy couldn't save this change. It lasts until you quit.".into(),
             true,

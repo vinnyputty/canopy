@@ -1,3 +1,6 @@
+pub(super) mod import;
+pub(super) mod undo;
+
 use super::*;
 use crate::{
     desk::{
@@ -16,12 +19,12 @@ use std::{
     path::Path,
 };
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Workspace {
     tabs: Vec<Position>,
     active: usize,
-    views: BTreeMap<String, SavedView>,
+    pub(super) views: BTreeMap<String, SavedView>,
     /// In the order they were pinned.
     #[serde(default)]
     pub(super) pinned: Vec<String>,
@@ -33,7 +36,7 @@ pub(super) struct Workspace {
     pub(super) closed: Vec<Position>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SavedView {
     pub(super) root: String,
@@ -78,7 +81,9 @@ impl From<FirstWorkspace> for Workspace {
     }
 }
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+/// The version before positions could come from Electron.
+const EARLIEST: u32 = 2;
 
 #[derive(Serialize)]
 struct NewFile<'a> {
@@ -104,6 +109,8 @@ pub(super) struct Store {
     profile: Profile,
     previous: Option<Vec<u8>>,
     data: BTreeMap<String, Workspace>,
+    /// Whether the settings file was replaced since someone asked.
+    restyled: bool,
 }
 
 const FAILED: &str = "Cannot save workspace. Check available space and file permissions.";
@@ -133,7 +140,7 @@ fn decode(bytes: &[u8]) -> Result<BTreeMap<String, Workspace>, Unreadable> {
         Ok(Numbered { version }) if version > VERSION => return Err(Unreadable::Newer),
         Ok(_) => serde_json::from_slice(bytes)
             .ok()
-            .filter(|file: &SavedFile| file.version == VERSION)
+            .filter(|file: &SavedFile| file.version >= EARLIEST)
             .map(|file| file.accounts),
         Err(_) => serde_json::from_slice(bytes)
             .ok()
@@ -168,7 +175,12 @@ impl Store {
             profile: profile.clone(),
             previous: None,
             data: BTreeMap::new(),
+            restyled: false,
         }
+    }
+    /// Whether the settings file has to be read again.
+    pub(super) fn take_restyled(&mut self) -> bool {
+        std::mem::take(&mut self.restyled)
     }
     pub(super) fn view(&self, a: &Account, name: &str) -> Option<&SavedView> {
         self.get(a)?.views.get(name)
@@ -184,6 +196,7 @@ impl Store {
     pub(super) fn refresh(&mut self) -> Check<()> {
         self.carry_over()?;
         (self.previous, self.data) = self.current()?;
+        self.recover_import();
         Ok(())
     }
     fn current(&self) -> Check<(Option<Vec<u8>>, BTreeMap<String, Workspace>)> {
@@ -296,14 +309,21 @@ impl Store {
             return Err(COPIED);
         }
         let _lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
+        // A new workspace could pass for the end of an import or an undo that is still open.
+        if self.profile.next_import().symlink_metadata().is_ok() {
+            self.settle_import()?;
+        }
         if self.current()?.0 != self.previous {
             return Err(CHANGED);
         }
         let mut next = self.data.clone();
         if let Some(w) = workspace {
             next.insert(a.name(), w);
-        } else if next.remove(&a.name()).is_none() {
-            return Ok(());
+        } else {
+            self.drop_damaged();
+            if next.remove(&a.name()).is_none() {
+                return Ok(());
+            }
         }
         let bytes = encode(&next)?;
         if Some(&bytes) == self.previous.as_ref() {

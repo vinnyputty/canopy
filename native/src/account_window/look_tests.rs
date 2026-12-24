@@ -1,6 +1,6 @@
 //! Looks at every screen in every theme, at both ends of the window and text sizes.
 
-use super::{Action, Screen, harness::{ANSWER, App}, leaving::Leaving};
+use super::{Action, Screen, harness::{ANSWER, App}, importing, leaving::Leaving};
 use crate::{
     accounts::OFFLINE,
     live::Check,
@@ -175,6 +175,14 @@ fn tour(see: impl Fn(&mut App, &str)) {
     });
 }
 
+/// Shows every screen of an import to `see`, by name.
+fn import_tour(see: impl Fn(&mut App, &str)) {
+    painted::run(|cx| {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        importing::tests::tour(&mut App::new(cx), &see);
+    });
+}
+
 /// Opens the card that changes the title of the issue with the long names.
 fn edit(app: &mut App) {
     app.press("home down e enter e");
@@ -245,11 +253,22 @@ fn faint(frame: &Frame) -> Vec<String> {
     found
 }
 
+type See<'a> = &'a dyn Fn(&mut App, &str);
+
 #[test]
 fn everything_stands_out_in_every_theme() {
+    stands_out(|see| tour(see));
+}
+
+#[test]
+fn an_import_stands_out_in_every_theme() {
+    stands_out(|see| import_tour(see));
+}
+
+fn stands_out(tour: fn(See)) {
     let problems = std::cell::RefCell::new(vec![]);
     let seen = std::cell::Cell::new(0);
-    tour(|app, name| {
+    tour(&|app, name| {
         for (theme, palette) in LOOKS {
             app.v.update(|_, cx| {
                 settings::change(cx, |c| (c.theme, c.palette) = (theme, palette));
@@ -344,8 +363,17 @@ fn broken(frame: &Frame, page: bool, sideways: impl Fn(Bounds<Pixels>) -> bool) 
 
 #[test]
 fn no_letter_is_cut_or_covered_in_any_size() {
+    fits(|see| tour(see));
+}
+
+#[test]
+fn no_letter_of_an_import_is_cut_or_covered_in_any_size() {
+    fits(|see| import_tour(see));
+}
+
+fn fits(tour: fn(See)) {
     let problems = std::cell::RefCell::new(vec![]);
-    tour(|app, name| {
+    tour(&|app, name| {
         for size in [SMALLEST, USUAL] {
             for text in [TextSize::Small, TextSize::Medium, TextSize::Large] {
                 resize(app, size, text);
@@ -489,7 +517,8 @@ fn page_keys_show_every_line_of_a_description() {
     });
 }
 
-/// Saves pictures of every screen in the folder `CANOPY_PICTURES` names.
+/// Saves pictures of every screen in the folder `CANOPY_PICTURES` names, or of an import if
+/// `CANOPY_TOUR` is `import`.
 #[test]
 #[ignore = "Saves pictures for people to look at"]
 fn pictures() {
@@ -501,7 +530,7 @@ fn pictures() {
         }
         paint(app, Some(&format!("{folder}/{name}-{picture}.png")));
     };
-    tour(|app, name| {
+    let see = |app: &mut App, name: &str| {
         for (size, width) in [(USUAL, "1000"), (SMALLEST, "640")] {
             for (theme, title) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
                 app.v
@@ -513,5 +542,9 @@ fn pictures() {
         resize(app, SMALLEST, TextSize::Large);
         paint(app, name, "large-640".into());
         resize(app, USUAL, TextSize::Medium);
-    });
+    };
+    match std::env::var("CANOPY_TOUR").as_deref() {
+        Ok("import") => import_tour(see),
+        _ => tour(see),
+    }
 }

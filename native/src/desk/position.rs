@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::{BTreeSet, HashSet};
 
 /// What the person asked the window around the tree for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,8 +26,8 @@ impl Ask {
     }
 }
 
-const MOST_CLOSED: usize = 20;
-const MOST_RECENT: usize = 20;
+pub(crate) const MOST_CLOSED: usize = 20;
+pub(crate) const MOST_RECENT: usize = 20;
 
 /// Puts `root` in front of the roots shown before it.
 pub(crate) fn visit(recent: &mut Vec<String>, root: String) {
@@ -57,7 +58,42 @@ impl Occurrence {
     }
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+/// A place in Electron's outline. Only the tree can tell which rows it means.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ElectronPlace {
+    /// Issues whose children were shown. Those of all others were not.
+    pub(crate) expanded: Vec<String>,
+    /// How many rows were above the top of the window.
+    pub(crate) rows: f32,
+}
+
+impl ElectronPlace {
+    /// The issues to fold, given the one that has to stay in sight.
+    fn folded(&self, page: &Page, selected: Option<Id>) -> BTreeSet<Id> {
+        let expanded: HashSet<_> = self.expanded.iter().map(|key| key.to_lowercase()).collect();
+        let above = selected.and_then(|id| page.ancestors(id)).unwrap_or_default();
+        let whole = page.whole();
+        let rows = whole.rows();
+        let own = rows.iter().filter(|row| row.relation.is_none());
+        let parents: BTreeSet<_> = own.map(|row| row.parent).collect();
+        rows.iter()
+            .filter(|row| row.relation.is_none() && parents.contains(&row.id))
+            .map(|row| row.id)
+            .filter(|id| !expanded.contains(&page.issue(*id).key.to_lowercase()))
+            .filter(|id| !above.contains(id))
+            .collect()
+    }
+    /// The row at the top. Electron's outline has no rows for linked issues.
+    fn top(&self, page: &Page) -> Option<Id> {
+        let rows = page.rows();
+        let own: Vec<_> = rows.iter().filter(|row| row.relation.is_none()).collect();
+        let at = (self.rows as usize).min(own.len().checked_sub(1)?);
+        Some(own[at].id)
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Position {
     pub(crate) root: String,
@@ -77,6 +113,9 @@ pub(crate) struct Position {
     /// The row shown whatever hides it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     revealed: Option<Occurrence>,
+    /// Where the person was in Electron, until the tree is shown for the first time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    electron: Option<ElectronPlace>,
 }
 
 fn occurrences(page: &Page) -> Vec<(Id, Occurrence)> {
@@ -115,6 +154,19 @@ impl Position {
             task: None,
             arrangement: Arrangement::default(),
             revealed: None,
+            electron: None,
+        }
+    }
+    pub(crate) fn from_electron(self, selected: Option<String>, place: Option<ElectronPlace>) -> Self {
+        Self {
+            selected: selected.map(|key| Occurrence {
+                key,
+                id: None,
+                parent: String::new(),
+                relation: None,
+            }),
+            electron: place,
+            ..self
         }
     }
     pub(crate) fn arranged(self, arrangement: Arrangement) -> Self {
@@ -201,6 +253,7 @@ impl Position {
             task: None,
             arrangement: page.arrangement.clone(),
             revealed: page.revealed.and_then(get),
+            electron: None,
         }
     }
     pub(super) fn apply(self, mut page: Page) -> Snapshot {
@@ -220,9 +273,13 @@ impl Position {
             };
             (place, was.key)
         });
+        let folded = match &self.electron {
+            Some(place) => place.folded(&page, selected),
+            None => self.folded.iter().filter_map(resolve).collect(),
+        };
         let view = crate::model::View {
             selected: selected.unwrap_or(page.root),
-            folded: self.folded.iter().filter_map(resolve).collect(),
+            folded,
             query: self.query,
             links: self.links,
             arrangement: self.arrangement,
@@ -240,6 +297,8 @@ impl Position {
         }
         let top_id = if task_requested {
             Some(page.selected)
+        } else if let Some(place) = &self.electron {
+            place.top(&page)
         } else {
             self.top.as_ref().and_then(resolve)
         };
@@ -455,7 +514,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Desk, Occurrence, Page, Position, base, px, size, visit};
+    use super::{Desk, ElectronPlace, Id, Occurrence, Page, Position, base, px, size, visit};
     use gpui_kit::{AppContext, TestAppContext};
 
     #[test]
@@ -513,6 +572,56 @@ mod tests {
                 assert!(desk.rows.iter().any(|r| r.id == target));
                 let restored = desk.snapshot();
                 assert_eq!(desk.rows[restored.top.item_ix].id, target);
+                desk
+            });
+            base::Root::new(view, w, cx)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_place_from_electron_is_found_in_the_tree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.open_window(size(px(1000.), px(650.)), |w, cx| {
+            let view = cx.new(|cx| {
+                let mut desk = Desk::new(w, cx);
+                let whole = Page::new(419).whole();
+                let key = |id: Id| whole.issue(id).key;
+                let root = key(whole.root);
+                let deep = |id: Id| whole.ancestors(id).map_or(0, |above| above.len());
+                let rows = whole.rows();
+                let own = || rows.iter().filter(|row| row.relation.is_none());
+                let deepest = own().max_by_key(|row| deep(row.id)).unwrap().id;
+                assert!(deep(deepest) > 1);
+                let mut show = |selected: Option<Id>, expanded: Vec<String>, rows| {
+                    let place = ElectronPlace { expanded, rows };
+                    let position = Position::filtered(root.clone(), String::new())
+                        .from_electron(selected.map(key), Some(place));
+                    let text = serde_json::to_string(&position).unwrap();
+                    assert!(position == serde_json::from_str(&text).unwrap());
+                    desk.restore(vec![(Page::new(419), Some(position))], 0, w, cx);
+                    let shown: Vec<_> = desk.page.rows();
+                    let shown = shown.iter().filter(|row| row.relation.is_none());
+                    let shown: Vec<_> = shown.map(|row| row.id).collect();
+                    let top = desk.rows[desk.snapshot().top.item_ix].id;
+                    let captured = desk.capture().0.remove(0);
+                    assert_eq!(captured.electron, None, "the place is native from now on");
+                    (shown, top, desk.page.selected)
+                };
+
+                let first: Vec<_> = own().filter(|row| deep(row.id) <= 1).map(|row| row.id).collect();
+                let (shown, top, selected) = show(None, vec![root.to_uppercase()], 1.5);
+                assert_eq!(shown, first, "only the root is unfolded");
+                assert_eq!((top, selected), (first[1], whole.root));
+
+                // The selected issue stays in sight, whatever was folded around it.
+                let (shown, _, selected) = show(Some(deepest), vec![], 0.);
+                assert_eq!(selected, deepest);
+                assert!(shown.contains(&deepest) && shown.len() < own().count());
+
+                let all: Vec<_> = own().map(|row| row.id).collect();
+                let (shown, top, _) = show(None, all.iter().map(|id| key(*id)).collect(), 1e6);
+                assert_eq!(shown, all);
+                assert_eq!(top, *all.last().unwrap(), "the tree is shorter than it was");
                 desk
             });
             base::Root::new(view, w, cx)

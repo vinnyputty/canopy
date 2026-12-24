@@ -62,6 +62,7 @@ impl Profile {
         Self {
             directory: "/nonexistent/canopy".into(),
             pilot: None,
+            electron: None,
             isolated: None,
         }
     }
