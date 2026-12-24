@@ -31,7 +31,7 @@ export async function createDemoFixture() {
       );
     },
     openIssue: (): never => {
-      throw new Error('Demo issues exist only in Canopy.');
+      throw new Error('Demo issues exist only in Canopy Electron.');
     },
     connection: {
       id: 'demo',

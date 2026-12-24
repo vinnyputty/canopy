@@ -149,19 +149,19 @@ export function linuxCredentialStorageError(
   backend?: string,
 ) {
   if (backend === 'basic_text' && selection?.reason === 'secret-service')
-    return 'A Secret Service keyring is available, but Electron selected its insecure basic backend. Restart Canopy with --password-store=gnome-libsecret.';
+    return 'A Secret Service keyring is available, but Electron selected its insecure basic backend. Restart Canopy Electron with --password-store=gnome-libsecret.';
   switch (selection?.reason) {
     case 'secret-service':
-      return 'A Secret Service keyring is available, but libsecret could not provide encryption. Unlock the keyring and check that libsecret is installed, then restart Canopy.';
+      return 'A Secret Service keyring is available, but libsecret could not provide encryption. Unlock the keyring and check that libsecret is installed, then restart Canopy Electron.';
     case 'command-line':
       return 'Secure credential storage is unavailable because the selected --password-store backend did not provide encryption. Start a desktop keyring, then choose its backend.';
     case 'secret-service-unavailable':
-      return 'Secure credential storage is unavailable because no Secret Service keyring was found. Start and unlock GNOME Keyring or KeePassXC, then restart Canopy.';
+      return 'Secure credential storage is unavailable because no Secret Service keyring was found. Start and unlock GNOME Keyring or KeePassXC, then restart Canopy Electron.';
     case 'secret-service-unknown':
-      return 'Secure credential storage is unavailable. Canopy could not determine whether your session has a Secret Service keyring. If your keyring is running, restart Canopy with --password-store=gnome-libsecret; otherwise start and unlock GNOME Keyring or KeePassXC first.';
+      return 'Secure credential storage is unavailable. Canopy Electron could not determine whether your session has a Secret Service keyring. If your keyring is running, restart Canopy Electron with --password-store=gnome-libsecret; otherwise start and unlock GNOME Keyring or KeePassXC first.';
     case 'desktop':
-      return 'Secure credential storage is unavailable from this desktop keyring. Unlock or configure the keyring, then restart Canopy.';
+      return 'Secure credential storage is unavailable from this desktop keyring. Unlock or configure the keyring, then restart Canopy Electron.';
     default:
-      return 'Secure credential storage is unavailable. Start and unlock your desktop keyring, then restart Canopy.';
+      return 'Secure credential storage is unavailable. Start and unlock your desktop keyring, then restart Canopy Electron.';
   }
 }

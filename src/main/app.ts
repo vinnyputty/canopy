@@ -57,9 +57,10 @@ import { configureLinuxCredentialStore } from './credentials';
 import { demoWorkspace } from './demo';
 import { recoverWorkspaceViews } from '../shared/views';
 
+// The profile folder and the keychain entry take this name.
 app.setName('Canopy');
 if (process.platform === 'win32') app.setAppUserModelId('app.canopy.desktop');
-if (process.platform === 'linux') app.setDesktopName('canopy.desktop');
+if (process.platform === 'linux') app.setDesktopName('canopy-electron.desktop');
 configureLinuxCredentialStore((store) =>
   app.commandLine.appendSwitch('password-store', store),
 );
@@ -330,10 +331,11 @@ async function start(
   let clearTransferReload: (() => void) | undefined;
   const showWorkspaceReloadFailure = (
     owner: BrowserWindow,
-    message = 'Workspace transferred, but reload failed. Restart Canopy before editing.',
+    message = 'Workspace transferred, but reload failed. Restart Canopy Electron before editing.',
   ) =>
     dialog.showMessageBox(owner, {
       type: 'error',
+      title: 'Canopy Electron',
       message,
       buttons: ['OK'],
       defaultId: 0,
@@ -379,7 +381,7 @@ async function start(
           owner,
           transferred
             ? undefined
-            : 'The workspace could not load. Restart Canopy to try again.',
+            : 'The workspace could not load. Restart Canopy Electron to try again.',
         ).catch(() => {});
       };
       const loaded = () => {
@@ -451,12 +453,12 @@ async function start(
       )
         throw new Error('Invalid handoff owner.');
       if (!window || window.isDestroyed())
-        throw new Error('Canopy is closing.');
+        throw new Error('Canopy Electron is closing.');
       if (closingWindow) return { session: '', closeSettled: false };
-      if (quitting) throw new Error('Canopy is closing.');
+      if (quitting) throw new Error('Canopy Electron is closing.');
       const owner = window;
       if (departingHandoffOwner === owner)
-        throw new Error('Canopy is replacing the workspace.');
+        throw new Error('Canopy Electron is replacing the workspace.');
       resetHandoffCancellation();
       replacingHandoffRenderer = false;
       return handoffs.ready((state) => {
@@ -1025,7 +1027,7 @@ async function start(
       minHeight: Math.min(600, saved?.bounds.height ?? 600),
       ...(saved?.bounds ?? {}),
       show: !saved?.maximized,
-      title: demoMode ? 'Canopy — Demo' : 'Canopy',
+      title: demoMode ? 'Canopy Electron — Demo' : 'Canopy Electron',
       icon: join(
         __dirname,
         process.platform === 'win32'
@@ -1241,6 +1243,7 @@ async function start(
           throw error;
         const { response } = await dialog.showMessageBox(created, {
           type: 'warning',
+          title: 'Canopy Electron',
           message:
             error instanceof WorkspaceLoadFailure
               ? 'The workspace could not load.'
@@ -1249,11 +1252,11 @@ async function start(
                 : 'The workspace could not be saved.',
           detail:
             error instanceof WorkspaceLoadFailure
-              ? `${error.message}\n\nYour saved workspace will be left unchanged. Changes made since loading failed have not been saved and will be lost if you close anyway. Keep Canopy open to repair the problem or use Reload workspace.`
+              ? `${error.message}\n\nYour saved workspace will be left unchanged. Changes made since loading failed have not been saved and will be lost if you close anyway. Keep Canopy Electron open to repair the problem or use Reload workspace.`
               : error === timedOut ||
                   error instanceof WorkspaceSnapshotUnconfirmed
-                ? 'Keep Canopy open to allow saving or recovery. Closing anyway abandons unfinished writes and may lose the latest workspace changes.'
-                : `${error instanceof Error ? error.message : String(error)}\n\nThe renderer is unavailable. Keep Canopy open to repair storage and retry closing; only workspace changes already received can be retried. Closing anyway abandons those changes.`,
+                ? 'Keep Canopy Electron open to allow saving or recovery. Closing anyway abandons unfinished writes and may lose the latest workspace changes.'
+                : `${error instanceof Error ? error.message : String(error)}\n\nThe renderer is unavailable. Keep Canopy Electron open to repair storage and retry closing; only workspace changes already received can be retried. Closing anyway abandons those changes.`,
           buttons: ['Keep open', 'Close anyway'],
           defaultId: 0,
           cancelId: 0,
@@ -1427,9 +1430,9 @@ async function start(
       ...(process.platform === 'darwin'
         ? [
             {
-              label: 'Canopy',
+              label: 'Canopy Electron',
               submenu: [
-                { label: 'About Canopy', click: showSupport },
+                { label: 'About Canopy Electron', click: showSupport },
                 ...(!demoMode
                   ? [
                       {
@@ -1439,8 +1442,8 @@ async function start(
                     ]
                   : [{ label: 'Close demo', click: () => window?.close() }]),
                 { type: 'separator' as const },
-                { role: 'hide' as const },
-                { role: 'quit' as const },
+                { role: 'hide' as const, label: 'Hide Canopy Electron' },
+                { role: 'quit' as const, label: 'Quit Canopy Electron' },
               ],
             },
           ]
@@ -1519,7 +1522,10 @@ async function start(
     focusRequested = true;
     void showWindow()
       .catch((error) =>
-        dialog.showErrorBox('Canopy could not open', (error as Error).message),
+        dialog.showErrorBox(
+          'Canopy Electron could not open',
+          (error as Error).message,
+        ),
       )
       .finally(() => {
         pendingFocusRequests -= 1;
@@ -1575,7 +1581,10 @@ export function launch(
     .whenReady()
     .then(() => start(createFixture, demoMode))
     .catch((error) => {
-      dialog.showErrorBox('Canopy could not start', (error as Error).message);
+      dialog.showErrorBox(
+        'Canopy Electron could not start',
+        (error as Error).message,
+      );
       app.quit();
     });
   app.on('window-all-closed', () => {

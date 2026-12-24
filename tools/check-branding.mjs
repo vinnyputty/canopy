@@ -28,6 +28,21 @@ assert.equal(
 );
 assert.equal(manifest.build.linux.syncDesktopName, true);
 assert.equal(manifest.build.appId, 'app.canopy.desktop');
+// Windows installs into a folder with this name.
+assert.equal(manifest.name, 'canopy');
+assert.equal(manifest.build.productName, 'Canopy Electron');
+assert.equal(manifest.build.linux.desktop.entry.Name, 'Canopy Electron');
+for (const name of [
+  manifest.build.linux.executableName,
+  manifest.build.linux.desktop.entry.StartupWMClass,
+  manifest.build.deb.packageName,
+])
+  assert.equal(name, 'canopy-electron');
+// A later package may take the name `canopy`, so only old versions conflict.
+assert.deepEqual(manifest.build.deb.fpm, [
+  '--replaces=canopy (<= 0.1.0)',
+  '--conflicts=canopy (<= 0.1.0)',
+]);
 assert.equal(manifest.build.directories.buildResources, 'assets/branding');
 assert.ok(manifest.build.files.includes('dist/branding/**'));
 assert.equal(manifest.build.linux.icon, 'assets/branding/icons');

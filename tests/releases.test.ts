@@ -60,26 +60,32 @@ it('requires explicit matching OS/CPU/version installer names', () => {
     ['linux', 'arm64', 'linux-arm64.deb'],
   ]) {
     assert.equal(
-      compatibleAsset(`Canopy-1.0.0-${suffix}`, '1.0.0', os, arch),
+      compatibleAsset(`Canopy-Electron-1.0.0-${suffix}`, '1.0.0', os, arch),
       true,
     );
     assert.equal(
-      compatibleAsset(`Canopy-0.9.0-${suffix}`, '1.0.0', os, arch),
+      compatibleAsset(`Canopy-Electron-0.9.0-${suffix}`, '1.0.0', os, arch),
       false,
     );
   }
   for (const name of [
-    'Canopy-1.0.0-arm64.dmg',
-    'Canopy-1.0.0.dmg',
-    'Canopy-1.0.0-mac-x64.dmg',
-    'Canopy-1.0.0-win-arm64.exe',
-    'Canopy-1.0.0-linux-amd64.deb',
+    'Canopy-Electron-1.0.0-arm64.dmg',
+    'Canopy-Electron-1.0.0.dmg',
+    'Canopy-Electron-1.0.0-mac-x64.dmg',
+    'Canopy-Electron-1.0.0-win-arm64.exe',
+    'Canopy-Electron-1.0.0-linux-amd64.deb',
+    'Canopy-1.0.0-mac-arm64.dmg',
     'SHA256SUMS',
     'source.zip',
   ])
     assert.equal(compatibleAsset(name, '1.0.0', 'darwin', 'arm64'), false);
   assert.equal(
-    compatibleAsset('Canopy-1.0.0-mac-arm64.dmg', '1.0.0', 'darwin', 'riscv64'),
+    compatibleAsset(
+      'Canopy-Electron-1.0.0-mac-arm64.dmg',
+      '1.0.0',
+      'darwin',
+      'riscv64',
+    ),
     false,
   );
 });

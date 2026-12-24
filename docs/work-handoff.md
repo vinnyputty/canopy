@@ -8,10 +8,10 @@ Templates do not receive connection accounts, credentials, internal storage path
 
 ## Open an existing issue or saved view from a terminal
 
-Run the Canopy executable with `--canopy-open` followed by one quoted payload. The app opens normally if it is not running; an existing instance receives the command and uses its existing window. This optional CLI does not install or register an OS protocol.
+Run the Canopy Electron executable with `--canopy-open` followed by one quoted payload. The examples use the Linux command, `canopy-electron`. On macOS, use `"/Applications/Canopy Electron.app/Contents/MacOS/Canopy Electron"` in its place. The app opens normally if it is not running; an existing instance receives the command and uses its existing window. This optional CLI does not install or register an OS protocol.
 
 ```sh
-Canopy --canopy-open 'canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo%2342&key=team%2Frepo%2343'
+canopy-electron --canopy-open 'canopy://handoff/issue?connection=account-a&provider=github&host=github.com&root=team%2Frepo%2342&key=team%2Frepo%2343'
 ```
 
 The connection ID must identify the exact locally known account. IDs such as `github:HASH`, `token:HASH` and `GRANT:SITE` are opaque local identifiers, not API tokens. Obtain the exact ID from your local workspace's connection references; do not put account names, tokens, or credentials in the payload. Jira uses its exact known HTTPS host and issue keys, for example `root=CAN-100&key=CAN-111`. GitHub supports `github.com` only, and the issue repository must match the root repository. Entire `.` and `..` repository segments are rejected, including encoded forms. Dotted names remain supported.
@@ -21,7 +21,7 @@ The root must already be known in the workspace, with a confirmed tree containin
 Open a saved view by its exact existing local ID:
 
 ```sh
-Canopy --canopy-open 'canopy://handoff/view?view=triage'
+canopy-electron --canopy-open 'canopy://handoff/view?view=triage'
 ```
 
 The view must exist uniquely, its referenced connections must still exist, and every configured source must have confirmed data in the current renderer. Deleted views, disconnected references, and unavailable sources fail without selecting another view or loading a new root.
@@ -29,7 +29,7 @@ The view must exist uniquely, its referenced connections must still exist, and e
 Development launch forwards the same arguments:
 
 ```sh
-bazel run //:dev -- --canopy-open 'canopy://handoff/view?view=triage'
+bazel run //:electron_dev -- --canopy-open 'canopy://handoff/view?view=triage'
 ```
 
 For a deliberately isolated demo profile, the direct development executable convention is `electron APP_PATH --canopy-demo --canopy-open PAYLOAD`; a packaged executable omits `APP_PATH`. The pinned Playwright runtime prefix `--inspect=0 --remote-debugging-port=0` (preceded by `--no-sandbox` on Linux unless the command has the documented final sandbox suffix) is consumed only before the application path or packaged application arguments. The optional Linux runtime suffix `--no-sandbox` is consumed only as the final argument. The issue parser supports Jira/GitHub identities; the ordinary demo connection has no external provider host, so its issues are unavailable through this command. Unknown switches, extra arguments, arbitrary URLs and multiple commands in one invocation are refused. The running owner and duplicate must use the same main/demo mode and OS user profile.

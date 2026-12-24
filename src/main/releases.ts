@@ -63,7 +63,7 @@ export function compatibleAsset(
     'linux:arm64': ['linux-arm64.AppImage', 'linux-arm64.deb'],
   };
   return (prefixes[`${platform}:${arch}`] ?? []).some(
-    (suffix) => name === `Canopy-${version}-${suffix}`,
+    (suffix) => name === `Canopy-Electron-${version}-${suffix}`,
   );
 }
 export function eligibleReleases(

@@ -168,8 +168,8 @@ export function SetupHelp({
         </dd>
         <dt>Keychain or keyring unavailable</dt>
         <dd>
-          Unlock your OS keychain and restart Canopy with the original OS
-          account. On Linux, start and unlock a Secret Service keyring (GNOME
+          Unlock your OS keychain and restart Canopy Electron with the original
+          OS account. On Linux, start and unlock a Secret Service keyring (GNOME
           Keyring or KeePassXC); if needed restart with{' '}
           <code>--password-store=gnome-libsecret</code>. Keep a backup of saved
           credentials; do not delete them to retry.

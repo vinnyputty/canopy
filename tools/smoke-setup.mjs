@@ -90,7 +90,9 @@ export async function auditSetup(app, page) {
     replace('transitions', () => []);
     replace('workflowGraph', () => null);
   });
-  const sidebar = page.getByRole('complementary', { name: 'Canopy sidebar' });
+  const sidebar = page.getByRole('complementary', {
+    name: 'Canopy Electron sidebar',
+  });
   const start = () =>
     sidebar
       .getByRole('button', { name: 'Connect Jira or GitHub', exact: true })

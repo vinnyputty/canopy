@@ -198,11 +198,11 @@ async function launch(production = false, fixtureEnv = {}) {
     recordOutput(`renderer ${message.type()}`, message.text()),
   );
   page.on('pageerror', (error) => pageErrors.push(error));
-  await expect(page.getByText('Opening Canopy…')).toBeHidden({
+  await expect(page.getByText('Opening Canopy Electron…')).toBeHidden({
     timeout: 20_000,
   });
   await expect(
-    page.getByRole('complementary', { name: 'Canopy sidebar' }),
+    page.getByRole('complementary', { name: 'Canopy Electron sidebar' }),
   ).toBeVisible();
 }
 
@@ -1978,7 +1978,7 @@ try {
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await expect(page.locator('.error-banner')).toContainText(
-    'Demo issues exist only in Canopy.',
+    'Demo issues exist only in Canopy Electron.',
   );
   await expect(issue('CAN-109')).toBeFocused();
   await issue('CAN-109')
@@ -2984,12 +2984,14 @@ try {
 
   await page.getByTitle('Open in Jira', { exact: true }).first().click();
   const errorText = page.locator('.error-banner span').first();
-  await expect(errorText).toContainText('Demo issues exist only in Canopy.');
+  await expect(errorText).toContainText(
+    'Demo issues exist only in Canopy Electron.',
+  );
   await expect(errorText).toHaveCSS('user-select', 'text');
   await errorText.selectText();
   await page.keyboard.press(`${modifier}+c`);
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain(
-    'Demo issues exist only in Canopy.',
+    'Demo issues exist only in Canopy Electron.',
   );
 
   // Context actions operate on the clicked tab, including inactive tabs.
@@ -3010,7 +3012,7 @@ try {
     'Couldn’t open CAN-100:',
   );
   await expect(page.locator('.error-banner')).toContainText(
-    'Demo issues exist only in Canopy.',
+    'Demo issues exist only in Canopy Electron.',
   );
   await page.getByRole('tab', { name: /CAN-100/ }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Copy root link' }).click();
@@ -3554,13 +3556,15 @@ try {
 
     await page.getByTitle('Open in Jira', { exact: true }).first().click();
     const errorText = page.locator('.error-banner span').first();
-    await expect(errorText).toContainText('Demo issues exist only in Canopy.');
+    await expect(errorText).toContainText(
+      'Demo issues exist only in Canopy Electron.',
+    );
     await expect(errorText).toHaveCSS('user-select', 'text');
     await errorText.selectText();
     await page.keyboard.press(`${modifier}+c`);
     expect(
       await app.evaluate(({ clipboard }) => clipboard.readText()),
-    ).toContain('Demo issues exist only in Canopy.');
+    ).toContain('Demo issues exist only in Canopy Electron.');
 
     // Actual navigation filters participate in root views, defaults and history.
     await page.getByRole('tab', { name: /CAN-200/ }).click();

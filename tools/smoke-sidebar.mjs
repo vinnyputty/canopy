@@ -8,7 +8,9 @@ export async function auditSidebar(app, page, waitForSavedWorkspace) {
       (_electron, { method, args }) => globalThis.canopySmoke[method](...args),
       { method, args },
     );
-  const sidebar = page.getByRole('complementary', { name: 'Canopy sidebar' });
+  const sidebar = page.getByRole('complementary', {
+    name: 'Canopy Electron sidebar',
+  });
   const active = sidebar.getByRole('navigation', {
     name: 'Active tabs',
     exact: true,

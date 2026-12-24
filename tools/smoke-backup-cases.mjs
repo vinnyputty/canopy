@@ -511,7 +511,7 @@ try {
   const heldDOM = async (workspace) => {
     const panel = panelLocator();
     const sidebarClass = await page
-      .getByRole('complementary', { name: 'Canopy sidebar' })
+      .getByRole('complementary', { name: 'Canopy Electron sidebar' })
       .evaluate((sidebar) => sidebar.parentElement.className);
     const settings = page.getByRole('button', {
       name: 'Settings',
@@ -553,7 +553,7 @@ try {
     );
     expect(
       await page
-        .getByRole('complementary', { name: 'Canopy sidebar' })
+        .getByRole('complementary', { name: 'Canopy Electron sidebar' })
         .evaluate((sidebar) => sidebar.parentElement.className),
     ).toBe(sidebarClass);
     await expect(panel.locator('fieldset')).toHaveCount(2);
