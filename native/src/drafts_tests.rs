@@ -67,7 +67,10 @@ impl Disk {
         self.type_at(text, Turn::next())
     }
     fn begin(&self, text: &str) -> Check<()> {
-        self.drafts.begin(&self.permit, &self.issue, text, &mark())
+        self.drafts.begin(&self.permit, &self.issue, text, &mark(), Turn::next())
+    }
+    fn not_sent(&self) -> Check<()> {
+        self.drafts.not_sent(&self.permit, &self.issue, Turn::next())
     }
     fn get(&self, kind: Kind) -> Check<Option<Draft>> {
         self.drafts.get(&self.permit, &self.issue, kind)
@@ -168,10 +171,59 @@ fn late_saves_change_nothing() {
     disk.begin("Sent").unwrap();
     disk.type_at("Typed before", typed).unwrap();
     let meanwhile = Turn::next();
-    disk.drafts.not_sent(&disk.permit, &disk.issue).unwrap();
+    disk.not_sent().unwrap();
     disk.type_at("Typed before", typed).unwrap();
     disk.type_at("Typed meanwhile", meanwhile).unwrap();
     assert_eq!(disk.get(Kind::Comment), comment("Sent", None));
+}
+
+#[test]
+fn a_late_note_changes_nothing_newer() {
+    let disk = Disk::new();
+    let Disk { drafts, permit, issue, .. } = &disk;
+    let [early, late] = [(); 2].map(|()| Turn::next());
+    disk.type_at("Newer", late).unwrap();
+    assert_eq!(drafts.begin(permit, issue, "Older", &mark(), early), Err(NOT_SAVED));
+    assert_eq!(disk.get(Kind::Comment), comment("Newer", None));
+    disk.begin("Sent").unwrap();
+    drafts.not_sent(permit, issue, early).unwrap();
+    assert_eq!(disk.get(Kind::Comment), comment("Sent", Some(mark())));
+    let settled = Turn::next();
+    let typed = Turn::next();
+    drafts.not_sent(permit, issue, settled).unwrap();
+    disk.type_at("Typed since", typed).unwrap();
+    assert_eq!(disk.get(Kind::Comment), comment("Typed since", None));
+}
+
+#[test]
+fn a_disk_that_takes_too_long_is_not_waited_for() {
+    let short = Duration::from_millis(100);
+    let drafts = Disk::new().drafts.hurried(short);
+    let (tell, told) = mpsc::channel();
+    let undo = |tell: mpsc::Sender<&'static str>| move |_: &Drafts| tell.send("undone").unwrap();
+    assert_eq!(drafts.in_time(|_| 1, undo(tell.clone())), Some(1));
+    let late = move |_: &Drafts| thread::sleep(short * 3);
+    assert_eq!(drafts.in_time(late, undo(tell)), None);
+    assert_eq!(told.iter().collect::<Vec<_>>(), ["undone"]);
+}
+
+#[test]
+fn a_draft_goes_with_what_a_crash_left_of_it() {
+    let disk = Disk::new();
+    let half = || {
+        disk.type_comment("Hello").unwrap();
+        let half = disk.files()[0].with_extension("tmp");
+        fs::write(&half, "Hel").unwrap();
+        half
+    };
+    half();
+    disk.remove(Kind::Comment, Turn::next()).unwrap();
+    assert_eq!(disk.files(), [PathBuf::new(); 0]);
+    let stays = half();
+    fs::remove_file(&stays).unwrap();
+    fs::create_dir(&stays).unwrap();
+    let told = disk.remove(Kind::Comment, Turn::next()).unwrap_err();
+    assert!(told.contains(stays.to_str().unwrap()), "{told}");
 }
 
 #[test]
@@ -183,16 +235,16 @@ fn a_comment_that_may_have_been_sent_stays_as_it_is() {
         let (permit, issue) = (&drafts.permit(&account("one")).unwrap(), &disk.issue);
         let put = |text, base| drafts.put(permit, issue, text, base, Turn::next());
         assert_eq!(put("Hello again", None), Err(SENT));
-        assert_eq!(drafts.begin(permit, issue, "Hello", &mark()), Err(SENT));
+        assert_eq!(drafts.begin(permit, issue, "Hello", &mark(), Turn::next()), Err(SENT));
         assert_eq!(put("New", Some("Old")), Ok(()));
         let saved = drafts.get(permit, issue, Kind::Comment);
         assert_eq!(saved, comment("Hello", Some(mark())));
     }
-    disk.drafts.not_sent(&disk.permit, &disk.issue).unwrap();
+    disk.not_sent().unwrap();
     assert_eq!(disk.get(Kind::Comment), comment("Hello", None));
     disk.begin("Hello").unwrap();
     disk.remove(Kind::Comment, Turn::next()).unwrap();
-    disk.drafts.not_sent(&disk.permit, &disk.issue).unwrap();
+    disk.not_sent().unwrap();
     assert_eq!(disk.get(Kind::Comment), Ok(None));
 }
 
@@ -240,7 +292,7 @@ fn a_file_that_cannot_be_used_is_refused_and_left_alone() {
             disk.get(Kind::Comment).map(|_| ()),
             disk.type_comment("Again"),
             disk.begin("Again"),
-            disk.drafts.not_sent(&disk.permit, &disk.issue),
+            disk.not_sent(),
         ] {
             let reason = result.expect_err(&format!("{contents:.90}"));
             assert_eq!(reason == NEWER, is_newer, "{contents:.90}");
@@ -294,8 +346,8 @@ fn disconnecting_deletes_the_drafts_and_stops_late_saves() {
     assert_eq!(disk.get(Kind::Comment), Ok(None));
     disk.remove(Kind::Comment, Turn::next()).unwrap();
     assert_eq!(disk.begin("Hello"), Err(DISCONNECTED));
-    disk.drafts.begin(&permit, &disk.issue, "Hello", &mark()).unwrap();
-    disk.drafts.not_sent(&old, &disk.issue).unwrap();
+    disk.drafts.begin(&permit, &disk.issue, "Hello", &mark(), Turn::next()).unwrap();
+    disk.drafts.not_sent(&old, &disk.issue, Turn::next()).unwrap();
     let kept = disk.drafts.get(&permit, &disk.issue, Kind::Comment);
     assert_eq!(kept, comment("Hello", Some(mark())));
 

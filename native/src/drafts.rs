@@ -4,7 +4,7 @@ use crate::{
     accounts::Account,
     live::{Check, intern_name},
     model::Issue,
-    profile::Profile,
+    profile::{Profile, staged},
     saved_trees::{Permit, Permits, Turn, folder},
     texts::{Kept, Kind},
 };
@@ -17,18 +17,24 @@ use std::{
     io::{ErrorKind, Read},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, mpsc},
+    thread,
+    time::Duration,
 };
 
 const VERSION: u64 = 1;
 const LARGEST: u64 = 1024 * 1024;
+/// How long the disk may take before nobody waits for it anymore.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 pub(crate) const NOT_SAVED: &str = "Your draft isn't saved on this computer. Check the space left on the disk and the folder's permissions.";
 pub(crate) const TOO_LARGE: &str =
     "Your draft isn't saved on this computer, because it's too long. Shorten it.";
 pub(crate) const NEWER: &str = "The draft saved for this issue is from a newer version of Canopy. Update Canopy to continue it.";
-pub(crate) const SENT: &str =
-    "This comment was sent, and Canopy doesn't know yet whether it was added. Check first.";
+pub(crate) const SENT: &str = "Your latest text isn't saved on this computer. Canopy first has to know whether the comment you sent was added.";
+pub(crate) const STUCK: &str = "The disk takes too long to answer.";
+pub(crate) const OUTDATED: &str =
+    "The draft on this computer may be out of date, because the disk takes too long to answer.";
 pub(crate) const DISCONNECTED: &str = "This account was disconnected.";
 
 /// What the provider had right before a comment was sent, to tell later whether it was added.
@@ -113,6 +119,9 @@ pub(crate) struct Drafts {
     /// Locked while the disk is busy, so the window must stay away from it.
     files: Arc<Mutex<Files>>,
     permits: Permits,
+    /// For names of files, which don't have to wait for the disk.
+    profile: Profile,
+    patience: Duration,
 }
 
 struct Files {
@@ -129,7 +138,36 @@ impl Drafts {
                 newest: BTreeMap::new(),
             })),
             permits: Permits::default(),
+            profile: profile.clone(),
+            patience: PATIENCE,
         }
+    }
+
+    /// Does `job`, or gives up on a disk that takes too long. The job can't be stopped, so `undo`
+    /// follows if it ends after that.
+    pub(crate) fn in_time<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Self) -> T + Send + 'static,
+        undo: impl FnOnce(&Self) + Send + 'static,
+    ) -> Option<T> {
+        // Without room for an answer, one that nobody takes is an error.
+        let (tell, told) = mpsc::sync_channel(0);
+        let drafts = self.clone();
+        thread::spawn(move || {
+            let done = job(&drafts);
+            if tell.send(done).is_err() {
+                undo(&drafts);
+            }
+        });
+        told.recv_timeout(self.patience).ok()
+    }
+
+    /// Why a draft may still be there after its removal took too long.
+    pub(crate) fn left(&self, permit: &Permit, issue: &Issue, kind: Kind) -> &'static str {
+        intern_name(&format!(
+            "The draft may still be on this computer, because the disk takes too long to answer. If so, delete the file {}.",
+            path(&self.profile, &permit.account, issue, kind).display()
+        ))
     }
 
     fn files(&self) -> MutexGuard<'_, Files> {
@@ -180,13 +218,15 @@ impl Drafts {
         files.save(&permit.account, issue, draft)
     }
 
-    /// Notes that a comment is about to be sent. It must not be sent if this fails.
+    /// Notes that a comment is about to be sent, unless something newer than `turn` came first. It
+    /// must not be sent if this fails.
     pub(crate) fn begin(
         &self,
         permit: &Permit,
         issue: &Issue,
         text: &str,
         mark: &Mark,
+        turn: Turn,
     ) -> Check<()> {
         let mut files = self.files();
         if !self.permits.allows(permit) {
@@ -196,7 +236,10 @@ impl Drafts {
             return Err(SENT);
         }
         let path = files.path(&permit.account, issue, Kind::Comment);
-        files.newest.insert(path.clone(), Turn::next());
+        if !files.is_newest(&path, turn) {
+            return Err(NOT_SAVED);
+        }
+        files.newest.insert(path.clone(), turn);
         let draft = Draft::Comment {
             text: text.into(),
             sent: Some(mark.clone()),
@@ -210,10 +253,12 @@ impl Drafts {
             .map_err(|_| NOT_SAVED)
     }
 
-    /// Makes a comment an ordinary draft again, once it is certain that it wasn't added.
-    pub(crate) fn not_sent(&self, permit: &Permit, issue: &Issue) -> Check<()> {
+    /// Makes a comment an ordinary draft again, once it is certain that it wasn't added. This
+    /// changes nothing that is newer than `turn`.
+    pub(crate) fn not_sent(&self, permit: &Permit, issue: &Issue, turn: Turn) -> Check<()> {
         let mut files = self.files();
-        if !self.permits.allows(permit) {
+        let path = files.path(&permit.account, issue, Kind::Comment);
+        if !self.permits.allows(permit) || !files.is_newest(&path, turn) {
             return Ok(());
         }
         let Some(Draft::Comment { text, .. }) =
@@ -221,8 +266,7 @@ impl Drafts {
         else {
             return Ok(());
         };
-        let path = files.path(&permit.account, issue, Kind::Comment);
-        files.newest.insert(path, Turn::next());
+        files.newest.insert(path, turn);
         files.save(&permit.account, issue, Draft::Comment { text, sent: None })
     }
 
@@ -241,13 +285,19 @@ impl Drafts {
             return Ok(());
         }
         files.newest.insert(path.clone(), turn);
-        match fs::remove_file(&path) {
-            Err(e) if e.kind() != ErrorKind::NotFound => Err(intern_name(&format!(
-                "The draft was not removed from this computer. Delete the file {}.",
-                path.display()
-            ))),
-            _ => Ok(()),
+        // A crash during a save can leave the text in the second file.
+        for file in [path.clone(), staged(&path)] {
+            match fs::remove_file(&file) {
+                Err(e) if e.kind() != ErrorKind::NotFound => {
+                    return Err(intern_name(&format!(
+                        "The draft was not removed from this computer. Delete the file {}.",
+                        file.display()
+                    )));
+                }
+                _ => {}
+            }
         }
+        Ok(())
     }
 
     pub(crate) fn list(&self, permit: &Permit) -> Listed {
@@ -280,6 +330,10 @@ impl Drafts {
     }
 }
 
+fn path(profile: &Profile, account: &str, issue: &Issue, kind: Kind) -> PathBuf {
+    profile.drafts().join(folder(account)).join(file_name(issue, kind))
+}
+
 impl Files {
     fn folder(&self, account: &str) -> PathBuf {
         self.profile.drafts().join(folder(account))
@@ -292,7 +346,7 @@ impl Files {
     }
 
     fn path(&self, account: &str, issue: &Issue, kind: Kind) -> PathBuf {
-        self.folder(account).join(file_name(issue, kind))
+        path(&self.profile, account, issue, kind)
     }
 
     fn is_newest(&self, path: &Path, turn: Turn) -> bool {
@@ -358,6 +412,28 @@ impl Files {
             .create(self.folder(account))
             .and_then(|_| self.profile.replace(&path, &bytes))
             .map_err(|_| NOT_SAVED)
+    }
+}
+
+#[cfg(test)]
+impl Drafts {
+    /// The same files for someone with less patience.
+    pub(crate) fn hurried(mut self, patience: Duration) -> Self {
+        self.patience = patience;
+        self
+    }
+
+    /// Keeps everyone else away from the files for a while, as a stuck disk would.
+    pub(crate) fn hold(&self, time: Duration) -> thread::JoinHandle<()> {
+        let (tell, told) = mpsc::channel();
+        let drafts = self.clone();
+        let holder = thread::spawn(move || {
+            let _files = drafts.files();
+            tell.send(()).unwrap();
+            thread::sleep(time);
+        });
+        told.recv().unwrap();
+        holder
     }
 }
 

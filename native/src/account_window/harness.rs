@@ -5,12 +5,12 @@ use super::{
     workspace::{Store, Workspace},
 };
 use crate::{
-    accounts::text::Arrival,
+    accounts::text::{Arrival, Settled, check_noted, send_noted},
     desk::{
         edit::Problem,
         position::{Goal, Position},
     },
-    drafts::{self, Drafts, Mark},
+    drafts::{Drafts, Mark},
     fields::{Change, Choices, Current, FieldProblem},
     handoff,
     instance::Request,
@@ -18,9 +18,9 @@ use crate::{
     model::{Facet, Issue, Page},
     palette,
     profile::{Profile, tests::Home},
-    saved_trees::{Permit, Turn},
+    saved_trees::Permit,
     settings::{self, Kept},
-    texts::{Kind, TextProblem},
+    texts::TextProblem,
 };
 use gpui_kit::{
     AppContext, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
@@ -156,24 +156,12 @@ fn add_comment(
     permit: &Permit,
     issue: &Issue,
     text: &str,
-) -> Result<(), TextProblem> {
+) -> Settled<Result<(), TextProblem>> {
     let mark = Mark { time: 1, seen: vec![] };
-    drafts.begin(permit, issue, text, &mark).map_err(|reason| match reason {
-        drafts::SENT => TextProblem::Unknown,
-        reason => TextProblem::Held(reason),
-    })?;
-    TEXTS.with_borrow_mut(|sent| sent.push((text.into(), false)));
-    match COMMENTED.with_borrow(|add| add(Some(text))) {
-        Ok(_) => {
-            drafts.remove(permit, issue, Kind::Comment, Turn::next()).unwrap();
-            Ok(())
-        }
-        Err(TextProblem::Unknown) => Err(TextProblem::Unknown),
-        Err(problem) => {
-            drafts.not_sent(permit, issue).unwrap();
-            Err(problem)
-        }
-    }
+    send_noted(drafts, (permit, issue), text, &mark, || {
+        TEXTS.with_borrow_mut(|sent| sent.push((text.into(), false)));
+        COMMENTED.with_borrow(|add| add(Some(text))).map(|_| ())
+    })
 }
 
 pub fn services() -> Services {
@@ -211,17 +199,14 @@ pub fn services() -> Services {
             comment: add_comment,
             check_comment: |_, drafts, permit, issue| {
                 TEXTS.with_borrow_mut(|sent| sent.push((String::new(), true)));
-                let found = COMMENTED.with_borrow(|add| add(None));
-                match &found {
-                    Ok(Arrival::Added) => {
-                        drafts.remove(permit, issue, Kind::Comment, Turn::next()).unwrap()
+                check_noted(drafts, (permit, issue), |text, _| {
+                    let found = COMMENTED.with_borrow(|add| add(None));
+                    match found {
+                        Ok(Arrival::Added(_)) => Ok(Arrival::Added(text.into())),
+                        Err(TextProblem::Unchecked(reason)) => Err(reason),
+                        Err(other) => panic!("a check can't end with {other:?}"),
+                        Ok(other) => Ok(other),
                     }
-                    Ok(Arrival::NotAdded) => drafts.not_sent(permit, issue).unwrap(),
-                    Err(_) => {}
-                }
-                found.map_err(|problem| match problem {
-                    TextProblem::Unchecked(reason) => reason,
-                    other => panic!("a check can't end with {other:?}"),
                 })
             },
         },

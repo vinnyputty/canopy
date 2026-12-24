@@ -39,6 +39,12 @@ pub(crate) enum TextProblem {
     Unknown,
     /// As unknown as before, and why a check couldn't tell.
     Unchecked(&'static str),
+    /// As unknown as before, because the account added another comment since.
+    Another,
+    /// Nothing was sent now. What the draft on the disk says was sent before is still unknown.
+    Sent,
+    /// The comment was added as it was before the last changes, with this text.
+    Earlier(String),
 }
 
 impl TextProblem {
@@ -49,7 +55,7 @@ impl TextProblem {
         (length(provider, text) > longest(provider)).then_some(Self::TooLong)
     }
     pub(crate) fn is_unknown(&self) -> bool {
-        matches!(self, Self::Unknown | Self::Unchecked(_))
+        matches!(self, Self::Unknown | Self::Unchecked(_) | Self::Another | Self::Sent)
     }
 }
 

@@ -20,6 +20,8 @@ pub const DENIED: &str = "Access denied. Check the selected repositories or Jira
 pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
 pub const UNAVAILABLE: &str = "This can't be changed on this issue.";
+/// The account added a comment that may be the one a check looks for.
+const ANOTHER: &str = "There is another comment.";
 const DETAILS: &str = "Check your connection details and token type.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
@@ -156,6 +158,7 @@ fn request(
         Some("limited") => LIMITED,
         Some("offline") => OFFLINE,
         Some("unavailable") => UNAVAILABLE,
+        Some("another") => ANOTHER,
         _ => DETAILS,
     })
 }

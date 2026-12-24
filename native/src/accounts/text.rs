@@ -1,8 +1,8 @@
 //! Reads and saves the description of an issue, and adds comments to it.
 
-use super::{Account, DENIED, DETAILS, EXPIRED, note, reader, request, unanswered};
+use super::{ANOTHER, Account, DENIED, DETAILS, EXPIRED, note, reader, request, unanswered};
 use crate::{
-    drafts::{Draft, Drafts, Mark, SENT},
+    drafts::{Draft, Drafts, Mark, NOT_SAVED, OUTDATED, SENT, STUCK},
     live::Check,
     model::Issue,
     saved_trees::{Permit, Turn},
@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::SystemTime;
 
-const UNSETTLED: &str = "It can take a minute until the provider can say.";
+const UNSETTLED: &str = "It can take two minutes until the provider can say.";
 const NOT_WAITING: &str = "No comment on this issue is waiting for a check.";
 const MOST_SEEN: usize = 1000;
 
@@ -22,15 +22,95 @@ pub(crate) type ReadDescription = fn(&Account, &Issue) -> Check<Option<String>>;
 pub(crate) type SaveDescription =
     fn(&Account, &Issue, &str, &str, bool) -> Result<String, TextProblem>;
 pub(crate) type SendComment =
-    fn(&Account, &Drafts, &Permit, &Issue, &str) -> Result<(), TextProblem>;
-pub(crate) type CheckComment = fn(&Account, &Drafts, &Permit, &Issue) -> Check<Arrival>;
+    fn(&Account, &Drafts, &Permit, &Issue, &str) -> Settled<Result<(), TextProblem>>;
+pub(crate) type CheckComment = fn(&Account, &Drafts, &Permit, &Issue) -> Settled<Check<Arrival>>;
+
+/// What became of a comment. Then whether its draft on the disk is as it should be after that, if
+/// anything was done with it.
+pub(crate) type Settled<T> = (T, Option<Check<()>>);
 
 /// What became of a comment after its answer was lost.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Arrival {
-    Added,
+    /// It was added with this text.
+    Added(String),
     /// It may be sent again.
     NotAdded,
+    /// It is still unknown, because the account added another comment since.
+    Another,
+}
+
+/// Sends a comment with `post`, and settles its draft.
+///
+/// The draft says that the comment was sent before it is, and until its outcome is certain. A
+/// comment that may have been sent already isn't sent again, whoever asks.
+pub(crate) fn send_noted(
+    drafts: &Drafts,
+    (permit, issue): (&Permit, &Issue),
+    text: &str,
+    mark: &Mark,
+    post: impl FnOnce() -> Result<(), TextProblem>,
+) -> Settled<Result<(), TextProblem>> {
+    let place = (permit.clone(), issue.clone());
+    let (undone, note) = (place.clone(), (text.to_owned(), mark.clone()));
+    let turn = Turn::next();
+    let noted = drafts.in_time(
+        move |drafts| drafts.begin(&place.0, &place.1, &note.0, &note.1, turn),
+        // Nothing is sent anymore by then.
+        move |drafts| {
+            let _ = drafts.not_sent(&undone.0, &undone.1, turn);
+        },
+    );
+    match noted.unwrap_or(Err(NOT_SAVED)) {
+        Ok(()) => {}
+        Err(SENT) => return (Err(TextProblem::Sent), Some(Err(SENT))),
+        Err(reason) => return (Err(TextProblem::Held(reason)), Some(Err(reason))),
+    }
+    let outcome = post();
+    let draft = match &outcome {
+        Ok(()) => forget(drafts, permit, issue),
+        // Only a check settles it.
+        Err(problem) if problem.is_unknown() => Ok(()),
+        Err(_) => take_back(drafts, permit, issue),
+    };
+    (outcome, Some(draft))
+}
+
+/// Looks with `find` for the comment that the draft says was sent, and settles the draft. After an
+/// error it is as unknown as before.
+pub(crate) fn check_noted(
+    drafts: &Drafts,
+    (permit, issue): (&Permit, &Issue),
+    find: impl FnOnce(&str, &Mark) -> Check<Arrival>,
+) -> Settled<Check<Arrival>> {
+    let place = (permit.clone(), issue.clone());
+    let saved = drafts.in_time(move |drafts| drafts.get(&place.0, &place.1, Kind::Comment), |_| ());
+    let (text, mark) = match saved.unwrap_or(Err(STUCK)) {
+        Ok(Some(Draft::Comment { text, sent: Some(mark) })) => (text, mark),
+        Ok(_) => return (Err(NOT_WAITING), None),
+        Err(reason) => return (Err(reason), None),
+    };
+    let found = find(&text, &mark);
+    let draft = match &found {
+        Ok(Arrival::Added(_)) => Some(forget(drafts, permit, issue)),
+        Ok(Arrival::NotAdded) => Some(take_back(drafts, permit, issue)),
+        Ok(Arrival::Another) | Err(_) => None,
+    };
+    (found, draft)
+}
+
+fn forget(drafts: &Drafts, permit: &Permit, issue: &Issue) -> Check<()> {
+    let (place, turn) = ((permit.clone(), issue.clone()), Turn::next());
+    drafts
+        .in_time(move |drafts| drafts.remove(&place.0, &place.1, Kind::Comment, turn), |_| ())
+        .unwrap_or_else(|| Err(drafts.left(permit, issue, Kind::Comment)))
+}
+
+fn take_back(drafts: &Drafts, permit: &Permit, issue: &Issue) -> Check<()> {
+    let (place, turn) = ((permit.clone(), issue.clone()), Turn::next());
+    drafts
+        .in_time(move |drafts| drafts.not_sent(&place.0, &place.1, turn), |_| ())
+        .unwrap_or(Err(OUTDATED))
 }
 
 #[derive(Deserialize)]
@@ -187,15 +267,11 @@ impl Account {
         permit: &Permit,
         issue: &Issue,
         text: &str,
-    ) -> Result<(), TextProblem> {
+    ) -> Settled<Result<(), TextProblem>> {
         let mut worker = super::Worker::new(reader);
         self.send_comment_with(drafts, permit, issue, text, |message| worker.exchange(message))
     }
 
-    /// Adds a comment and removes its draft.
-    ///
-    /// The draft says that the comment was sent before it is, and until its outcome is certain. A
-    /// comment that may have been sent already isn't sent again, whoever asks.
     fn send_comment_with(
         &self,
         drafts: &Drafts,
@@ -203,7 +279,28 @@ impl Account {
         issue: &Issue,
         text: &str,
         mut send: impl FnMut(&Value) -> Check<Value>,
-    ) -> Result<(), TextProblem> {
+    ) -> Settled<Result<(), TextProblem>> {
+        let mark = match self.mark(issue, text, &mut send) {
+            Ok(mark) => mark,
+            Err(problem) => return (Err(problem), None),
+        };
+        send_noted(drafts, (permit, issue), text, &mark, || {
+            let more = json!({"author": self.id, "value": text, "mark": mark});
+            let message = self.message("comment", issue, more);
+            match Added::parse(self.write(&message, false, &mut send)?) {
+                Some(Added { added: Some(_) }) => Ok(()),
+                _ => Err(TextProblem::Unknown),
+            }
+        })
+    }
+
+    /// Finds out what a later check has to know, if the comment may be sent at all.
+    fn mark(
+        &self,
+        issue: &Issue,
+        text: &str,
+        send: impl FnOnce(&Value) -> Check<Value>,
+    ) -> Result<Mark, TextProblem> {
         if !self.may_write(issue) {
             return Err(TextProblem::Denied);
         }
@@ -214,7 +311,7 @@ impl Account {
             return Err(problem);
         }
         let message = self.message("comment-mark", issue, json!({"author": self.id}));
-        let mark = request(&self.limit, SystemTime::now, &message, &mut send)
+        request(&self.limit, SystemTime::now, &message, send)
             .and_then(|data| {
                 serde_json::from_value(data)
                     .ok()
@@ -226,33 +323,7 @@ impl Account {
             .map_err(|reason| match reason {
                 DENIED | EXPIRED => TextProblem::Denied,
                 reason => TextProblem::Held(self.paused(SystemTime::now()).unwrap_or(reason)),
-            })?;
-        drafts
-            .begin(permit, issue, text, &mark)
-            .map_err(|reason| match reason {
-                SENT => TextProblem::Unknown,
-                reason => TextProblem::Held(reason),
-            })?;
-        let more = json!({"author": self.id, "value": text, "mark": mark});
-        let message = self.message("comment", issue, more);
-        let outcome = self.write(&message, false, &mut send).and_then(|data| {
-            match Added::parse(data) {
-                Some(Added { added: Some(_) }) => Ok(()),
-                _ => Err(TextProblem::Unknown),
-            }
-        });
-        // If the draft can't be changed, it still says that the comment was sent, and a check
-        // settles it.
-        match &outcome {
-            Ok(()) => {
-                let _ = drafts.remove(permit, issue, Kind::Comment, Turn::next());
-            }
-            Err(TextProblem::Unknown) => {}
-            Err(_) => {
-                let _ = drafts.not_sent(permit, issue);
-            }
-        }
-        outcome
+            })
     }
 
     pub(crate) fn check_comment(
@@ -260,44 +331,33 @@ impl Account {
         drafts: &Drafts,
         permit: &Permit,
         issue: &Issue,
-    ) -> Check<Arrival> {
+    ) -> Settled<Check<Arrival>> {
         self.check_comment_with(drafts, permit, issue, |message| reader()?.exchange(message))
     }
 
-    /// Looks for a comment that was sent, and settles its draft. After an error it is as unknown as
-    /// before.
     fn check_comment_with(
         &self,
         drafts: &Drafts,
         permit: &Permit,
         issue: &Issue,
         send: impl FnOnce(&Value) -> Check<Value>,
-    ) -> Check<Arrival> {
+    ) -> Settled<Check<Arrival>> {
         if !self.may_write(issue) {
-            return Err(DENIED);
+            return (Err(DENIED), None);
         }
-        let Some(Draft::Comment {
-            text,
-            sent: Some(mark),
-        }) = drafts.get(permit, issue, Kind::Comment)?
-        else {
-            return Err(NOT_WAITING);
-        };
-        let more = json!({"author": self.id, "value": text, "mark": mark});
-        let message = self.message("comment-check", issue, more);
-        let data = request(&self.limit, SystemTime::now, &message, send).map_err(|reason| {
-            match reason {
-                DETAILS => UNSETTLED,
-                reason => self.paused(SystemTime::now()).unwrap_or(reason),
+        check_noted(drafts, (permit, issue), |text, mark| {
+            let more = json!({"author": self.id, "value": text, "mark": mark});
+            let message = self.message("comment-check", issue, more);
+            match request(&self.limit, SystemTime::now, &message, send) {
+                Ok(data) => Ok(match Added::parse(data).ok_or(UNSETTLED)?.added {
+                    Some(_) => Arrival::Added(text.into()),
+                    None => Arrival::NotAdded,
+                }),
+                Err(ANOTHER) => Ok(Arrival::Another),
+                Err(DETAILS) => Err(UNSETTLED),
+                Err(reason) => Err(self.paused(SystemTime::now()).unwrap_or(reason)),
             }
-        })?;
-        match Added::parse(data).ok_or(UNSETTLED)?.added {
-            Some(_) => {
-                let _ = drafts.remove(permit, issue, Kind::Comment, Turn::next());
-                Ok(Arrival::Added)
-            }
-            None => drafts.not_sent(permit, issue).map(|()| Arrival::NotAdded),
-        }
+        })
     }
 }
 

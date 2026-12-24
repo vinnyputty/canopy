@@ -7,15 +7,10 @@ use crate::{
     live::Check,
     saved_trees::{Permit, Turn},
 };
-use gpui_kit::FutureExt as _;
-
-/// How long the disk may take. A draft that isn't saved by then counts as not saved, so that a
-/// stuck disk can't keep the card or the app open.
-pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub(in super::super) struct Shelf {
-    drafts: Drafts,
+    pub(super) drafts: Drafts,
     permit: Permit,
     listed: Rc<Listed>,
 }
@@ -40,13 +35,21 @@ fn write(
     }
 }
 
-/// What became of a save, or that it takes too long.
-pub(super) fn in_time<F: Future<Output = Check<()>>>(
-    save: F,
-    cx: &App,
-) -> impl Future<Output = Check<()>> + use<F> {
-    let saved = save.with_timeout(PATIENCE, cx.background_executor());
-    async move { saved.await.unwrap_or(Err(NOT_SAVED)) }
+/// The same, but `None` if the disk takes too long. That way a stuck disk can't keep the card or
+/// the app open.
+fn write_in_time(
+    drafts: &Drafts,
+    permit: &Permit,
+    issue: &Issue,
+    kind: Kind,
+    draft: Option<Kept>,
+    turn: Turn,
+) -> Option<Check<()>> {
+    let (permit, issue) = (permit.clone(), issue.clone());
+    drafts.in_time(
+        move |drafts| write((drafts, &permit), &issue, kind, draft.as_ref(), turn),
+        |_| (),
+    )
 }
 
 impl Shelf {
@@ -63,10 +66,10 @@ impl Shelf {
         cx: &App,
     ) -> impl Future<Output = Check<()>> + use<> {
         let (drafts, permit, turn) = (self.drafts.clone(), self.permit.clone(), Turn::next());
-        let save = cx.background_spawn(async move {
-            write((&drafts, &permit), &issue, kind, draft.as_ref(), turn)
-        });
-        in_time(save, cx)
+        cx.background_spawn(async move {
+            let late = if draft.is_some() { NOT_SAVED } else { drafts.left(&permit, &issue, kind) };
+            write_in_time(&drafts, &permit, &issue, kind, draft, turn).unwrap_or(Err(late))
+        })
     }
 }
 
@@ -120,14 +123,15 @@ impl Desk {
         }));
     }
 
-    /// Sends the text away from the window. The sample does without.
+    /// Sends the text away from the window. The sample does without. `before` says whether the
+    /// draft was saved so far.
     pub(super) fn send_live(
         &self,
         issue: &Issue,
         kind: Kind,
-        base: &str,
-        text: &str,
+        (base, text): (&str, &str),
         check_only: bool,
+        before: Check<()>,
         cx: &App,
     ) -> Option<Task<Sent>> {
         let (account, edits) = self.trial.edits.live()?;
@@ -135,34 +139,46 @@ impl Desk {
         let (issue, turn) = (issue.clone(), Turn::next());
         let draft = Kept { text: text.into(), base: base.into(), sent: false };
         Some(cx.background_spawn(async move {
-            let shelf = (&drafts, &permit);
+            let keep = |draft, turn| write_in_time(&drafts, &permit, &issue, kind, draft, turn);
             let kept = match check_only {
-                true => Ok(()),
+                true => before,
                 // Whatever happens next, the text isn't lost.
-                false => write(shelf, &issue, kind, Some(&draft), turn),
+                false => match keep(Some(draft.clone()), turn) {
+                    Some(kept) => kept,
+                    None => return (Err(NOT_SAVED), Err(TextProblem::Held(NOT_SAVED))),
+                },
             };
             match kind {
                 Kind::Comment if check_only => {
-                    let found = (edits.check_comment)(&account, &drafts, &permit, &issue);
+                    let (found, settled) =
+                        (edits.check_comment)(&account, &drafts, &permit, &issue);
+                    let mut kept = settled.unwrap_or(kept);
                     let result = match found {
-                        Ok(Arrival::Added) => Ok(None),
-                        Ok(Arrival::NotAdded) => Err(TextProblem::Retry),
-                        Err(reason) => Err(TextProblem::Unchecked(reason)),
+                        Ok(Arrival::Added(text)) if is_same(&text, &draft.text) => {
+                            return (kept, Ok(None));
+                        }
+                        Ok(Arrival::Added(text)) => TextProblem::Earlier(text),
+                        Ok(Arrival::NotAdded) => TextProblem::Retry,
+                        Ok(Arrival::Another) => return (kept, Err(TextProblem::Another)),
+                        Err(reason) => return (kept, Err(TextProblem::Unchecked(reason))),
                     };
-                    (kept, result)
+                    if kept.is_ok() {
+                        // The text on screen can be newer than the one that was sent.
+                        kept = keep(Some(draft), Turn::next()).unwrap_or(Err(NOT_SAVED));
+                    }
+                    (kept, Err(result))
                 }
                 Kind::Comment => {
-                    let sent = (edits.comment)(&account, &drafts, &permit, &issue, &draft.text);
-                    // Its draft is gone, or says that the outcome is unknown.
-                    let settled = matches!(&sent, Ok(()) | Err(TextProblem::Unknown));
-                    (if settled { Ok(()) } else { kept }, sent.map(|()| None))
+                    let (sent, settled) =
+                        (edits.comment)(&account, &drafts, &permit, &issue, &draft.text);
+                    (settled.unwrap_or(kept), sent.map(|()| None))
                 }
                 Kind::Description => {
                     let Kept { text, base, .. } = &draft;
                     match (edits.save_description)(&account, &issue, base, text, check_only) {
                         Ok(now) => {
-                            let removed = write(shelf, &issue, kind, None, Turn::next());
-                            (removed, Ok(Some(now)))
+                            let left = || Err(drafts.left(&permit, &issue, kind));
+                            (keep(None, Turn::next()).unwrap_or_else(left), Ok(Some(now)))
                         }
                         Err(problem) => (kept, Err(problem)),
                     }

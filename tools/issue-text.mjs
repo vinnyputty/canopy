@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
-import './jira-tree.mjs';
+import { LONGEST_REQUEST } from './jira-tree.mjs';
 
 const { documentText } = import.meta.bundled
   ? await import('../src/main/adf.ts')
@@ -24,7 +24,7 @@ const MAX_PAGES = 10;
 const MAX_SEEN = 1000;
 /** How far two clocks of one provider may be apart. */
 const MARGIN = 5 * 60 * 1000;
-/** A provider can still add a comment this long after it was sent. */
+/** A provider can still add a comment this long after its request ended. */
 const SETTLED = 60 * 1000;
 
 const isId = (value) =>
@@ -181,15 +181,9 @@ export async function runText(
       id: String(raw.id),
       who: github ? raw.user?.id : raw.author?.accountId,
       created: Date.parse(github ? raw.created_at : raw.created),
-      updated: Date.parse(github ? raw.updated_at : raw.updated),
       text: github ? String(raw.body ?? '') : documentText(raw.body),
     };
-    if (
-      !isId(comment.id) ||
-      !Number.isFinite(comment.created) ||
-      !Number.isFinite(comment.updated)
-    )
-      throw Error();
+    if (!isId(comment.id) || !Number.isFinite(comment.created)) throw Error();
     comment.isOwn = String(comment.who) === author;
     return comment;
   }
@@ -205,7 +199,8 @@ export async function runText(
     const get = async (path) => {
       if (++reads > MAX_PAGES) fail('limited');
       const answer = await fetch(url + path, { headers });
-      time ??= answer.date;
+      // A mark is as late as it can be and a check as early, so no wait looks longer than it was.
+      time = since === undefined ? answer.date : (time ?? answer.date);
       if (!Number.isFinite(time)) throw Error();
       return answer.json();
     };
@@ -258,10 +253,9 @@ export async function runText(
     const added = own.filter(({ id }) => !mark.seen.includes(id));
     const sent = added.find(({ text }) => words(text) === words(value));
     if (sent) return sent.id;
-    // It may be the one that was sent, with other words by now.
-    if (added.some(({ created, updated }) => created !== updated))
-      fail('unknown');
-    if (time - mark.time < SETTLED) fail('unknown');
+    // It may be the one that was sent, edited or changed by the provider.
+    if (added.length) fail('another');
+    if (time - mark.time < LONGEST_REQUEST + SETTLED) fail('unknown');
     return null;
   }
 

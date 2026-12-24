@@ -6,7 +6,8 @@ use crate::{
         ANSWER, App, COMMENTED, DESCRIBED, DESCRIPTION, ONLINE, OPENED, TEXTS, account, clock,
     },
     accounts::{DENIED, OFFLINE, text::Arrival},
-    drafts::{self, Drafts, NOT_SAVED},
+    drafts::{self, Drafts, NOT_SAVED, OUTDATED, SENT},
+    saved_trees::Turn,
 };
 use gpui_kit::TestAppContext;
 use serde_json::json;
@@ -20,7 +21,7 @@ const KINDS: [Kind; 2] = [Kind::Comment, Kind::Description];
 fn reply(result: impl Fn(&str) -> Result<(), TextProblem> + Clone + 'static) {
     let add = result.clone();
     COMMENTED.set(Box::new(move |text| match text {
-        Some(text) => add(text).map(|()| Arrival::Added),
+        Some(text) => add(text).map(|()| Arrival::Added(text.into())),
         None => panic!("nothing should be checked"),
     }));
     DESCRIBED.set(Box::new(move |_, text, _| result(text).map(|()| text.into())));
@@ -40,8 +41,9 @@ fn check(found: impl Fn() -> Result<Arrival, TextProblem> + Clone + 'static) {
     DESCRIBED.set(Box::new(move |_, text, check_only| {
         assert!(check_only, "a check must not send");
         match found()? {
-            Arrival::Added => Ok(text.into()),
+            Arrival::Added(_) => Ok(text.into()),
             Arrival::NotAdded => Err(TextProblem::Retry),
+            Arrival::Another => Err(TextProblem::Unknown),
         }
     }));
 }
@@ -289,25 +291,231 @@ fn a_draft_that_cannot_be_saved_says_so_and_leaving_asks(cx: &mut TestAppContext
     }
 }
 
+/// How long the disk is stuck, and how long the app waits for it in these tests.
+const LONG: Duration = Duration::from_millis(1200);
+const SHORT: Duration = Duration::from_millis(300);
+
+/// The drafts of the account on screen, for an app that gives up on the disk early.
+fn hurried(app: &mut App) -> Drafts {
+    app.desk(|s, _, _| {
+        let shelf = s.trial.edits.shelf.as_mut().unwrap();
+        shelf.drafts = shelf.drafts.clone().hurried(SHORT);
+        shelf.drafts.clone()
+    })
+}
+
 #[gpui_kit::test]
 fn a_disk_that_never_answers_counts_as_a_failure(cx: &mut TestAppContext) {
     let mut app = started(cx);
+    let drafts = hurried(&mut app);
     write(&mut app, Kind::Comment, "Half typed");
-    // As if the save were stuck.
-    app.desk(|s, w, cx| {
-        let stuck = shelf::in_time(std::future::pending(), cx);
-        s.sheet_mut().unwrap().changed = false;
-        let saving = cx.spawn_in(w, async move |this, cx| {
-            let saved = stuck.await;
-            let _ = this.update_in(cx, |s, w, cx| s.draft_saved(true, saved, w, cx));
-        });
-        s.sheet_mut().unwrap().saving = Some(saving);
-    });
+    let stuck = drafts.hold(LONG);
     app.press("escape");
-    assert!(is_open(&mut app) && !app.shown().contains("Discard this draft?"));
-    app.v.executor().advance_clock(shelf::PATIENCE);
     let said = app.shown();
+    stuck.join().unwrap();
     assert!(said.contains("Discard this draft?") && said.contains(NOT_SAVED), "{said}");
+}
+
+#[gpui_kit::test]
+fn a_discard_that_takes_too_long_names_the_file(cx: &mut TestAppContext) {
+    let mut app = started(cx);
+    let drafts = hurried(&mut app);
+    write(&mut app, Kind::Comment, "Hello");
+    wait(&mut app);
+    let path = file(&app);
+    act(&mut app, Action::Discard);
+    let stuck = drafts.hold(LONG);
+    act(&mut app, Action::Discard);
+    let said = app.shown();
+    stuck.join().unwrap();
+    let left = format!(
+        "The draft may still be on this computer, because the disk takes too long to answer. If so, delete the file {}.",
+        path.display()
+    );
+    assert!(said.contains(&left) && !said.contains(NOT_SAVED), "{said}");
+    assert!(!is_open(&mut app));
+}
+
+#[gpui_kit::test]
+fn nothing_is_sent_while_the_disk_is_stuck(cx: &mut TestAppContext) {
+    for kind in KINDS {
+        let mut app = started(cx);
+        let drafts = hurried(&mut app);
+        write(&mut app, kind, "Hello");
+        let stuck = drafts.hold(LONG);
+        app.press("secondary-enter");
+        let said = app.shown();
+        stuck.join().unwrap();
+        assert!(said.contains(&format!("was not sent. {NOT_SAVED}")), "{said}");
+        assert_eq!((text(&mut app).as_str(), sent()), ("Hello", vec![]));
+        app.press("secondary-enter");
+        assert_eq!((is_open(&mut app), sent().len()), (false, 1));
+    }
+}
+
+#[gpui_kit::test]
+fn a_disk_that_gets_stuck_after_a_send_does_not_hide_the_outcome(cx: &mut TestAppContext) {
+    for kind in KINDS {
+        let mut app = started(cx);
+        let drafts = hurried(&mut app);
+        reply(move |_| {
+            drafts.hold(LONG);
+            Ok(())
+        });
+        write(&mut app, kind, "Hello");
+        app.press("secondary-enter");
+        let said = app.shown();
+        let done = if kind == Kind::Comment { "Comment added" } else { "Saved and verified" };
+        let left = format!("{done}. The draft may still be on this computer");
+        assert!(said.contains(&left) && !is_open(&mut app), "{said}");
+    }
+    let mut app = started(cx);
+    let drafts = hurried(&mut app);
+    fail(move || {
+        drafts.hold(LONG);
+        TextProblem::Refused
+    });
+    write(&mut app, Kind::Comment, "Hello");
+    app.press("secondary-enter");
+    let said = app.shown();
+    assert!(said.contains("Jira refused this comment.") && said.contains(OUTDATED), "{said}");
+    assert!(!said.contains("Draft saved"), "{said}");
+}
+
+/// Refuses a comment whose note then stays on the disk, and types a newer text.
+fn refused_with_note(cx: &mut TestAppContext) -> App {
+    let mut app = started(cx);
+    write(&mut app, Kind::Comment, "Hello");
+    wait(&mut app);
+    let folder = file(&app).parent().unwrap().to_owned();
+    let allow = |folder: &PathBuf, mode| {
+        std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap()
+    };
+    let there = folder.clone();
+    fail(move || {
+        allow(&there, 0o500);
+        TextProblem::Refused
+    });
+    app.press("secondary-enter");
+    let said = app.shown();
+    allow(&folder, 0o700);
+    assert!(said.contains(NOT_SAVED) && !said.contains("Draft saved"), "{said}");
+    sent();
+    write(&mut app, Kind::Comment, "Newer");
+    let said = wait(&mut app);
+    assert!(said.contains(SENT) && !said.contains("Draft saved"), "{said}");
+    app.press("secondary-enter");
+    let said = app.shown();
+    assert!(said.contains("This comment may have been added already."), "{said}");
+    assert!(said.contains(SENT) && said.contains("\"Check\""), "{said}");
+    assert!(!said.contains("Draft saved"), "{said}");
+    assert_eq!(sent(), []);
+    app
+}
+
+#[gpui_kit::test]
+fn a_text_newer_than_the_one_that_was_sent_is_not_lost(cx: &mut TestAppContext) {
+    let mut app = refused_with_note(cx);
+    app.press("escape");
+    let said = app.shown();
+    assert!(said.contains("and your latest text is lost."), "{said}");
+    app.press("escape");
+    check(|| Err(TextProblem::Unchecked(DENIED)));
+    act(&mut app, Action::Check);
+    let said = app.shown();
+    assert!(said.contains(SENT) && !said.contains("Draft saved"), "{said}");
+    check(|| Ok(Arrival::NotAdded));
+    act(&mut app, Action::Check);
+    assert!(app.shown().contains("Comment was not added. You can retry."));
+    assert!(app.shown().contains("Draft saved"));
+    assert_eq!((text(&mut app).as_str()), "Newer");
+    assert_eq!(draft(&mut app, Kind::Comment).unwrap().text, "Newer");
+
+    let mut app = refused_with_note(cx);
+    check(|| Ok(Arrival::Added(String::new())));
+    act(&mut app, Action::Check);
+    let said = app.shown();
+    assert!(said.contains("Your comment was added as it was before your last changes."), "{said}");
+    assert_eq!(issue(&mut app).comments.last().unwrap(), "Offline alpha\nHello");
+    assert_eq!(text(&mut app), "Newer");
+    let kept = draft(&mut app, Kind::Comment).unwrap();
+    assert_eq!((kept.text.as_str(), kept.sent), ("Newer", false));
+    sent();
+    reply(|_| Ok(()));
+    app.press("secondary-enter");
+    assert_eq!(sent(), [("Newer".into(), false)]);
+}
+
+#[gpui_kit::test]
+fn another_comment_since_leaves_the_outcome_open(cx: &mut TestAppContext) {
+    let mut app = started(cx);
+    fail(|| TextProblem::Unknown);
+    write(&mut app, Kind::Comment, "Hello");
+    app.press("secondary-enter");
+    check(|| Ok(Arrival::Another));
+    app.press("enter");
+    let said = app.shown();
+    let told = "This comment may have been added already. You added another comment since, and Canopy can't tell whether it's this one. Look at the issue in Jira.";
+    assert!(said.contains(told) && said.contains("Open in Jira"), "{said}");
+    assert!(said.contains("can’t be changed now"), "{said}");
+    assert!(draft(&mut app, Kind::Comment).unwrap().sent);
+    app.press("shift-tab");
+    let locked = app.desk(|s, _, _| s.sheet_mut().unwrap().locked.clone().unwrap());
+    app.v.update(|w, cx| locked.update(cx, |locked, cx| locked.focus(w, cx)));
+    app.press("secondary-a secondary-c");
+    let copied = app.v.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("Hello"));
+    sent();
+    act(&mut app, Action::Save);
+    assert_eq!(sent(), []);
+    act(&mut app, Action::Discard);
+    act(&mut app, Action::Discard);
+    assert_eq!((is_open(&mut app), draft(&mut app, Kind::Comment)), (false, None));
+}
+
+#[gpui_kit::test]
+fn a_comment_whose_draft_stays_is_shown_once(cx: &mut TestAppContext) {
+    let mut app = started(cx);
+    write(&mut app, Kind::Comment, "Hello");
+    wait(&mut app);
+    let folder = file(&app).parent().unwrap().to_owned();
+    let allow = |folder: &PathBuf, mode| {
+        std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap()
+    };
+    let there = folder.clone();
+    reply(move |_| {
+        allow(&there, 0o500);
+        Ok(())
+    });
+    app.press("secondary-enter");
+    let said = app.shown();
+    assert!(said.contains("Comment added. The draft was not removed"), "{said}");
+    let shown = ["Sam: First", "Offline alpha\nHello"];
+    assert_eq!(issue(&mut app).comments, shown);
+
+    check(|| Ok(Arrival::Added(String::new())));
+    act(&mut app, COMMENT);
+    act(&mut app, Action::Check);
+    let said = app.shown();
+    assert!(said.contains("Comment added. The draft was not removed"), "{said}");
+    assert_eq!(issue(&mut app).comments, shown);
+    allow(&folder, 0o700);
+    // The tree has the time of a comment, once it was read again.
+    let read = "Offline alpha · 2026-12-23T10:00:00.000+0000\nHello";
+    app.desk(|s, _, _| {
+        let identity = s.page.issue(s.page.selected).identity;
+        let changed = s.page.with_issue(&identity, |i| i.comments = vec![read.into()]);
+        s.page = changed.unwrap();
+    });
+    act(&mut app, COMMENT);
+    act(&mut app, Action::Check);
+    assert_eq!(issue(&mut app).comments, [read]);
+    assert_eq!(draft(&mut app, Kind::Comment), None);
+    // The same words again are another comment.
+    reply(|_| Ok(()));
+    write(&mut app, Kind::Comment, "Hello");
+    app.press("secondary-enter");
+    assert_eq!(issue(&mut app).comments.len(), 2);
 }
 
 #[gpui_kit::test]
@@ -489,7 +697,7 @@ fn a_comment_of_unknown_fate_is_only_checked_even_after_a_restart(cx: &mut TestA
     write(&mut app, Kind::Comment, "Again");
     app.press("secondary-enter");
     sent();
-    check(|| Ok(Arrival::Added));
+    check(|| Ok(Arrival::Added(String::new())));
     app.press("enter");
     assert!(app.shown().contains("Comment added") && !is_open(&mut app));
     assert_eq!(issue(&mut app).comments.last().unwrap(), "Offline alpha\nAgain");
@@ -513,7 +721,7 @@ fn a_description_of_unknown_fate_is_only_checked(cx: &mut TestAppContext) {
     app.press("enter");
     let said = app.shown();
     assert!(said.contains(&format!("Canopy can't check it right now. {DENIED}")), "{said}");
-    check(|| Ok(Arrival::Added));
+    check(|| Ok(Arrival::Added(String::new())));
     app.press("enter");
     assert!(app.shown().contains("Saved and verified"));
     assert_eq!(body(&issue(&mut app)), "New");
@@ -733,7 +941,7 @@ fn a_draft_changed_elsewhere_is_not_sent_twice(cx: &mut TestAppContext) {
     let drafts = Drafts::new(&app.profile);
     let permit = drafts.permit(&account("alpha")).unwrap();
     let mark = drafts::Mark { time: 1, seen: vec![] };
-    drafts.begin(&permit, &selected, "Hello", &mark).unwrap();
+    drafts.begin(&permit, &selected, "Hello", &mark, Turn::next()).unwrap();
     app.press("secondary-enter");
     let said = app.shown();
     assert!(said.contains("This comment may have been added already."), "{said}");
@@ -874,7 +1082,7 @@ fn a_github_text_is_shown_as_the_tree_reads_it(cx: &mut TestAppContext) {
             s.allow_live_edits(account("alpha"), Edits::LIVE, drafts, cx);
             let identity = s.page.issue(419).identity;
             s.show_description(&identity, text, cx);
-            s.show_comment(&identity, text, cx);
+            s.show_comment(&identity, text, false, cx);
             let issue = s.page.issue(419);
             assert_eq!(body(&issue), shown);
             let comment = crate::live::readable_markdown(&format!("@Offline alpha: {text}"));

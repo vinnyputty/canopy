@@ -51,6 +51,11 @@ impl Drop for Lock {
     }
 }
 
+/// Where the next contents of a file are written.
+pub fn staged(path: &Path) -> PathBuf {
+    path.with_extension("tmp")
+}
+
 /// The next contents of a file. They are removed again unless they are committed.
 pub struct Staged {
     tmp: PathBuf,
@@ -231,7 +236,7 @@ impl Profile {
     /// more space.
     pub fn stage(&self, path: &Path, bytes: &[u8]) -> std::io::Result<Staged> {
         let staged = Staged {
-            tmp: path.with_extension("tmp"),
+            tmp: staged(path),
             path: path.to_owned(),
         };
         let _ = fs::remove_file(&staged.tmp);

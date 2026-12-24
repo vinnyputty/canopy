@@ -2101,8 +2101,8 @@ for (const provider of ['github', 'jira']) {
     assert.deepEqual(mark, { time: START, seen: ['1001'] });
     fake.now += 2 * MINUTE;
     fake.add('Hello', { who: gh ? '8' : 'other' });
-    fake.add('Something else');
     assert.deepEqual(await fake.check(mark), added(null));
+    fake.add('Something else');
     fake.add('Hello');
     assert.deepEqual(await fake.check(mark), added('1004'));
     assert.deepEqual(fake.writes, []);
@@ -2125,24 +2125,52 @@ for (const provider of ['github', 'jira']) {
     for (const [passed, result] of [
       [-MINUTE, failed('unknown')],
       [0, failed('unknown')],
-      [59_000, failed('unknown')],
-      [MINUTE, added(null)],
+      [MINUTE, failed('unknown')],
+      [2 * MINUTE - 1000, failed('unknown')],
+      [2 * MINUTE, added(null)],
     ]) {
       fake.now = START + passed;
       assert.deepEqual(await fake.check(mark), result);
     }
-    fake.before.list6 = () =>
+    fake.before.list7 = () =>
       response(gh ? [] : { startAt: 0, total: 0, comments: [] });
     assert.deepEqual(await fake.check(mark), failed('invalid'));
   });
-  check('check is unsure about an edited comment', async () => {
+  check(
+    'check is unsure about another comment of the same account',
+    async () => {
+      const fake = fakeThread(gh);
+      fake.add('Seen');
+      const mark = await fake.mark();
+      fake.now += 60 * MINUTE;
+      const who = gh ? '8' : 'other';
+      fake.add('Hallo', { who, at: START, updated: fake.now });
+      assert.deepEqual(await fake.check(mark), added(null));
+      for (const updated of [START, fake.now]) {
+        const id = fake.add('Hallo', { at: START, updated });
+        assert.deepEqual(await fake.check(mark), failed('another'));
+        fake.comments = fake.comments.filter((comment) => comment.id !== id);
+      }
+      fake.before.write1 = (apply) => (apply(), lost());
+      fake.now = START;
+      const altered = await fake.mark();
+      fake.before.issue7 = () => {
+        fake.comments.at(-1).text = 'Hallo';
+        fake.comments.at(-1).body = undefined;
+      };
+      assert.deepEqual(await fake.comment(altered), failed('unknown'));
+      assert.equal(fake.writes.length, 1);
+      assert.deepEqual(await fake.check(altered), failed('another'));
+    },
+  );
+  check('a mark that takes long does not shorten the wait', async () => {
     const fake = fakeThread(gh);
+    fake.addMany(150, START);
+    fake.before.list2 = () => void (fake.now += 50_000);
     const mark = await fake.mark();
-    fake.now += 2 * MINUTE;
-    const who = gh ? '8' : 'other';
-    fake.add('Hallo', { who, at: START, updated: fake.now });
-    assert.deepEqual(await fake.check(mark), added(null));
-    fake.add('Hallo', { at: START, updated: fake.now });
+    assert.equal(mark.time, START + 50_000);
+    fake.before.list4 = () => void (fake.now += 50_000);
+    fake.now = mark.time + 2 * MINUTE - 1000;
     assert.deepEqual(await fake.check(mark), failed('unknown'));
   });
   check('check reads every page since the send', async () => {
@@ -2163,7 +2191,7 @@ for (const provider of ['github', 'jira']) {
       const { length } = fake.requests.slice(reads);
       assert.ok(length <= pages + 1, `${older} ${newer}: ${length}`);
       fake.comments.find((c) => c.id === id).text = 'Bye';
-      assert.deepEqual(await fake.check(mark), added(null));
+      assert.deepEqual(await fake.check(mark), failed('another'));
     }
   });
   check('check is not certain about comments it did not read', async () => {

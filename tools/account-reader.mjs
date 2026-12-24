@@ -3,7 +3,12 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { parseTask, runTask } from './issue-fields.mjs';
 import { TEXT_ACTIONS, parseText, runText } from './issue-text.mjs';
-import { readJira, jiraConnection, retryAfterTime } from './jira-tree.mjs';
+import {
+  LONGEST_REQUEST,
+  readJira,
+  jiraConnection,
+  retryAfterTime,
+} from './jira-tree.mjs';
 
 /** Everything that is about one issue, named by its key. */
 const ISSUE_ACTIONS = ['title', 'choices', 'save', ...TEXT_ACTIONS];
@@ -83,7 +88,7 @@ export async function handle(
     )
       throw Error();
     memory.serve(a);
-    let signal = AbortSignal.timeout(60000);
+    let signal = AbortSignal.timeout(LONGEST_REQUEST);
     let calls = 0;
     const fetch = async (url, init = {}) => {
       if (pause || ++calls > MAX_CALLS) {
@@ -178,7 +183,7 @@ export async function handle(
         },
         reason: () => failure,
         hasRoomFor: (count) => calls + count <= MAX_CALLS,
-        renew: () => (signal = AbortSignal.timeout(60000)),
+        renew: () => (signal = AbortSignal.timeout(LONGEST_REQUEST)),
       });
     async function editTitle(url, headers, github) {
       const { id, original, value, checkOnly } = request;
@@ -213,7 +218,7 @@ export async function handle(
       } catch {
         if (['denied', 'expired', 'limited'].includes(failure)) throw Error();
       }
-      signal = AbortSignal.timeout(60000);
+      signal = AbortSignal.timeout(LONGEST_REQUEST);
       try {
         return await read();
       } catch {

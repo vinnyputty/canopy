@@ -75,7 +75,14 @@ impl Writing {
                 "Comment was not added. You can retry.".into()
             }
             TextProblem::Retry => "Change was not saved. You can retry.".into(),
-            TextProblem::Unknown => unknown(unchecked),
+            TextProblem::Another if unchecked.is_none() => format!(
+                "This comment may have been added already. You added another comment since, and Canopy can't tell whether it's this one. Look at the issue in {name}."
+            ),
+            TextProblem::Unknown | TextProblem::Sent | TextProblem::Another => unknown(unchecked),
+            TextProblem::Earlier(_) => {
+                "Your comment was added as it was before your last changes. This newer text wasn't sent."
+                    .into()
+            }
             TextProblem::Unchecked(reason) => unknown(unchecked.or(Some(reason))),
         })
     }
@@ -89,7 +96,11 @@ impl Writing {
         };
         let sheet = self.sheet();
         let lost = match sheet.and_then(|sheet| sheet.unkept) {
-            _ if self.is_unknown() && self.kind == Kind::Comment => {
+            Some(_) if self.is_unknown() && self.kind == Kind::Comment => {
+                "This comment may have been added already. Without the draft, Canopy can’t check that, and your latest text is lost."
+                    .into()
+            }
+            None if self.is_unknown() && self.kind == Kind::Comment => {
                 "This comment may have been added already. Without the draft, Canopy can’t check that."
                     .into()
             }

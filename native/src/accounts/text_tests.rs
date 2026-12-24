@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 use crate::{
     accounts::{GONE, LIMITED, OFFLINE, UNAVAILABLE, tests as shared},
     drafts::DISCONNECTED,
@@ -49,7 +50,7 @@ impl Place {
     /// What the reader is asked, if it answers `reply` to the send.
     fn send(&self, text: &str, reply: Check<Value>) -> (Result<(), TextProblem>, Vec<Value>) {
         let mut asked = vec![];
-        let outcome = self.account.send_comment_with(
+        let (outcome, _) = self.account.send_comment_with(
             &self.drafts,
             &self.permit,
             &self.issue,
@@ -69,7 +70,7 @@ impl Place {
     }
     fn check(&self, reply: Check<Value>) -> Check<Arrival> {
         let Self { account, drafts, permit, issue, .. } = self;
-        account.check_comment_with(drafts, permit, issue, |_| reply)
+        account.check_comment_with(drafts, permit, issue, |_| reply).0
     }
     /// Whether the draft on disk says that it was sent, if there is one.
     fn sent(&self) -> Option<bool> {
@@ -155,7 +156,7 @@ fn an_unknown_comment_is_never_sent_again_before_a_check() {
         assert_eq!(place.send("Hello", reply).0, Err(TextProblem::Unknown));
         assert_eq!(place.sent(), Some(true));
         let (again, asked) = place.send("Hello", Ok(data(json!({"added": "99"}))));
-        assert_eq!(again, Err(TextProblem::Unknown));
+        assert_eq!(again, Err(TextProblem::Sent));
         assert_eq!(asked.len(), 1, "only the mark was read");
 
         for unsure in [
@@ -169,13 +170,16 @@ fn an_unknown_comment_is_never_sent_again_before_a_check() {
             assert!(place.check(unsure).is_err());
             assert_eq!(place.sent(), Some(true));
         }
+        assert_eq!(place.check(Ok(error("another"))), Ok(Arrival::Another));
+        assert_eq!(place.check(Ok(error("unknown"))), Err(UNSETTLED));
+        assert_eq!(place.sent(), Some(true));
         let missing = place.check(Ok(data(json!({"added": null}))));
         assert_eq!(missing, Ok(Arrival::NotAdded));
         assert_eq!(place.sent(), Some(false));
         let (again, _) = place.send("Hello", Ok(error("unknown")));
         assert_eq!(again, Err(TextProblem::Unknown));
         let found = place.check(Ok(data(json!({"added": "99"}))));
-        assert_eq!(found, Ok(Arrival::Added));
+        assert_eq!(found, Ok(Arrival::Added("Hello".into())));
         assert_eq!(place.sent(), None);
     }
 }
@@ -195,10 +199,10 @@ fn a_crash_during_the_send_leaves_a_comment_to_check() {
     let permit = drafts.permit(&place.account).unwrap();
     let restarted = Place { drafts, permit, ..place };
     let (again, asked) = restarted.send("Hello", Ok(data(json!({"added": "99"}))));
-    assert_eq!((again, asked.len()), (Err(TextProblem::Unknown), 1));
+    assert_eq!((again, asked.len()), (Err(TextProblem::Sent), 1));
     let mut asked = None;
     let Place { account, drafts, permit, issue, .. } = &restarted;
-    let checked = account.check_comment_with(drafts, permit, issue, |message| {
+    let (checked, _) = account.check_comment_with(drafts, permit, issue, |message| {
         asked = Some(message.clone());
         Ok(data(json!({"added": null})))
     });
@@ -216,9 +220,9 @@ fn a_comment_is_not_sent_without_a_mark_on_disk() {
         let Place { account, drafts, permit, issue, .. } = place;
         account.send_comment_with(drafts, permit, issue, "Hello", |message| {
             assert_eq!(message["action"], "comment-mark");
-            reply
-                .clone()
+            reply.clone()
         })
+        .0
     };
     for (reply, problem) in [
         (Ok(error("denied")), TextProblem::Denied),
@@ -263,7 +267,7 @@ fn a_check_needs_a_comment_that_was_sent() {
     let place = Place::new(Provider::Jira);
     let check = |place: &Place| {
         let Place { account, drafts, permit, issue, .. } = place;
-        account.check_comment_with(drafts, permit, issue, |_| panic!("asked"))
+        account.check_comment_with(drafts, permit, issue, |_| panic!("asked")).0
     };
     assert_eq!(check(&place), Err(NOT_WAITING));
     let Place { drafts, permit, issue, .. } = &place;
@@ -387,9 +391,9 @@ fn a_provider_pause_holds_text() {
     let told = "GitHub asked Canopy to slow down. Try again in 4 minutes.";
     let Place { account, drafts, permit, issue, .. } = &place;
     let nothing = |_: &Value| -> Check<Value> { panic!("sent") };
-    let send = account.send_comment_with(drafts, permit, issue, "Hello", nothing);
+    let (send, _) = account.send_comment_with(drafts, permit, issue, "Hello", nothing);
     assert_eq!(send, Err(TextProblem::Held(told)));
-    assert_eq!(account.check_comment_with(drafts, permit, issue, nothing), Err(told));
+    assert_eq!(account.check_comment_with(drafts, permit, issue, nothing), (Err(told), None));
     assert_eq!(account.read_description_with(issue, nothing), Err(LIMITED));
     for (check_only, problem) in
         [(false, TextProblem::Held(told)), (true, TextProblem::Unchecked(told))]
@@ -416,8 +420,133 @@ fn nothing_is_asked_about_issues_of_another_account() {
         assert_eq!(account.read_description_with(issue, nothing), Err(DENIED));
         let save = account.save_description_with(issue, "Old", "New", false, nothing);
         assert_eq!(save, Err(TextProblem::Denied));
-        let send = account.send_comment_with(drafts, permit, issue, "Hello", nothing);
+        let (send, _) = account.send_comment_with(drafts, permit, issue, "Hello", nothing);
         assert_eq!(send, Err(TextProblem::Denied));
-        assert_eq!(account.check_comment_with(drafts, permit, issue, nothing), Err(DENIED));
+        assert_eq!(account.check_comment_with(drafts, permit, issue, nothing), (Err(DENIED), None));
+    }
+}
+
+/// How long the tests wait for the disk, and how long it is stuck.
+const SHORT: Duration = Duration::from_millis(300);
+const LONG: Duration = Duration::from_millis(900);
+
+#[test]
+fn a_comment_is_not_sent_if_the_disk_takes_too_long_to_note_it() {
+    let place = Place::new(Provider::Jira);
+    let Place { account, permit, issue, .. } = &place;
+    let drafts = place.drafts.clone().hurried(SHORT);
+    drafts.put(permit, issue, "Hello", None, Turn::next()).unwrap();
+    let mut stuck = None;
+    let sent = account.send_comment_with(&drafts, permit, issue, "Hello", |message| {
+        assert_eq!(message["action"], "comment-mark", "sent without a note");
+        stuck = Some(drafts.hold(LONG));
+        Ok(marked())
+    });
+    assert_eq!(sent, (Err(TextProblem::Held(NOT_SAVED)), Some(Err(NOT_SAVED))));
+    // What was typed since wins over the late note.
+    let typed = drafts.clone();
+    let (at, of) = (permit.clone(), issue.clone());
+    let late = std::thread::spawn(move || typed.put(&at, &of, "Newer", None, Turn::next()));
+    stuck.unwrap().join().unwrap();
+    let late = late.join().unwrap();
+    std::thread::sleep(SHORT);
+    assert_eq!(place.sent(), Some(false), "the late note is taken back");
+    if late.is_ok() {
+        let newer = Draft::Comment { text: "Newer".into(), sent: None };
+        assert_eq!(drafts.get(permit, issue, Kind::Comment), Ok(Some(newer)));
+    }
+    assert_eq!(place.send("Hello", Ok(data(json!({"added": "99"})))).0, Ok(()));
+}
+
+#[test]
+fn a_stuck_disk_does_not_hide_what_became_of_a_comment() {
+    let left = "The draft may still be on this computer, because the disk takes too long";
+    for (reply, outcome) in [
+        (data(json!({"added": "99"})), Ok(())),
+        (error("refused"), Err(TextProblem::Refused)),
+        (error("unknown"), Err(TextProblem::Unknown)),
+    ] {
+        let place = Place::new(Provider::Jira);
+        let Place { account, permit, issue, .. } = &place;
+        let drafts = place.drafts.clone().hurried(SHORT);
+        let mut stuck = None;
+        let (sent, draft) = account.send_comment_with(&drafts, permit, issue, "Hello", |message| {
+            if message["action"] == "comment-mark" {
+                return Ok(marked());
+            }
+            stuck = Some(drafts.hold(LONG));
+            Ok(reply.clone())
+        });
+        assert_eq!(sent, outcome);
+        match (outcome, draft.unwrap()) {
+            (Ok(()), Err(told)) => {
+                assert!(told.starts_with(left) && told.contains("-comment.json"), "{told}")
+            }
+            (Err(TextProblem::Refused), told) => assert_eq!(told, Err(OUTDATED)),
+            (_, told) => assert_eq!(told, Ok(())),
+        }
+        stuck.unwrap().join().unwrap();
+    }
+}
+
+#[test]
+fn a_stuck_disk_does_not_hide_what_a_check_found() {
+    for (reply, outcome) in [
+        (Ok(data(json!({"added": "99"}))), Ok(Arrival::Added("Hello".into()))),
+        (Ok(data(json!({"added": null}))), Ok(Arrival::NotAdded)),
+        (Ok(error("another")), Ok(Arrival::Another)),
+    ] {
+        let place = Place::new(Provider::Jira);
+        assert_eq!(place.send("Hello", Err("lost")).0, Err(TextProblem::Unknown));
+        let Place { account, permit, issue, .. } = &place;
+        let drafts = place.drafts.clone().hurried(SHORT);
+        let mut stuck = None;
+        let (found, draft) = account.check_comment_with(&drafts, permit, issue, |_| {
+            stuck = Some(drafts.hold(LONG));
+            reply
+        });
+        assert_eq!(draft.is_none(), found == Ok(Arrival::Another));
+        assert!(draft.is_none_or(|draft| draft.is_err()));
+        assert_eq!(found, outcome);
+        stuck.unwrap().join().unwrap();
+    }
+    let place = Place::new(Provider::Jira);
+    let Place { account, permit, issue, .. } = &place;
+    let drafts = place.drafts.clone().hurried(SHORT);
+    let stuck = drafts.hold(LONG);
+    let check = account.check_comment_with(&drafts, permit, issue, |_| panic!("asked"));
+    assert_eq!(check, (Err(STUCK), None));
+    stuck.join().unwrap();
+}
+
+#[test]
+fn a_note_or_draft_that_cannot_be_changed_is_told() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    for (reply, outcome) in [
+        (data(json!({"added": "99"})), Ok(())),
+        (error("refused"), Err(TextProblem::Refused)),
+    ] {
+        let place = Place::new(Provider::Jira);
+        let Place { account, drafts, permit, issue, home, .. } = &place;
+        let account_folder = || {
+            let entries = fs::read_dir(home.default().drafts()).unwrap();
+            entries.flatten().next().unwrap().path()
+        };
+        let allow = |mode| {
+            fs::set_permissions(account_folder(), fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let sent = account.send_comment_with(drafts, permit, issue, "Hello", |message| {
+            if message["action"] == "comment-mark" {
+                return Ok(marked());
+            }
+            allow(0o500);
+            Ok(reply.clone())
+        });
+        allow(0o700);
+        assert_eq!(sent.0, outcome);
+        assert!(sent.1.unwrap().is_err());
+        assert_eq!(place.sent(), Some(true));
+        let again = place.send("Hello again", Ok(Value::Null));
+        assert_eq!((again.0, again.1.len()), (Err(TextProblem::Sent), 1));
     }
 }

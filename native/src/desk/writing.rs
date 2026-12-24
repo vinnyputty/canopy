@@ -394,6 +394,7 @@ impl Desk {
                     | TextProblem::Refused
                     | TextProblem::Held(_)
                     | TextProblem::Retry
+                    | TextProblem::Earlier(_)
             )
         ) {
             sheet.problem = None;
@@ -536,6 +537,8 @@ impl Desk {
             return;
         };
         let (text, base) = (sheet.input.read(cx).value().to_string(), sheet.base.clone());
+        #[cfg(feature = "pilot")]
+        let before = sheet.unkept.map_or(Ok(()), Err);
         cx.notify();
         if !check_only {
             if kind == Kind::Description && is_same(&text, &base) {
@@ -557,7 +560,9 @@ impl Desk {
             return;
         }
         #[cfg(feature = "pilot")]
-        if let Some(sending) = self.send_live(&issue, kind, &base, &text, check_only, cx) {
+        if let Some(sending) =
+            self.send_live(&issue, kind, (&base, &text), check_only, before, cx)
+        {
             let locked = text_box(&text, w, cx);
             if let Some(sheet) = self.sheet_mut() {
                 // A save of the draft that is still under way is older than this one.
@@ -570,7 +575,7 @@ impl Desk {
                 let (kept, result) = sending.await;
                 let _ = this.update_in(cx, |s, w, cx| {
                     s.trial.edits.end();
-                    s.text_sent(kept, result, w, cx)
+                    s.text_sent(kept, result, check_only, w, cx)
                 });
             })
             .detach();
@@ -588,7 +593,7 @@ impl Desk {
             sent: result.as_ref().is_err_and(TextProblem::is_unknown),
         });
         self.trial.edits.texts.keep(&issue, kind, kept);
-        self.text_sent(Ok(()), result, w, cx);
+        self.text_sent(Ok(()), result, check_only, w, cx);
     }
 
     /// Takes in what became of the text. `kept` says whether its draft is as it should be.
@@ -596,6 +601,7 @@ impl Desk {
         &mut self,
         kept: Result<(), &'static str>,
         result: Result<Option<String>, TextProblem>,
+        check_only: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -620,7 +626,7 @@ impl Desk {
             Ok(now) => {
                 self.close_writing(w, cx);
                 match kind {
-                    Kind::Comment => self.show_comment(&identity, &text, cx),
+                    Kind::Comment => self.show_comment(&identity, &text, check_only, cx),
                     Kind::Description => {
                         self.show_description(&identity, &now.unwrap_or(text), cx)
                     }
@@ -644,6 +650,10 @@ impl Desk {
             TextProblem::Conflict(now) => {
                 self.show_description(&identity, now, cx);
                 Some(text_box(now, w, cx))
+            }
+            TextProblem::Earlier(added) => {
+                self.show_comment(&identity, added, check_only, cx);
+                None
             }
             _ => None,
         };
@@ -673,8 +683,15 @@ impl Desk {
         });
     }
 
-    /// Shows a new comment wherever the issue appears.
-    fn show_comment(&mut self, identity: &Identity, text: &str, cx: &mut Context<Self>) {
+    /// Shows a new comment wherever the issue appears. One that was only `found` may be there
+    /// already.
+    fn show_comment(
+        &mut self,
+        identity: &Identity,
+        text: &str,
+        found: bool,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.me().map(|me| me.name).unwrap_or_default();
         let comment = match (identity.project.connection.provider, self.live_edit_account()) {
             (Provider::Github, _) => self.readable(&format!("@{name}: {text}")),
@@ -682,7 +699,17 @@ impl Desk {
             // The time comes with the next update.
             (Provider::Jira, true) => format!("{name}\n{text}"),
         };
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (start, end) = (words(&name), format!(" {}", words(text)));
+        let is_there = |shown: &String| {
+            let words = words(shown);
+            // Jira's have the time in between.
+            shown == &comment || words.starts_with(&start) && words.ends_with(&end)
+        };
         self.show_text(identity, cx, |issue| {
+            if found && issue.comments.iter().any(is_there) {
+                return;
+            }
             if !matches!(issue.body, Description::Loading | Description::NotSaved) {
                 issue.comments.push(comment.clone());
             }

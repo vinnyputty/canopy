@@ -422,7 +422,7 @@ If a Jira description has formatting that Canopy can't keep, such as a list or b
 
 If someone else changed the description while you were writing, nothing is sent. You see their text beside yours, or above it in a narrow window. **Use my draft anyway** replaces the text you see. If it changes once more before that, you see the new one first.
 
-If the pilot can't tell whether a comment arrived, your text is locked and **Check** looks for it. That still works after a restart. The pilot never adds the comment again by itself. A check can take a minute to be sure that a comment wasn't added. Until then it stays unconfirmed. After that you can change the text and add it.
+If the pilot can't tell whether a comment arrived, your text is locked and **Check** looks for it. That still works after a restart. The pilot never adds the comment again by itself. A check can take two minutes to be sure that a comment wasn't added. Until then it stays unconfirmed. After that you can change the text and add it. If you added another comment to the issue since, the pilot can't tell the two apart when the words differ. Look at the issue on the provider's website, copy your text if you still need it, and use **Discard draft**.
 
 A new Jira comment shows its time after the next update.
 
