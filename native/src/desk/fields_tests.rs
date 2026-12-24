@@ -253,9 +253,15 @@ fn failed_saves_say_so_and_can_be_repaired(cx: &mut TestAppContext) {
         app.choose(mark);
         app.act(Action::Check);
         // Not even while the issue can't be edited is it taken for refused.
+        app.fault(Fault::None);
         app.desk(|s, _, _| s.trial.stale = Some("Stale"));
-        assert!(app.act(Action::Check).contains("Save unconfirmed."), "{case}");
+        let said = app.act(Action::Check);
+        let told = "Save unconfirmed, and Canopy can't check it right now. \
+            Editing is off until this tree updates. Try Check again later, or look at the issue in";
+        assert!(said.contains(told), "{case} {said}");
         app.desk(|s, _, _| s.trial.stale = None);
+        app.fault(Fault::Unreadable);
+        assert!(app.said().contains("Save unconfirmed. Check before retrying."), "{case}");
         assert!(app.is_open());
         assert_eq!(app.writes(), 0, "{case}");
         app.act(Action::Cancel);
@@ -327,6 +333,38 @@ fn permission_comes_first_and_the_list_follows(cx: &mut TestAppContext) {
     // It is asked once.
     app.ask(Ask::Close);
     assert_eq!(app.issue().status, "Closed");
+}
+
+#[gpui_kit::test]
+fn permission_says_what_it_does_at_once(cx: &mut TestAppContext) {
+    for (provider, ask, button, next) in [
+        (Provider::Github, Ask::Close, "Enable and close", "is closed."),
+        (Provider::Github, Ask::Reopen, "Enable and reopen", "is reopened."),
+        (Provider::Github, Ask::AssignToMe, "Enable and assign", "is assigned to trial-user."),
+        (Provider::Jira, Ask::AssignToMe, "Enable and assign", "is assigned to Trial User."),
+    ] {
+        let mut app = Sample::new(cx, provider);
+        if ask == Ask::Reopen {
+            app.desk(|s, _, _| s.trial.edits.enabled = true);
+            app.ask(Ask::Close);
+            app.desk(|s, _, _| s.trial.edits.enabled = false);
+            app.writes();
+        }
+        let before = app.issue();
+        let said = app.ask(ask);
+        assert!(said.contains(&format!("\"Then {} {next}\"", before.key)), "{ask:?} {said}");
+        assert!(said.contains(&format!("\"{button}\"")), "{ask:?}");
+        assert!(said.contains("Only the current trial changes."));
+        app.press("escape");
+        assert_eq!((app.issue(), app.writes()), (before, 0));
+        app.ask(ask);
+        assert!(app.press("enter").contains("Saved in this trial"), "{ask:?}");
+        assert_eq!(app.writes(), 1);
+    }
+    for action in [Action::Open, Action::Pick(Ask::Change(Facet::Assignee))] {
+        let said = Sample::new(cx, Provider::Github).act(action);
+        assert!(said.contains("\"Enable\"") && !said.contains("\"Then "));
+    }
 }
 
 #[gpui_kit::test]

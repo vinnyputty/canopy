@@ -1,7 +1,7 @@
 use crate::desk::edit::Problem;
 use crate::{
     account_roots, account_store,
-    limits::Limit,
+    limits::{Limit, wait_message},
     live::{self, Check},
     model::{Connection, Page, Provider},
     pilot::{Reader, Session},
@@ -324,11 +324,11 @@ impl Account {
             return Err(Problem::Denied);
         }
         let sent = SystemTime::now();
-        if self.limit.until(sent).is_some() {
+        if let Some(until) = self.limit.until(sent) {
             return Err(if check_only {
                 Problem::Unknown
             } else {
-                Problem::Retry
+                Problem::Held(wait_message(self.provider_name(), sent, until))
             });
         }
         let reply=send(json!({"action":"title","account":c,"key":issue.key,"id":issue.identity.native_id,"original":original,"value":value,"checkOnly":check_only})).map_err(|_|Problem::Unknown)?;

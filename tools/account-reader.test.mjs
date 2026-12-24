@@ -757,6 +757,9 @@ function fakeProvider(gh) {
     return { id, key: 'A-1', fields };
   };
   fake.read = read;
+  /** GitHub answers a change of labels with the labels, and any other with the issue. */
+  fake.answerTo = (path) =>
+    response(path.startsWith('/labels') ? read().labels : read());
   const write = (method, path, body) => {
     const { issue } = fake;
     if (gh && method === 'PATCH') issue.status = body.state;
@@ -847,7 +850,7 @@ function fakeProvider(gh) {
     const answer = fake.before['write' + fake.writes.length]?.(apply);
     if (answer) return answer;
     apply();
-    return gh ? response(read()) : new Response(null, { status: 204 });
+    return gh ? fake.answerTo(path) : new Response(null, { status: 204 });
   };
   return fake;
 }
@@ -1078,12 +1081,20 @@ for (const provider of ['github', 'jira']) {
       check('left out by GitHub without an error is denied', async () => {
         const fake = fakeProvider(gh);
         for (const i in writes)
-          fake.before['write' + (+i + 1)] = () => response(fake.read());
+          fake.before['write' + (+i + 1)] = () => fake.answerTo(writes[i][1]);
         assert.deepEqual(await save(fake), { ok: false, error: 'denied' });
         assert.deepEqual(
           [fake.reads, fake.writes],
           [2, field === 'assignee' ? writes.slice(0, 1) : writes],
         );
+      });
+    if (gh)
+      check('is unknown if only the answer to it has it', async () => {
+        const fake = fakeProvider(gh);
+        const old = fake.read();
+        fake.before.read2 = () => response(old);
+        assert.deepEqual(await save(fake), { ok: false, error: 'unknown' });
+        assert.deepEqual([fake.reads, fake.writes], [2, writes]);
       });
     else
       check('that Jira accepted without changing is not saved', async () => {
@@ -1611,6 +1622,35 @@ test('a GitHub assignee who can not be removed is denied', async () => {
     error: 'denied',
   });
 });
+test('a single GitHub change is unknown if only the answer to it has it', async () => {
+  for (const change of [
+    { field: 'assignee', original: null, value: '12', login: 'bo' },
+    { field: 'assignee', original: '11', value: null },
+    { field: 'label', original: ['ui'], value: ['ui', 'docs'] },
+    { field: 'label', original: ['a/b', 'ui'], value: ['ui'] },
+  ]) {
+    const start = () => {
+      const fake = fakeProvider(true);
+      const { field, original } = change;
+      fake.issue[field] = [original ?? []].flat();
+      return fake;
+    };
+    const stale = start();
+    const old = stale.read();
+    stale.before.read2 = () => response(old);
+    assert.deepEqual(await saveOf(true, stale, change), {
+      ok: false,
+      error: 'unknown',
+    });
+    const ignored = start();
+    ignored.before.write1 = () =>
+      ignored.answerTo(change.field === 'label' ? '/labels' : '/assignees');
+    assert.deepEqual(await saveOf(true, ignored, change), {
+      ok: false,
+      error: 'denied',
+    });
+  }
+});
 test('a GitHub assignee stays when the new one is left out', async () => {
   const change = {
     field: 'assignee',
@@ -1689,7 +1729,7 @@ test('labels that other people change right then survive', async () => {
     const ignored = fakeProvider(gh);
     ignored.before.write1 = () => {
       ignored.issue.label.push('theirs');
-      return response({});
+      return ignored.answerTo('/labels');
     };
     const added = { ...change, value: ['bug', 'ui', 'docs'] };
     assert.deepEqual(

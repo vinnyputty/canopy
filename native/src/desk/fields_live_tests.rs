@@ -743,6 +743,52 @@ fn several_assignees_are_left_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_half_done_assignee_says_what_is_left_to_do(cx: &mut TestAppContext) {
+    let half = || FieldProblem::OldAssigneeLeft { old: person("Sam"), new: person("Ada") };
+    for unknown_first in [false, true] {
+        let mut app = started(cx);
+        if unknown_first {
+            fail(|| FieldProblem::Unknown);
+            save(&mut app, Facet::Assignee, "id-Ada");
+            fail(half);
+            app.press("enter");
+            assert_eq!(SENT.with_borrow(|sent| sent.last().unwrap().1), true);
+        } else {
+            fail(half);
+            save(&mut app, Facet::Assignee, "id-Ada");
+        }
+        let said = app.shown();
+        let told = "Ada was added, but Sam is still assigned. Remove Sam on GitHub.";
+        assert!(said.contains(told) && said.contains("Now: Sam, Ada"), "{said}");
+        for other in [SEVERAL, "ListBoxOption", "New: ", "Changed since", "Retry"] {
+            assert!(!said.contains(other), "{other}");
+        }
+        app.press("escape");
+        assert!(!app.desk(|s, _, _| s.editing()));
+        assert_eq!(issue(&mut app).who, "Sam, Ada");
+        // Later nobody knows how that came about.
+        list_with(Current::Assignees(vec![person("Sam"), person("Ada")]));
+        assert!(change(&mut app, Facet::Assignee).contains(SEVERAL));
+    }
+}
+
+#[gpui_kit::test]
+fn a_pause_that_comes_with_the_answer_says_so(cx: &mut TestAppContext) {
+    let told = "GitHub asked Canopy to slow down. Try again in 4 minutes.";
+    for (field, mark, sent, _) in cases() {
+        let mut app = started(cx);
+        fail(move || FieldProblem::Held(told));
+        let said = save(&mut app, field, mark);
+        assert!(said.contains(&format!("Change was not sent. {told}")), "{field:?} {said}");
+        assert!(said.contains("New: ") && said.contains("Retry"));
+        reply(|change| Ok(after(change)));
+        app.press("enter");
+        assert!(app.shown().contains("Saved and verified"), "{field:?}");
+        assert_eq!(SENT.take(), [(sent.clone(), false), (sent, false)]);
+    }
+}
+
+#[gpui_kit::test]
 fn counts_filters_and_order_follow(cx: &mut TestAppContext) {
     let mut app = started(cx);
     app.press("d down");

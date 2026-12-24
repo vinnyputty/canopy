@@ -90,6 +90,8 @@ pub(crate) enum FieldProblem {
     Conflict(Current),
     /// Only GitHub allows that. Saving one would drop the others.
     SeveralAssignees(Vec<Person>),
+    /// GitHub added the new person and didn't remove the old one.
+    OldAssigneeLeft { old: Person, new: Person },
     /// The provider doesn't offer this value, or not for this issue.
     Unavailable,
     NeedsFields,
@@ -245,7 +247,19 @@ impl Change {
             current if saved => Ok(current),
             _ if original => Err(FieldProblem::Retry),
             Current::Assignees(people) if people.len() > 1 => {
-                Err(FieldProblem::SeveralAssignees(people))
+                let find = |id: &String| people.iter().find(|person| person.id == *id).cloned();
+                let both = match self {
+                    Self::Assignee { original: Some(old), value: Some(new) }
+                        if people.len() == 2 =>
+                    {
+                        find(old).zip(find(&new.id))
+                    }
+                    _ => None,
+                };
+                Err(match both {
+                    Some((old, new)) => FieldProblem::OldAssigneeLeft { old, new },
+                    None => FieldProblem::SeveralAssignees(people),
+                })
             }
             current => Err(FieldProblem::Conflict(current)),
         }

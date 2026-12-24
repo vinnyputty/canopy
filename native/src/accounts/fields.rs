@@ -3,6 +3,7 @@
 use super::{Account, DENIED, UNAVAILABLE, note, reader, request};
 use crate::{
     fields::{Change, Choice, Choices, Current, FieldProblem, Priority, Status, Transition},
+    limits::wait_message,
     live::Check,
     model::{Facet, Issue, Provider},
 };
@@ -250,18 +251,19 @@ impl Account {
         if !change.makes_sense(provider) {
             return Err(FieldProblem::Invalid);
         }
-        let not_sent = if check_only {
-            FieldProblem::Unknown
-        } else {
-            FieldProblem::Retry
+        let not_sent = |now| match self.limit.until(now) {
+            _ if check_only => FieldProblem::Unknown,
+            Some(until) => FieldProblem::Held(wait_message(self.provider_name(), now, until)),
+            None => FieldProblem::Retry,
         };
         let sent = SystemTime::now();
         if self.limit.until(sent).is_some() {
-            return Err(not_sent);
+            return Err(not_sent(sent));
         }
         let mut reply = send(&change.message(self, issue, check_only))
             .map_err(|_| FieldProblem::Unknown)?;
-        note(&self.limit, sent, SystemTime::now(), &reply);
+        let now = SystemTime::now();
+        note(&self.limit, sent, now, &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
                 Some("expired" | "denied") => FieldProblem::Denied,
@@ -270,7 +272,7 @@ impl Account {
                 Some("needs-fields") => FieldProblem::NeedsFields,
                 Some("refused") => FieldProblem::Refused,
                 // The reader says `unknown` once something was sent.
-                Some("limited" | "offline") => not_sent,
+                Some("limited" | "offline") => not_sent(now),
                 _ => FieldProblem::Unknown,
             });
         }

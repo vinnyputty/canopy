@@ -1,7 +1,7 @@
 //! Changing the status, priority, assignee or labels of the selected issue.
 
 use super::{
-    edit::{Action, Editor},
+    edit::{Action, Editor, unconfirmed},
     *,
 };
 use crate::commands::Plan;
@@ -365,6 +365,30 @@ impl Desk {
         }
     }
 
+    /// What turning editing on leads to if this was asked for: the words on the button, and what
+    /// happens to the issue. `None` if the person still has to choose something.
+    pub(super) fn enable_and(&self, ask: Ask) -> Option<(&'static str, String)> {
+        let key = self.page.issue(self.page.selected).key;
+        Some(match ask {
+            Ask::Change(_) => return None,
+            Ask::Close => ("Enable and close", format!("Then {key} is closed.")),
+            Ask::Reopen => ("Enable and reopen", format!("Then {key} is reopened.")),
+            Ask::AssignToMe => {
+                let me = self.me()?.name;
+                ("Enable and assign", format!("Then {key} is assigned to {me}."))
+            }
+        })
+    }
+
+    /// Why a check can't run right now.
+    fn unchecked(&self) -> Option<&'static str> {
+        #[cfg(feature = "pilot")]
+        if let Some(reason) = self.held() {
+            return Some(reason);
+        }
+        self.edit_plan(Action::Check).blocked
+    }
+
     fn assigned(&self, issue: &Issue) -> Option<Vec<Person>> {
         if self.live_edit_account() {
             return assignees(issue);
@@ -635,11 +659,10 @@ impl Desk {
             }
             return;
         }
-        if check_only && !eligible {
-            return;
-        }
         if !eligible || issue.identity != pick.issue.identity {
-            self.sent(Err(FieldProblem::Denied), w, cx);
+            if !check_only {
+                self.sent(Err(FieldProblem::Denied), w, cx);
+            }
             return;
         }
         // A list on its way was read before this change.
@@ -705,6 +728,10 @@ impl Desk {
             }
             FieldProblem::SeveralAssignees(people) => {
                 pick.current = Some(Current::Assignees(people.clone()));
+                pick.unsaved = None;
+            }
+            FieldProblem::OldAssigneeLeft { old, new } => {
+                pick.current = Some(Current::Assignees(vec![old.clone(), new.clone()]));
                 pick.unsaved = None;
             }
             FieldProblem::Unavailable => {

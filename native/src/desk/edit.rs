@@ -59,6 +59,17 @@ pub(crate) enum Problem {
     Unknown,
 }
 
+/// What to say while nobody knows whether a save arrived. `reason` is why it can't be checked now.
+pub(super) fn unconfirmed(provider: Provider, reason: Option<&str>) -> String {
+    let Some(reason) = reason else {
+        return "Save unconfirmed. Check before retrying.".into();
+    };
+    let provider = provider.name();
+    format!(
+        "Save unconfirmed, and Canopy can't check it right now. {reason} Try Check again later, or look at the issue in {provider}."
+    )
+}
+
 impl Problem {
     fn can_retry(&self) -> bool {
         #[cfg(feature = "pilot")]
@@ -586,7 +597,10 @@ impl Desk {
         use self::Action::*;
         let cancel = (Command::OtherAnswer.name(), Cancel);
         Some(match self.editor.as_ref()? {
-            Editor::Permission(_) => (Some(("Enable", Enable)), cancel),
+            Editor::Permission(ask) => {
+                let next = ask.and_then(|ask| self.enable_and(ask));
+                (Some((next.map_or("Enable", |(name, _)| name), Enable)), cancel)
+            }
             Editor::Pick(pick) => self.pick_answers(pick),
             Editor::Field { discard: true, .. } => {
                 (Some(("Discard", Discard)), ("Keep editing", Keep))
@@ -600,19 +614,6 @@ impl Desk {
                 cancel,
             ),
         })
-    }
-
-    /// What to say while nobody knows whether a save arrived.
-    pub(super) fn unconfirmed(&self, provider: Provider) -> String {
-        #[cfg(feature = "pilot")]
-        if let Some(reason) = self.held() {
-            let provider = provider.name();
-            return format!(
-                "Save unconfirmed, and Canopy can't check it right now. {reason} Try Check again later, or look at the issue in {provider}."
-            );
-        }
-        let _ = provider;
-        "Save unconfirmed. Check before retrying.".into()
     }
 
     /// Where this issue is saved.
@@ -647,7 +648,7 @@ impl Desk {
         let mut buttons = bar().justify_end();
         let heading = match self.editor.as_ref().unwrap() {
             Editor::Pick(_) => unreachable!(),
-            Editor::Permission(_) => {
+            Editor::Permission(ask) => {
                 let prompt = if self.live_edit_account() {
                     #[cfg(feature = "pilot")]
                     {
@@ -675,6 +676,13 @@ impl Desk {
                         .role(Role::Paragraph)
                         .aria_label(prompt),
                 );
+                let next = ask.and_then(|ask| self.enable_and(ask));
+                panel = panel.children(next.map(|(_, next)| {
+                    text(next.clone(), l.ink, 14.)
+                        .id("edit-next")
+                        .role(Role::Paragraph)
+                        .aria_label(next)
+                }));
                 format!("{}?", self.edit_name())
             }
             Editor::Field {
@@ -739,7 +747,11 @@ impl Desk {
                         Problem::Held(reason) => format!("Change was not sent. {reason}"),
                         Problem::Retry => "Change was not saved. You can retry.".into(),
                         Problem::Unknown => {
-                            self.unconfirmed(issue.identity.project.connection.provider)
+                            #[cfg(feature = "pilot")]
+                            let held = self.held();
+                            #[cfg(not(feature = "pilot"))]
+                            let held = None;
+                            unconfirmed(issue.identity.project.connection.provider, held)
                         }
                     };
                     panel = panel.child(

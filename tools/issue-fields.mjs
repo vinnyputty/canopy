@@ -314,6 +314,23 @@ export async function runTask(
     return [['PUT', '', { update: { labels } }]];
   }
 
+  /** Whether GitHub's answer to a write already has the change. */
+  function isShown([method, path, body], answer) {
+    if (field === 'status') return answer?.state === body.state;
+    const isPerson = field === 'assignee';
+    const found = isPerson ? answer?.assignees : answer;
+    if (!Array.isArray(found)) return false;
+    const names = found.map((item) => (isPerson ? item?.login : item?.name));
+    if (method === 'POST')
+      return (isPerson ? body.assignees : body.labels).some((name) =>
+        names.includes(name),
+      );
+    const removed = isPerson
+      ? body.assignees[0]
+      : decodeURIComponent(path.slice('/labels/'.length));
+    return !names.includes(removed);
+  }
+
   async function save() {
     const { before, after, added, removed } = task;
     const isSame = (ids, others) =>
@@ -339,8 +356,10 @@ export async function runTask(
 
     let accepted = 0;
     let isDenied = false;
+    let wasShown = false;
     try {
-      for (const [method, path, body] of steps) {
+      for (const step of steps) {
+        const [method, path, body] = step;
         const answer = await fetch(url + path, {
           method,
           headers: { ...headers, 'Content-Type': 'application/json' },
@@ -352,6 +371,7 @@ export async function runTask(
           isDenied = !people.some(({ id }) => id === task.value);
           if (isDenied) break;
         }
+        if (github) wasShown ||= isShown(step, await answer.json());
         accepted++;
       }
     } catch ({ status }) {
@@ -372,7 +392,11 @@ export async function runTask(
     }
     // GitHub accepts a change that the token may not make, and leaves it out.
     const isIgnored = github && accepted === steps.length;
-    if (isUntouched(idsOf(now)) && (isDenied || isIgnored)) fail('denied');
+    if (isUntouched(idsOf(now))) {
+      // The read can be older than the answer to the write.
+      if (wasShown) fail('unknown');
+      if (isDenied || isIgnored) fail('denied');
+    }
     return now;
   }
 

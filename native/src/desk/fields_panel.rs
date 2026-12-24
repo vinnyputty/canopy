@@ -130,6 +130,10 @@ impl Desk {
                 format!("Changed during editing. Current value: {}", now.words())
             }
             FieldProblem::SeveralAssignees(_) => return None,
+            FieldProblem::OldAssigneeLeft { old, new } => {
+                let (old, new) = (&old.name, &new.name);
+                format!("{new} was added, but {old} is still assigned. Remove {old} on GitHub.")
+            }
             FieldProblem::Unavailable => {
                 format!("{provider} doesn’t offer this for the issue now. Choose something else.")
             }
@@ -139,7 +143,7 @@ impl Desk {
             }
             FieldProblem::Held(reason) => format!("Change was not sent. {reason}"),
             FieldProblem::Retry => "Change was not saved. You can retry.".into(),
-            FieldProblem::Unknown => self.unconfirmed(pick.provider()),
+            FieldProblem::Unknown => unconfirmed(pick.provider(), self.unchecked()),
         })
     }
 
@@ -200,6 +204,7 @@ impl Desk {
             panel = panel.children(wanted.map(|wanted| {
                 line("edit-new", format!("New: {wanted}"), l.ink, Role::Paragraph)
             }));
+            let is_half_done = matches!(pick.problem, Some(FieldProblem::OldAssigneeLeft { .. }));
             // The person never saw this value, so it is pointed out before they change it.
             let news = current
                 .filter(|now| problem.is_none() && !now.is_shown(&pick.issue))
@@ -214,7 +219,10 @@ impl Desk {
                 let said = "Saving or checking…".to_owned();
                 panel = panel.child(line("edit-busy", said, l.soft, Role::Status));
             } else if pick.has_several() {
-                panel = panel.child(line("edit-several", SEVERAL.into(), l.warning, Role::Alert));
+                let said = (!is_half_done).then(|| SEVERAL.to_owned());
+                panel = panel.children(
+                    said.map(|said| line("edit-several", said, l.warning, Role::Alert)),
+                );
             } else if pick.lists() {
                 panel = panel.child(self.pick_list(pick, w, cx));
             }

@@ -263,7 +263,10 @@ fn field_tour(see: impl Fn(&mut App, &str)) {
     painted::run(|cx| {
         cx.update(|cx| cx.set_reduce_motion(true));
         let mut app = App::new(cx);
-        answer(|_| Ok(()));
+        answer(|rows| {
+            rows[1]["whoId"] = rows[1]["who"].clone();
+            Ok(())
+        });
         LIST.set(Box::new(|_, field, query, _| Ok(choices(field, query))));
         app.act(Action::Resume);
         app.shown();
@@ -273,6 +276,10 @@ fn field_tour(see: impl Fn(&mut App, &str)) {
             app.press("enter");
         }
         see(&mut app, "field-buttons");
+        choose(&mut app, "assign to me");
+        assert!(app.shown().contains("Enable and assign"));
+        see(&mut app, "field-permission-assign");
+        app.press("escape");
         choose(&mut app, "change status");
         see(&mut app, "field-permission");
         app.press("enter");
@@ -294,9 +301,16 @@ fn field_tour(see: impl Fn(&mut App, &str)) {
             (FieldProblem::Retry, "field-retry"),
             (FieldProblem::Unknown, "field-unconfirmed"),
             (FieldProblem::Refused, "field-refused"),
+            (
+                FieldProblem::OldAssigneeLeft {
+                    old: Person { id: "Sam Okafor".into(), name: "Sam Okafor".into() },
+                    new: Person { id: LONG.into(), name: LONG.into() },
+                },
+                "field-half-done",
+            ),
             (FieldProblem::SeveralAssignees(vec![]), "field-several"),
         ] {
-            let several = name == "field-several";
+            let closes = ["field-half-done", "field-several"].contains(&name);
             let problem = std::cell::RefCell::new(Some(problem));
             SAVED.set(Box::new(move |_| {
                 let person = |name: &str| Person { id: name.into(), name: name.into() };
@@ -314,9 +328,11 @@ fn field_tour(see: impl Fn(&mut App, &str)) {
             if name == "field-unconfirmed" {
                 see(&mut app, "field-discard");
             }
-            if !several {
+            if !closes {
                 app.press("enter");
                 app.press("escape enter");
+            }
+            if name != "field-several" {
                 choose(&mut app, "change assignee");
             }
         }

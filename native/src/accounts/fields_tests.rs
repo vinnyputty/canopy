@@ -298,7 +298,8 @@ fn labels_that_are_missing_are_neither_saved_nor_as_before() {
 fn several_github_assignees_are_reported_as_such() {
     let people = vec![person("11", "ada"), person("12", "bo")];
     for (original, value) in [
-        (Some("11"), Some(person("12", "bo"))),
+        (Some("13"), Some(person("12", "bo"))),
+        (Some("11"), Some(person("13", "cy"))),
         (Some("12"), None),
         (None, Some(person("11", "ada"))),
     ] {
@@ -310,6 +311,21 @@ fn several_github_assignees_are_reported_as_such() {
             save(&github(), &change, has(json!(people))),
             Err(FieldProblem::SeveralAssignees(people.clone()))
         );
+    }
+    let change = Change::Assignee {
+        original: Some("11".into()),
+        value: Some(person("12", "bo")),
+    };
+    // A third person means that someone else was at work too.
+    let three = vec![person("11", "ada"), person("12", "bo"), person("13", "cy")];
+    let several = save(&github(), &change, has(json!(three)));
+    assert_eq!(several, Err(FieldProblem::SeveralAssignees(three)));
+    let (account, issue) = github();
+    for check_only in [false, true] {
+        let both = has(json!(people));
+        let half = account.save_field_with(&issue, &change, check_only, |_| Ok(both));
+        let [old, new] = [person("11", "ada"), person("12", "bo")];
+        assert_eq!(half, Err(FieldProblem::OldAssigneeLeft { old, new }));
     }
 }
 
@@ -407,12 +423,19 @@ fn a_provider_pause_holds_lists_and_saves() {
     let change = status("open", "closed", None);
     let paused = json!({"ok": false, "error": "unknown", "pause": {"wait": null}});
     assert_eq!(save(&at, &change, paused), Err(FieldProblem::Unknown));
-    for (check_only, problem) in [(false, FieldProblem::Retry), (true, FieldProblem::Unknown)] {
+    let told = "GitHub asked Canopy to slow down. Try again in less than a minute.";
+    let cases = [(false, FieldProblem::Held(told)), (true, FieldProblem::Unknown)];
+    for (check_only, problem) in cases {
         let held = account.save_field_with(issue, &change, check_only, |_| panic!("sent"));
         assert_eq!(held, Err(problem));
     }
     let held = account.list_choices_with(issue, Facet::Status, "", 0, |_| panic!("sent"));
     assert_eq!(held, Err(LIMITED));
+
+    // The provider can ask for the pause while it refuses this very change.
+    let paused = json!({"ok": false, "error": "limited", "pause": {"wait": 240_000}});
+    let told = "GitHub asked Canopy to slow down. Try again in 4 minutes.";
+    assert_eq!(save(&github(), &change, paused), Err(FieldProblem::Held(told)));
 }
 
 fn list(

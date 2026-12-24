@@ -335,7 +335,8 @@ fn a_title_is_not_sent_during_a_pause() {
     let sent = account.edit_with(&issue, "Old", "New", false, |_| Ok(paused));
     assert_eq!(sent, Err(Problem::Unknown));
     assert!(account.limit.until(SystemTime::now()).is_some());
-    for (check_only, expected) in [(false, Problem::Retry), (true, Problem::Unknown)] {
+    let told = "GitHub asked Canopy to slow down. Try again in less than a minute.";
+    for (check_only, expected) in [(false, Problem::Held(told)), (true, Problem::Unknown)] {
         let refused =
             account.edit_with(&issue, "Old", "New", check_only, |_| panic!("sent during a pause"));
         assert_eq!(refused, Err(expected));
