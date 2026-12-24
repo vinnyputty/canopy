@@ -30,6 +30,53 @@ func hasWindow(_ pid: Int32) -> Bool {
   }
 }
 
+/// The app being measured and its profile, so that an interrupted run leaves neither behind.
+final class Running: @unchecked Sendable {
+  private let lock = NSLock()
+  private var process: Process?
+  private var profile: URL?
+  private var sources = [DispatchSourceSignal]()
+
+  func start(_ process: Process, profile: URL) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
+    self.profile = profile
+    try process.run()
+    self.process = process
+  }
+
+  func clear() {
+    lock.lock()
+    defer { lock.unlock() }
+    if let profile { try? FileManager.default.removeItem(at: profile) }
+    (process, profile) = (nil, nil)
+  }
+
+  func stopOnSignals() {
+    for number in [SIGINT, SIGTERM, SIGHUP] {
+      // An empty handler and not SIG_IGN, which the measured app would inherit.
+      signal(number) { _ in }
+      let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+      source.setEventHandler {
+        self.lock.lock()
+        if let process = self.process, process.isRunning {
+          process.terminate()
+          let deadline = milliseconds() + 5000
+          while process.isRunning && milliseconds() < deadline { usleep(50000) }
+          if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+        if let profile = self.profile { try? FileManager.default.removeItem(at: profile) }
+        exit(128 + number)
+      }
+      source.resume()
+      sources.append(source)
+    }
+  }
+}
+
+let running = Running()
+
 func quit(_ process: Process) throws {
   _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.terminate()
   let deadline = milliseconds() + 10000
@@ -43,10 +90,9 @@ func launch(_ app: URL) throws -> Launch {
   guard let executable = Bundle(url: app)?.executableURL else {
     throw Failure("\(app.path) is not an app")
   }
-  let files = FileManager.default
-  let profile = files.temporaryDirectory.appendingPathComponent("canopy-launch-" + UUID().uuidString)
-  try files.createDirectory(at: profile, withIntermediateDirectories: false)
-  defer { try? files.removeItem(at: profile) }
+  let profile = FileManager.default.temporaryDirectory
+    .appendingPathComponent("canopy-launch-" + UUID().uuidString)
+  defer { running.clear() }
   let process = Process()
   process.executableURL = executable
   var environment = ProcessInfo.processInfo.environment
@@ -56,7 +102,7 @@ func launch(_ app: URL) throws -> Launch {
   process.standardOutput = FileHandle.nullDevice
   process.standardError = FileHandle.nullDevice
   let start = milliseconds()
-  try process.run()
+  try running.start(process, profile: profile)
   do {
     var peak: UInt64 = 0
     var windowMs: Double?
@@ -102,6 +148,7 @@ func summary(_ values: [Double]) -> String {
       fputs("Expected one or more apps and an unlocked desktop\n", stderr)
       exit(1)
     }
+    running.stopOnSignals()
     var results = [URL: [Launch]]()
     do {
       for round in 0...7 {
