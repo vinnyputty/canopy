@@ -79,9 +79,9 @@ If you no longer want Canopy, see [where your data is](#where-your-data-is).
 
 Canopy Electron runs on macOS, Windows and Linux. It has these features that Canopy doesn't have yet:
 
-- the triage inbox, and views across several roots or whole accounts
+- the triage inbox, whole GitHub repositories as a root, and views across several roots or whole accounts
 - changing several issues at once, reordering siblings, changing parents, and creating sub-issues
-- signing in to Jira in the browser, and access to attachments
+- signing in to Jira in the browser, access to attachments, GitHub's related issues, milestones and due dates
 - choosing and arranging columns, changing shortcuts, and work briefs
 - the guided demo, and checking for updates
 

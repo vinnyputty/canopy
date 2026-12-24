@@ -60,6 +60,11 @@ js_library(
     visibility = ["//:__pkg__"],
 )
 
+sh_binary(
+    name = "measure-launch",
+    srcs = ["measure-launch.sh"],
+)
+
 alias(
     name = "measure-review",
     actual = "//:measure_review",

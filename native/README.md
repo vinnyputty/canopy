@@ -61,7 +61,7 @@ Back in the account list, press ↑ or ↓ to move between accounts, then Enter 
 
 On macOS Canopy keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier version left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. Canopy excludes credentials from diagnostics, portable backups and [saved issue trees](#issue-trees-saved-on-this-computer). It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts.
 
-The [live account check](acceptance.md#live-account-persistence) verified sign-in, Keychain persistence across an ad hoc upgrade, switching and removal on macOS. Release-signed upgrades still need testing. Run `bazel test //:account_reader_test //:jira_read_test` for the simulated provider checks.
+On a Mac, sign-in, switching, removal and keeping accounts after a rebuild were [checked with a real account](acceptance.md#on-december-20-2026). Upgrades of a build signed for release still need testing. Run `bazel test //:account_reader_test //:jira_read_test` for the simulated provider checks.
 
 ## Resume a workspace
 
@@ -498,7 +498,7 @@ A successful leaf check prints `Live read passed: 1 issue, 2 reads` and exits 0.
 
 Press `/` to search by key, title, status or person. Search shows the paths to matches, including folded branches. Clear the field to restore the folds. In the Filters, Sort and Roots menus, use Up, Down and Tab to move, Space to choose and Escape to close. Escape returns focus to the tree. While you type in any field, single letters are only text.
 
-On Linux, shortcuts use Ctrl where macOS uses ⌘. **Help** (H) lists the ones for your computer.
+On Linux, shortcuts use Ctrl where macOS uses ⌘. **Help** (H) lists the ones for your computer. It also shows the version, your system and the kind of session, which help when you report a problem. Canopy can't check for updates yet.
 
 | Action                                                      | macOS                | Linux                         |
 | ----------------------------------------------------------- | -------------------- | ----------------------------- |
@@ -566,7 +566,13 @@ The sample needs no account. It runs on Apple Silicon Macs and starts with two t
 bazel run //native:package
 ```
 
-The command prints the path of a new `Canopy Sample.app`. Open it in Finder. Choose **Help** or press H in Outline for tips and a preview of the diagnostics. The sample refuses `--canopy-open`, which needs [Canopy itself](#open-canopy-from-a-terminal). See [how the sample behaves on the desktop](desktop.md) for its close prompt and limits.
+The command prints the path of a new `Canopy Sample.app`. Open it in Finder. Choose **Help** or press H in Outline for tips and a preview of the diagnostics. The diagnostics show the version, system, CPU, kind of session and that updates are unavailable. Nothing is copied or sent.
+
+The sample differs from [Canopy itself](#open-canopy-from-a-terminal) on the desktop:
+
+- Every launch is a separate sample with a fresh 1000 × 650 window. It doesn't switch to one that's already open, and it doesn't remember where the window was.
+- If you close the window with a changed title or summary, it asks **Discard changes and close?** Escape or **Keep editing** returns to your text. Quitting or logging out may lose it without asking.
+- With `--canopy-open` it opens nothing, prints `The sample can't use --canopy-open. Run bazel run //:dev to open Canopy.` and exits 2.
 
 ### Replay the fixture
 
@@ -633,9 +639,11 @@ Look for two kinds of download on the run’s summary page. The app appears once
 - `Canopy-macOS` and `Canopy-Linux` hold the packaged app. Unzip the download, then run `tar -xzf` on the archive inside. The Linux copy needs Ubuntu 26.04 or a system at least as new. On an older one, [build it there](building.md). macOS may block the downloaded app because it is signed only for local use. The Linux menu entry in it names a folder on the build machine, so change its `Exec` line.
 - `native-replay-macOS` and `native-replay-Linux` hold the replay screenshots for 14 days.
 
-Run `bazel run //native:compare` separately for the [offline model comparison](../docs/gpui-baseline.md#paired-offline-comparison). It checks ordered results before timing either model and prints a JSON report path. Neither desktop app opens.
+Run `bazel run //native:compare` separately for the [offline model comparison](../docs/gpui-baseline.md#building-the-list-of-rows). It checks ordered results before timing either model and prints a JSON report path. Neither desktop app opens.
 
-On Apple Silicon, `bazel run //native:footprint` compares the [local macOS bundle and ZIP sizes](../docs/gpui-baseline.md#local-macos-arm64-package-sizes) without launching either app. It needs a cached Electron runtime as well as the Bazel and Cargo caches.
+On Apple Silicon, `bazel run //native:footprint` compares the [local macOS bundle and ZIP sizes](../docs/gpui-baseline.md#size) without launching either app. It needs a cached Electron runtime as well as the Bazel and Cargo caches.
+
+`bazel run //native:measure-launch` opens the packaged apps on a Mac and prints how long the first window takes and how much memory they use. See [how to repeat the measurements](../docs/gpui-baseline.md#repeat-the-measurements).
 
 ### Rehearse profile recovery
 
@@ -670,7 +678,11 @@ The model tests cover a 20,000-level hierarchy, overlapping pages, missing paren
 
 Like the [Electron GitHub smoke test](../tools/smoke-github.mjs), the native replay checks repository boundaries, sub-issues, directed dependencies and related issues. The GitHub sample uses two fixed issue roots. Repository-wide browsing, live pagination, provider writes and older-comment controls remain outside the sample. In the fixture, each outer array entry represents one response page. An omitted collection represents an empty result.
 
-The accessibility test inspects GPUI’s rendered tree, including the active row, level, selection, expansion, search field, tabs, relationship labels and description states. Live screen-reader checks with VoiceOver, NVDA and Orca, OS zoom and contrast settings, and reduced motion remain open. See the [paired desktop measurements](../docs/gpui-baseline.md#large-tree-interactions) and [acceptance review](acceptance.md).
+The accessibility test inspects GPUI’s rendered tree, including the active row, level, selection, expansion, search field, tabs, relationship labels and description states. Nobody has listened to Canopy with VoiceOver or Orca yet.
+
+Canopy follows the system's setting for reduced motion. On a Mac it reads the setting when it starts, so restart Canopy after you change it. On Linux it follows changes while it's open, if the desktop reports them. This hasn't been tried on a real desktop. The system's setting for higher contrast has no effect.
+
+See [everything that was checked, and what still needs a person](acceptance.md).
 
 ### Toolkit scope
 

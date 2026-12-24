@@ -97,6 +97,7 @@ fn ids_tell_values_apart_where_the_tree_has_them() {
     }
 }
 
+#[cfg(feature = "pilot")]
 #[test]
 fn a_changed_issue_is_found_and_previewed_as_it_is_now() {
     let linked = issue();

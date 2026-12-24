@@ -1,249 +1,187 @@
-# Canopy and Canopy Electron measurements
+# Canopy and Canopy Electron measured
 
-On 2026-12-19, the unchanged Canopy provider and tree code ran under Node 20.18.1 on an Apple M1 with 8 GiB of RAM and macOS 27.0.1 (26A434). The [large-tree benchmark](../tools/benchmark-large-trees.mjs) uses deterministic in-memory transports with zero added delay. These measurements isolate work outside the desktop UI.
+These are the size, speed and memory of Canopy, the native app, next to Canopy Electron. They were measured on December 24, 2026, on one Apple M1 Mac with 8 GB of memory and macOS 27.0.1. "Before" always means December 20, 2026: the same Mac, with earlier versions of both apps.
 
-## Reproduce
+A median is the middle value of repeated runs. The range from the lowest to the highest value follows it in parentheses. Lower is better in every table. A "before" column shows only the median. MiB is a unit of memory, about a million bytes.
 
-From the repository root with pnpm 10.22.0, run the following in a subshell. Keep the printed directory for the six JSON reports.
+In short:
 
-```sh
-(
-  set -eu
-  export CANOPY_PERF_HEAD=fc8bf086015d52626e42ea3b72f9357b8e0dc8ef
-  unset CANOPY_PERF_SOURCE CANOPY_PERF_LATENCY_MS
-  trial=$(mktemp -d)
-  printf '%s\n' "$trial"
-  mkdir "$trial/base"
-  git archive "$CANOPY_PERF_HEAD" | tar -x -C "$trial/base"
-  builtin cd "$trial/base"
-  pnpm install --frozen-lockfile --ignore-scripts
-  for run in warmup model-1 model-2 model-3 model-4 model-5; do
-    node --expose-gc tools/benchmark-large-trees.mjs > "../$run.json"
-  done
-)
-```
+- **Size.** The packaged app is less than half the size of Canopy Electron, and about a third when zipped.
+- **Memory.** Right after opening, Canopy uses about a quarter of what Electron uses. With an account open, its Node.js reader adds 42 to 71 MiB when measured alone.
+- **Opening.** With an empty profile, Canopy's first window shows up sooner. With a small tree open, both take about the same time to show it. With a small tree Electron reaches the second issue sooner, with a very large one Canopy does.
+- **Working in a large tree.** Refreshing and scrolling are about twice as fast in Canopy. Searching and unfolding are somewhat faster, and folding takes the same time.
+- **Since December 20.** With a very large tree, Canopy's first window shows up about 0.08 seconds later. No other step got slower by more than 0.06 seconds.
 
-## Results
+## What got slower or larger
 
-Timings are medians in milliseconds with the minimum and maximum in parentheses across five fresh processes after one discarded warmup process. Each process times provider load and concurrent refresh once. For synchronous operations it reports the median of five iterations. Filter uses `region 3`, flatten expands all issues, and reconcile includes cloning the snapshot.
+Canopy against December 20:
 
-| Source        | Expanded rows | Calls |       Provider load |            Build |           Filter |          Flatten |           Reconcile |
-| ------------- | ------------: | ----: | ------------------: | ---------------: | ---------------: | ---------------: | ------------------: |
-| Jira wide     |         9,901 |   308 | 96.12 (95.64–99.87) | 3.97 (3.93–4.08) | 3.66 (3.62–3.68) | 1.64 (1.61–1.67) | 60.37 (59.34–62.94) |
-| Jira tiered   |        10,101 |   313 | 61.44 (60.79–67.63) | 3.22 (3.02–3.90) | 2.48 (2.02–2.66) | 1.46 (1.43–1.61) | 62.96 (62.50–67.99) |
-| Jira deep     |         2,001 | 2,004 | 16.07 (15.94–16.66) | 0.56 (0.55–0.56) | 0.33 (0.33–0.37) | 0.24 (0.24–0.27) | 11.14 (11.10–11.94) |
-| GitHub wide   |         9,901 |   200 | 41.08 (40.55–43.25) | 3.82 (3.78–3.95) | 3.44 (3.35–3.55) | 1.56 (1.56–1.59) | 64.73 (64.39–65.37) |
-| GitHub tiered |        10,101 |   304 | 36.30 (36.10–36.68) | 3.75 (3.69–3.94) | 2.61 (2.60–2.79) | 1.64 (1.58–1.69) | 67.98 (67.76–71.72) |
-| GitHub deep   |         2,001 | 4,001 | 21.12 (20.99–26.03) | 0.54 (0.54–0.55) | 0.36 (0.36–0.37) | 0.28 (0.27–0.28) | 12.03 (11.98–12.13) |
+- **Building the list of rows in very deep trees.** A search in a chain of 2,001 issues takes 0.56 ms instead of 0.37, about 1.5 times as long. Listing all its rows takes 0.20 ms instead of 0.15. Searches in the other large trees take about 10% longer. The cause is the change that added [filters and Hide done](https://github.com/vinnyputty/canopy/pull/192): a search now first works out what to show, then lists it. We timed the code right before and right after that change to confirm it. The difference is at most 0.2 ms for a tree twice as large as Canopy opens.
+- **Small tree.** The window shows up after 344 ms instead of 322. For the click, the middle value went from 66 to 88 ms. The ranges overlap, and in the large tree the same click went from 88 to 75 ms. These runs can't tell whether anything changed.
+- **First window with the large tree.** It shows up after 488 ms instead of 406. Electron's took longer too, 575 ms instead of 395, so part of this may come from the Mac and not from Canopy. Both older values are from the faster of [two runs](#a-tree-with-10101-issues). We didn't look for the cause.
+- **Large tree.** The first issue shows after 607 ms instead of 569, and memory is 207 MiB instead of 202. Scrolling three rows takes 64 ms instead of 58, but the rows are taller now, so the distance is longer. The second issue takes 778 ms instead of 756, search 58 instead of 52, and folding and unfolding 3 to 4 ms longer.
+- **Size of the app you use.** The December 20 numbers were for the sample. The real app is about seven times as large, because it includes Node.js.
 
-All six processes returned the expected issue and expanded row counts, the same per-root call counts and 29,338 saved-view results. The saved view took 28.19 (27.95–30.42) ms. Refresh grouped 18 requests into six root reads with 7,130 transport calls in 261.80 (261.14–263.24) ms. Rebuilding the view afterward took 28.50 (28.27–31.03) ms.
+Canopy against Canopy Electron, today:
 
-## Paired offline comparison
+- **From launch to the second issue in the small tree** takes 679 ms in Canopy and 582 in Electron. Both show the first issue at about the same time. Most of the rest is the measuring script, which waits until it may click. It has to ask Canopy to come to the front, but not Electron. It was 699 and 613 ms on December 20.
+- **Listing all rows** takes about twice as long in Canopy, and three times as long in a deep tree. That is 0.63 ms at most. Searching a deep tree was faster in Canopy on December 20 and is now slower than in Electron, by 0.1 ms.
 
-On December 20, 2026, both models returned the same ordered keys and depths on all eight fixtures. Rust took 2.2–2.7 times as long to produce the filtered rows on the six large trees. The largest median difference was 3.25 ms on the tiered Jira tree. Both models produced fully expanded rows in under 1 ms at the median. These measurements stop before rendering.
+## Size
 
-Run `bazel run //native:compare` from the repository root with the [build prerequisites](../native/README.md). The command checks every fixture before printing `Model parity passed`. It prints the median, minimum and maximum in milliseconds, then the path to a JSON report with every sample, source and fixture hashes, and tool versions. Success exits zero. A mismatch reports the fixture and first differing row and skips all timings. Missing tools, failed steps and mismatches exit nonzero.
+`bazel run //:package` builds the app you use. `bazel run //:electron_package` builds Canopy Electron.
 
-This run used the same Apple M1 Mac as the first baseline, Bazel’s Node 22.16.0, Rust 1.100.1 in release mode and the local sample on top of `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef`. The Rust model’s SHA-256 was `87c50b5959a499c190f3e6144bfda364951ab3f2ca2372b2d2b84ae2aa720495`. The Electron source and provider fixtures were unchanged.
+|            | Canopy Electron |      Canopy |  Difference |
+| ---------- | --------------: | ----------: | ----------: |
+| App, bytes |     301,062,112 | 131,606,781 | 56% smaller |
+| ZIP, bytes |     127,741,998 |  43,762,630 | 66% smaller |
 
-The [runner](../tools/compare-models.mjs) loads each provider fixture once with zero added delay. It sends the same hierarchy and searchable fields to the [Rust runner](../native/src/bin/compare.rs). Each model starts with its tree prepared and all branches expanded. The timer covers producing visible rows, including filtering when a query is present. Electron uses `visibleRows` and, for search, `filterTree`. Rust uses `Page::rows` with the query already set. Input conversion, provider work, tree construction, serialization and result checks fall outside the timer. Each operation gets one warmup and five measured calls in the same process. Values below show the median and range in milliseconds.
+The Canopy ZIP was made for this page with `ditto -c -k --norsrc --keepParent --zlibCompressionLevel 6`. `//:package` itself makes only the app. The Electron ZIP is one of its installers.
 
-| Fixture          | Rows (all / search) |              Electron all |                  Rust all |           Electron search |               Rust search |
-| ---------------- | ------------------: | ------------------------: | ------------------------: | ------------------------: | ------------------------: |
-| Jira wide        |         9901 / 1101 | 0.27008 (0.26083–0.28083) | 0.50833 (0.50513–0.51654) | 2.37075 (2.02904–3.18683) | 5.22846 (5.21983–5.23946) |
-| Jira tiered      |        10101 / 1212 | 0.30000 (0.29692–0.31550) | 0.61492 (0.60992–0.62425) | 2.20754 (2.19392–2.74783) | 5.45296 (5.43392–5.50488) |
-| Jira deep        |         2001 / 1993 | 0.05767 (0.05504–0.06629) | 0.15092 (0.15058–0.15371) | 0.44000 (0.43104–1.08513) | 1.19121 (1.18517–1.19279) |
-| GitHub wide      |         9901 / 1101 | 0.30350 (0.30333–0.32946) | 0.50562 (0.49529–0.50708) | 2.09921 (2.04042–2.80588) | 5.33258 (5.32204–5.36587) |
-| GitHub tiered    |        10101 / 1212 | 0.33129 (0.32404–0.34375) | 0.61958 (0.61421–0.62767) | 2.30125 (2.25962–2.87387) | 5.53042 (5.51896–5.53571) |
-| GitHub deep      |         2001 / 1993 | 0.06517 (0.05912–0.07713) | 0.15383 (0.15108–0.15450) | 0.45829 (0.45300–1.00429) | 1.22354 (1.20704–1.22637) |
-| Jira oversized   |              10 / 2 | 0.00025 (0.00025–0.00083) | 0.00054 (0.00046–0.00075) | 0.00192 (0.00192–0.00238) | 0.02225 (0.02017–0.02475) |
-| GitHub oversized |              10 / 2 | 0.00033 (0.00021–0.00050) | 0.00054 (0.00046–0.00071) | 0.00200 (0.00192–0.00350) | 0.02258 (0.02175–0.02375) |
+The app includes Node.js, a separate program that reads GitHub and Jira for it. That is 109.8 of the 131.6 million bytes. Canopy Electron has Node.js built in.
 
-- Search uses `region 3` with completed issues shown. The earlier baseline hides completed issues and times filtering and flattening independently. Compare only the paired columns here. Electron searches key and summary. Rust also checks status and owner, so the agreement applies to these queries.
-- Each oversized case has a 1 MiB description and two sources pointing to the same target. Electron keeps descriptions in preview data. The original Rust matcher cloned the entire issue, including its description, on each match attempt. A marker found only in the body returned zero rows in both models. The ten-row timings are too small to extrapolate to large trees.
-- Electron shows relationships separately. The runners check the source, direction and target of each link against native linked leaves outside the timed formal outline. This leaves the cost of displaying links open.
+On December 20 only the [offline sample](../native/README.md#try-the-offline-sample) was measured. It has no Node.js. This table comes from `bazel run //native:footprint`.
 
-## Search with prepared text
+|            | Electron before |    Electron | Sample before |     Sample |
+| ---------- | --------------: | ----------: | ------------: | ---------: |
+| App, bytes |     301,172,469 | 301,173,347 |    21,037,029 | 18,655,959 |
+| ZIP, bytes |     127,878,147 | 127,889,287 |     8,223,278 |  7,361,114 |
 
-On December 20, 2026, the native model returned the same ordered rows on all eight fixtures. On the six large trees, the median time for filtered rows fell by 69–78%. Electron still produced unfiltered rows faster on all six. The comparison measures model work before the UI draws a frame.
+The ZIPs in this table were all made the same way, with `ditto` at compression level 6. The bundle sizes add up the files without the space that the disk rounds up to. Neither app is signed for release, and signing changes the size a little. SHA-256 of the ZIPs of the sample pair: Electron `7416228bca4d2797d18ea8310a881b7993c7943d07d4988f1b28d7a3155ce599`, sample `ed15e23557a1123024645a54f59d7874d376e2b83cfe4d2c0c37798888beea04`.
 
-Run `bazel run //native:compare` from the repository root. The table compares two runs with identical fixture hashes, toolchains and runner code. Each value is the median of five measured calls in milliseconds after one warmup. The first two timing columns use the native models before and after caching. The last column comes from the paired Electron run with the cache enabled on the Rust side.
+## Starting the packaged apps
 
-| Fixture          | Rust before | Rust after | Electron |
-| ---------------- | ----------: | ---------: | -------: |
-| Jira wide        |     5.21625 |    1.16812 |  2.44671 |
-| Jira tiered      |     5.44525 |    1.33213 |  2.32663 |
-| Jira deep        |     1.18700 |    0.37292 |  0.44096 |
-| GitHub wide      |     5.33708 |    1.18075 |  2.04100 |
-| GitHub tiered    |     5.51383 |    1.31642 |  2.27600 |
-| GitHub deep      |     1.20958 |    0.37346 |  0.44596 |
-| Jira oversized   |     0.02279 |    0.00233 |  0.00192 |
-| GitHub oversized |     0.02208 |    0.00208 |  0.00200 |
+Both packaged apps were opened with an empty profile, 14 times each, in two sets of seven. The time runs from starting the program until macOS first lists its window. That window can still be blank. Memory was read 10 seconds after the window appeared, and covers the app and all processes it started. No account was connected.
 
-The [model](../native/src/model.rs) prepares lowercase key, title, status and owner text once per snapshot. Linked rows use the target’s text. A title edit updates every occurrence in the edited snapshot. Refresh replaces the index with the new snapshot. Preparing the text up front keeps that work off the first keystroke.
+|                               | Canopy Electron |        Canopy |
+| ----------------------------- | --------------: | ------------: |
+| Launch to window (ms)         |   341 (314–628) | 232 (198–682) |
+| Memory after 10 seconds (MiB) |   413 (313–414) |  104 (96–104) |
+| Memory, highest seen (MiB)    |   418 (417–419) | 104 (102–104) |
+| Processes                     |               4 |             1 |
 
-A separate local timing of `Page::from_issues` on the 10,101-row tiered fixtures rose from 9.01 to 11.26 ms for Jira and from 9.24 to 11.54 ms for GitHub. These are medians of three process medians, each with one warmup and five measured builds. The strings add about 1 MB per tiered snapshot, plus the index. Neither figure measures whole-app memory or startup.
+With an account's tree open, Canopy also keeps its Node.js reader running. That adds memory which the table doesn't show:
 
-The Rust model SHA-256 changed from `87c50b5959a499c190f3e6144bfda364951ab3f2ca2372b2d2b84ae2aa720495` to `b0e608881c6c2b76e5adfd030d5a67f2c18ef5661814cf23075d031a8db37a1c`.
+- 42 MiB while it waits for its first request
+- 71 MiB (71–73) after it read a tree of 1,000 issues
 
-## Local macOS arm64 package sizes
+The reader was measured on its own, with made-up answers from GitHub. So this isn't the memory of a real session with your account. Canopy Electron does this work inside the processes that the table already counts, but its table row has no tree open either.
 
-On December 20, 2026, the native sample occupied 93.0% fewer bundle bytes and 93.6% fewer ZIP bytes than Electron. The sample uses bundled responses and has fewer features. A full native client may need more space. Neither package is a release candidate.
+## The same issues in both apps
 
-Run `bazel run //native:footprint` on Apple Silicon with the [build prerequisites](../native/README.md) and populated Bazel, Cargo and Electron caches. The command verifies the cached arm64 runtime against the checksum in the installed Electron package. It looks in `~/Library/Caches/electron` or the directory specified by `electron_config_cache`. Cargo runs offline and the macOS sandbox blocks outbound IP connections from the Electron packaging step. Missing inputs or failed checks print the problem and exit nonzero. Success prints both byte counts and the report path and exits zero. The two ZIPs sit beside the report in a fresh directory under `native/target/`.
+The next two sections use the [review pair](../native/review.md): both apps with the same offline issues and no account. A script opened one app at a time, clicked and typed in it, and timed the first picture that showed the result. Afterwards it read the issue numbers and titles off the pictures, to confirm that both apps showed the same issues. Each number covers ten launches per app, in two sets of five.
 
-The run used macOS 27.0.1 (26A434), the unchanged Electron app at `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef` and the local sample. Electron Builder 26.15.3 packaged Electron 44.3.0 as an unsigned app directory. The Rust release bundle has a local ad hoc signature. Neither app was installed or launched.
+### A small tree
 
-| Package  | Bundle bytes |   ZIP bytes |
-| -------- | -----------: | ----------: |
-| Electron |  301,172,469 | 127,878,147 |
-| Native   |   21,037,029 |   8,223,278 |
+The pair opens two trees with 15 issues in total. #419 is selected at the start. The script clicks #417.
 
-Bundle bytes sum regular file lengths and symlink text once per path. This excludes directory metadata, filesystem allocation and user data. Both ZIPs use `ditto` with compression level 6, the enclosing app directory and no resource forks. Each archive extracted to the same file inventory as its source.
+|                              |      Electron | Electron before |        Canopy | Canopy before |
+| ---------------------------- | ------------: | --------------: | ------------: | ------------: |
+| Launch to window (ms)        | 332 (315–710) |             340 | 344 (309–492) |           322 |
+| Launch to #419 shown (ms)    | 476 (442–840) |             499 | 492 (458–582) |           504 |
+| Click to #417 selected (ms)  |    79 (73–95) |              92 |   88 (65–190) |            66 |
+| Launch to #417 selected (ms) | 582 (548–958) |             613 | 679 (623–751) |           699 |
+| Memory, idle (MiB)           | 496 (419–499) |             441 | 107 (107–108) |           106 |
+| Memory, highest seen (MiB)   | 502 (498–505) |             504 | 107 (107–108) |           107 |
 
-### SHA-256 for the measured pair
+### A tree with 10,101 issues
 
-The bundle digest covers the [ordered inventory](../tools/footprint.mjs) of relative paths, modes, sizes and either file digests or link targets. ZIP digests identify these exact archives. Timestamps can change on a rebuild.
+Canopy opens at most 1,000 issues of a real tree, so this is ten times more than you can load in it. The offline build has no such limit. The script clicks #2, searches for `region 3`, clears the search, folds and unfolds #2, refreshes, and scrolls three rows.
 
-| Artifact                 | SHA-256                                                            |
-| ------------------------ | ------------------------------------------------------------------ |
-| Electron runtime ZIP     | `49b91ef265c603c8888500f807484b63816069c30f87ba2b403e7c87f0f45035` |
-| Electron bundle          | `11ac4edb22788b5ba42b5205af400b701d22c3ac5d480a2229b97fb7c8868971` |
-| Electron main executable | `588478afc5f2bc73b6433d6e565a214dc830144be39a3d79805723292754ccd8` |
-| Electron ZIP             | `47861a9d4a8c203913d8e5f311ad3a84e662d3b5b809f8ed6a58bc767ba37fe5` |
-| Native bundle            | `5fcf6bc3c6cba5c0305d845ef7146343bd475c3ae0d962adb859f9be719be833` |
-| Native main executable   | `6f14e8c146df313321a5ef0534a8c8c183ce5885d058bbf41cb0c3e5395f106d` |
-| Native ZIP               | `4454906c6046273b1326ac9853532613112e4599aa9089d7894d1dfe27dd8dfd` |
+|                                    |          Electron | Electron before |        Canopy | Canopy before |
+| ---------------------------------- | ----------------: | --------------: | ------------: | ------------: |
+| Launch to window (ms)              |     575 (367–638) |             395 | 488 (386–566) |           406 |
+| Launch to #1 shown (ms)            |   926 (682–1,061) |             794 | 607 (538–729) |           569 |
+| Click to #2 selected (ms)          |       83 (77–112) |              84 |   75 (66–102) |            88 |
+| Launch to #2 selected (ms)         | 1,026 (782–1,157) |             893 | 778 (722–896) |           756 |
+| Last letter to search results (ms) |       73 (64–102) |              79 |    58 (38–77) |            52 |
+| Fold #2 (ms)                       |        75 (67–89) |              74 |    76 (56–88) |            72 |
+| Unfold #2 (ms)                     |        84 (65–95) |              89 |    65 (55–85) |            62 |
+| Refresh (ms)                       |     266 (256–278) |             262 | 138 (104–149) |           140 |
+| Scroll three rows (ms)             |      139 (63–162) |             138 |    64 (47–80) |            58 |
+| Memory, idle (MiB)                 |     637 (612–691) |             636 | 207 (196–208) |           202 |
+| Memory, highest seen (MiB)         |     660 (638–701) |             645 | 207 (200–208) |           203 |
 
-## Live startup and memory
+- **Refresh** reads the offline issues again. Nobody waits for GitHub here. Each app does it in its own way: Electron copies a prepared tree, and Canopy reads the file and rebuilds the tree.
+- **Scroll** is one movement of three rows. That is 90 pixels in Electron and 120 in Canopy, because its rows are taller now. It was 105 on December 20.
+- The large tree was measured twice on December 20. "Before" shows the later run, except for the window and the click, which only the earlier run timed. The earlier run was the faster one for both apps. For Canopy it gave 552 ms to #1, 751 ms to #2 and 41 ms to search. Its idle memory was 184 MiB, read five seconds after the search instead of at the end.
+- Steady scrolling and dropped frames weren't measured.
 
-With continuous frame observation, the probe first saw #419 about half a second after launch in both apps. Electron showed #417 sooner in all five measured pairs. Native used 76% less resident memory at idle and 79% less at the sampled peak.
+## Building the list of rows
 
-The first launch of each app took longer. Electron’s window took 1,090 ms to detect, #419 appeared in the stream at 1,304 ms and #417 at 1,403 ms. Native took 731, 828 and 1,026 ms respectively. These two warmups are separate from the five measured runs below. The OS kept its caches throughout, so the warmups tell us little about a cold boot or a live workspace.
+This leaves out the window. It times only the code that decides which rows to show, for trees of different shapes. Both apps gave the same issues in the same order and depth for all eight trees. Times are milliseconds (thousandths of a second).
 
-The largest consistent difference came between observing #419 and sending the click. The median wait was 22 ms for Electron and 101 ms for Native. Each measured Native launch needed one activation request and two retries to confirm that the window would receive the click. Each retry waits 25 ms. Electron passed immediately. The wait includes the probe’s own checks. It cannot tell us the exact instant a user could have clicked.
+| Tree          | Rows, all / search | All rows: Electron | Canopy | Canopy before | Search: Electron | Canopy | Canopy before |
+| ------------- | -----------------: | -----------------: | -----: | ------------: | ---------------: | -----: | ------------: |
+| Jira wide     |      9,901 / 1,101 |               0.27 |   0.52 |          0.51 |             2.47 |   1.29 |          1.17 |
+| Jira tiered   |     10,101 / 1,212 |               0.31 |   0.62 |          0.61 |             2.37 |   1.45 |          1.33 |
+| Jira deep     |      2,001 / 1,993 |               0.06 |   0.20 |          0.15 |             0.45 |   0.56 |          0.37 |
+| GitHub wide   |      9,901 / 1,101 |               0.30 |   0.52 |          0.51 |             2.19 |   1.30 |          1.18 |
+| GitHub tiered |     10,101 / 1,212 |               0.33 |   0.63 |          0.62 |             2.47 |   1.44 |          1.32 |
+| GitHub deep   |      2,001 / 1,993 |               0.06 |   0.20 |          0.15 |             0.45 |   0.55 |          0.37 |
 
-Each row reports a separate median. We calculated click-to-selection time within each run before taking the median.
+Each tree was prepared before the timer started. Every number is the median of five calls after one warmup, and the middle of two such runs. The search is `region 3`. In the wide trees every issue is directly under the root. The tiered trees have 100 issues under the root with 99 or 100 issues under each. The deep trees are one chain of 2,001 issues. The two trees with a very long description have ten rows and took less than 0.05 ms in both apps, so they aren't in the table.
 
-| Measurement                        | Electron median (range) | Native median (range) |
-| ---------------------------------- | ----------------------: | --------------------: |
-| Launch to window detection (ms)    |     340.1 (326.1–347.2) |   321.8 (310.8–393.0) |
-| Launch to first observed #419 (ms) |     499.0 (480.1–501.7) |   504.3 (469.4–586.9) |
-| Launch to click (ms)               |     520.9 (506.8–524.6) |   612.8 (572.6–680.8) |
-| Click to #417 (ms)                 |       91.6 (78.5–100.7) |     65.8 (62.9–136.4) |
-| Launch to #417 (ms)                |     613.0 (585.7–616.1) |   698.7 (635.5–773.7) |
-| Idle resident memory (MiB)         |     440.9 (427.8–497.1) |   106.4 (106.1–106.7) |
-| Sampled peak resident memory (MiB) |     503.6 (501.3–507.3) |   106.5 (106.1–106.8) |
+## Repeat the measurements
 
-### Earlier screenshot measurements
+You need an Apple Silicon Mac with the [build tools](../native/README.md#build-and-test). For the parts that open windows, the terminal also needs **Accessibility** and **Screen Recording** permission in System Settings. Leave the mouse and keyboard alone while they run, and keep the display awake and unlocked.
 
-Electron reached the selected row sooner in four of five measured pairs. Its median was 150 ms lower, with overlapping ranges. Native used about 79% less summed resident memory at idle and at the sampled peak. Both apps showed #419 and then #417 on every launch. The sample contained nine Relay issues and six Storage issues. These results apply to the offline review builds and this workflow.
+These numbers come from revision `6202fdc` with the measuring scripts of this page added. The app code is the same as in that revision, except for a small style change in Canopy Electron's sidebar.
 
-| Measurement from launch            | Electron median (range) | Native median (range) |
-| ---------------------------------- | ----------------------: | --------------------: |
-| Window detected (ms)               |     388.9 (323.3–580.3) |   453.1 (322.0–524.1) |
-| Click sent (ms)                    |     550.3 (538.1–795.3) |   634.0 (502.3–702.5) |
-| Selection visible (ms)             |     626.1 (613.5–876.2) |   776.3 (651.8–849.2) |
-| Idle resident memory (MiB)         |     497.1 (451.0–498.1) |   105.6 (105.5–105.7) |
-| Sampled peak resident memory (MiB) |     502.2 (496.9–503.0) |   105.7 (105.6–106.0) |
+1. Build everything first, so that nothing else is running later.
 
-The median interval from click to observed change was 75 ms in Electron and 146 ms in Native. Each observation requires another window capture. Native also opens inline details and Electron changes the selection with its preview closed. This test cannot separate application work from the cost of observing a frame.
+   ```sh
+   bazel run //:package
+   bazel run //:electron_package
+   bazel run //native:footprint
+   bazel run //native:prepare-review
+   bazel run //native:prepare-review -- --large-tree
+   ```
 
-### Reproduce the desktop comparison
+   `footprint` prints the sizes and the path of a report. Each `prepare-review` prints a manifest path and a SHA-256 for the next step.
 
-The review command opens both apps and clicks a row in each one. Use it only during an approved exclusive desktop session on an Apple Silicon Mac with the Swift toolchain, Accessibility and Screen Recording access. Keep the desktop unlocked and leave the mouse and keyboard alone until the command exits. Use the path and digest from the [approved review pair](../native/review.md). Set `CANOPY_DESKTOP_TOKEN` for that command only after the session owner grants access.
+2. Wait until the Mac is quiet. Here each part waited until the processor was at least 85% idle three times in a row, with nothing building.
 
-```sh
-CANOPY_DESKTOP_TOKEN=approved-session bazel run //native:measure-review -- "<manifest path>" "<SHA-256>"
-```
+3. Measure the small and the large pair. This takes about one and a half minutes for the small pair and three for the large one.
 
-The command verifies both apps before and after the run. It prints `Desktop comparison passed`, medians and ranges in milliseconds and MiB, and the JSON report path. Exit 0 means all twelve launches passed. A failure names the step and exits nonzero. Once the run directory exists, the report keeps partial results. If a trial fails, check that the review app closed before trying again.
+   ```sh
+   CANOPY_DESKTOP_TOKEN=approved-session bazel run //native:measure-review -- "<manifest path>" "<SHA-256>"
+   ```
 
-On December 20, 2026, the test used an 8 GiB Apple M1 Mac on macOS 27.0.1 (26A434). The review builds came from the working tree based on `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef`. Manifest SHA-256 `16ecb6d2c01a03cb36368ddcbc50bea670695bb72f19ffd63534baf447f6aca4` identifies the exact pair. Both apps used the same local GitHub fixture and fresh disposable state. The OS cache stayed warm. Electron ran first for the warmup and the first measured pair. The first app alternated over five measured pairs.
+   `Desktop comparison passed` means that all twelve launches showed the right issues. It then prints the medians, the ranges and the path of a report with every value. If a launch fails, the command names the step and exits nonzero. Check that the review window closed before you try again.
 
-The [probe](../native/measurement/Probe.swift) starts a monotonic clock just before launching the process. It waits for the expected window and the selection on #419, checks that the target belongs to the active review window, then clicks #417. ScreenCaptureKit streams only that window. The probe checks frames in order and uses the window server’s display timestamp for the first frame showing #417 selected after input. It records callback arrival separately. After quit, local text recognition checks both issue numbers and titles. Window discovery, stream setup and activation contribute to the time before the click. The first observed frame can arrive after the app has already drawn #419. The first instant the app could accept input is unknown.
+4. Measure the packaged apps. Give full paths.
 
-The click targets the default window layout. Electron opened at 1000 × 650 and Native at 1000 × 682 including its title bar. A different theme, display scale or window layout can prevent recognition. The first calibration attempts failed on display initialization, click delivery and text recognition. We excluded those attempts and ran the entire schedule again.
+   ```sh
+   bazel run //native:measure-launch -- "$PWD/native/target/Canopy.app" "$PWD/release/mac-arm64/Canopy Electron.app"
+   ```
 
-The [memory sampler](../native/measurement/Memory.swift) sums resident bytes for the app and its descendants every 250 ms and at launch, window detection, input, response and idle. Idle is a single reading five seconds after the response. Sampled peaks can miss brief spikes. Summing resident sizes can count shared pages more than once, especially across Electron processes. The numbers include the Electron profile cleanup helper and exclude the measurement tool.
+   It opens each app eight times with an empty throwaway profile and removes the profile afterwards. Your own profile isn't used. The Node.js reader comes last.
 
-In the continuous run the idle readings landed 5.01 to 5.16 seconds after the visible response. All twelve temporary directories were empty after shutdown, and both bundles passed verification again.
+5. Compare the row lists.
 
-### Where the startup gap came from
+   ```sh
+   bazel run //native:compare
+   ```
 
-The original 150 ms median gap shrank to 11 ms when we repeated the test on the same builds. The probe detected Native’s window sooner on the repeat. The consistent difference came after the click, and the screenshot interval magnified it.
+   `Model parity passed` means that both apps listed the same rows. A difference names the tree and the first row that differs, and prints no times.
 
-Each cell is the median of five runs in milliseconds. We subtracted timestamps within each run before taking medians. The columns therefore need not add up to the total.
+## How the numbers were taken
 
-| Series            | Process launch to window detection | Window detection to click | Click to observed selection | Total |
-| ----------------- | ---------------------------------: | ------------------------: | --------------------------: | ----: |
-| Original Electron |                                389 |                       215 |                        75.5 |   626 |
-| Original Native   |                                453 |                       181 |                         146 |   776 |
-| Repeat Electron   |                                390 |                       170 |                          79 |   653 |
-| Repeat Native     |                                340 |                       186 |                         144 |   664 |
+- **Order.** Everything ran twice: small tree, large tree, packaged apps and row lists, then the same in the opposite order. The tables pool both sets. The first launch of each app in a run is a warmup and doesn't count. The apps took turns going first.
+- **Conditions.** Nothing was building. Before each part the processor was 88% to 94% idle, 43% to 49% of memory was free, and about 2 GB was swapped out. The files were already in memory from earlier starts.
+- **When a time stops.** macOS sends a copy of the window each time it changes. The time ends at the first copy that shows the result. The apps may have been ready slightly before that.
+- **When the click happens.** The script clicks once the window is in front and the first issue is selected. Canopy needs one request to come to the front. That is why "launch to second issue" includes some of the script's own waiting.
+- **Memory.** It's the resident memory of the app and its child processes, read every 250 ms. Memory that processes share is counted more than once, which affects Electron more. "Idle" is one reading, five seconds after the last action for the review pair.
+- **Text recognition** runs after the app has quit, on the processor rather than the Neural Engine, so it doesn't disturb a time.
 
-The screenshot probe logged process creation, window queries, activation requests, and the request and delivery times of each screenshot. The process creation call returned in under 1 ms in every measured repeat. Native needed one activation request each time. Electron needed none. The probe checks for a window periodically, so this test cannot tell how long the apps spent initializing internally.
+## What wasn't measured
 
-In the repeat, both first screenshots arrived about 79 ms after the click. Electron already showed #417 every time. Native still showed #419 every time. The next capture cost another 62–69 ms. That delay includes waiting for the next observation.
+- A start right after turning the Mac on. All starts here were warm, with the files already in memory.
+- Waiting for GitHub or Jira. See [large trees](../native/README.md#large-trees-and-parts-that-cant-be-read) for how much Canopy loads.
+- The whole app's memory with a real account open.
+- Wide and deep trees on the desktop. The script knows where the rows of the three-level tree are, so other shapes need their own positions. [Building the list of rows](#building-the-list-of-rows) covers them without the window.
+- Speed and memory on Linux, or on any other Mac.
+- Builds signed for release. There are none yet.
 
-We changed only the pause before the first post-click screenshot in a Native control, from 15 to 45 ms. All five first screenshots now showed #417. Waiting 30 ms longer reduced the median measured response from 144 to 110 ms (106–121) without any change to Native.
-
-For a separate control we streamed each review window with ScreenCaptureKit and used the window server’s display timestamp for the first observed frame with #417 selected. We waited at least 200 ms after detecting the window and checked that it was frontmost before clicking. An initial series stopped on a failed window check. We discarded it and repeated the full schedule with a bounded wait for the same check to pass.
-
-The median click-to-display interval was 87 ms for Electron (66–98) and 95 ms for Native (71–160). In a separate Native run, the Up arrow moved the selection without opening the new issue’s details in 94 ms (82–123). The keyboard result gives little reason to blame the inline details alone. The stream changes capture behavior and input timing. With five runs per app and overlapping ranges, it cannot establish a precise rendering penalty.
-
-The current command uses the stream for both timing and workflow verification. It clicks as soon as the foreground and selection checks pass. The 200 ms delay applied only to the diagnostic control.
-
-## Large-tree startup and search
-
-Native reached the selected issue and showed the search results sooner in all five pairs. The median launch gap was 89 ms. The largest difference came after window detection. The probe waited a median of 334 ms to see the root in Electron and 124 ms in Native. Once the root appeared, it waited 16 ms before clicking Electron and 75 ms before clicking Native. The median click response was within 4 ms across apps.
-
-| Measurement                           | Electron median (range) | Native median (range) |
-| ------------------------------------- | ----------------------: | --------------------: |
-| Launch to window detection (ms)       |     395.1 (388.6–662.6) |   405.9 (401.6–450.2) |
-| Launch to first observed #1 (ms)      |   741.9 (683.4–1,113.6) |   552.4 (524.7–587.7) |
-| Click to #2 (ms)                      |        84.2 (80.3–86.4) |     87.9 (85.4–155.7) |
-| Launch to #2 (ms)                     |   839.8 (782.7–1,210.2) |   750.9 (683.7–779.7) |
-| Final keystroke to filtered rows (ms) |        77.9 (59.6–97.6) |      40.7 (28.4–51.6) |
-| Idle resident memory (MiB)            |     574.5 (565.6–629.3) |   184.3 (184.1–184.6) |
-| Sampled peak resident memory (MiB)    |     656.8 (605.8–661.4) |   184.5 (184.2–184.8) |
-
-The separate warmups took 1,852 ms in Electron and 1,197 ms in Native through selection, then 56 ms and 40 ms respectively for search. One measured Electron launch took 1,210 ms. The other nine measured launches finished within a second. The small pair’s median launch times were 613 ms and 699 ms. The large pair also changed the number of tabs, the data loader and the selected issue, so these runs cannot isolate the effect of issue count.
-
-We ran the [large-tree commands](../native/review.md#large-tree-startup-and-search) on December 20, 2026 on the same M1 Mac and base revision as the small pair. The large manifest SHA-256 was `3659cc90ed9024797d5c7bb7aa1ff27401d151b6716dcb9b06f90bb3ee076ea8`. Each app loaded the same pre-parsed GitHub snapshot into its own renderer. Preparation checked every ordered key and depth against Electron’s tree functions for the full tree and the 1,212 rows including ancestors that remain for `region 3`. Electron displayed its unread tracking limit of 1,000 issues per root.
-
-The probe clicked #2, focused search and typed `region `. After a 600 ms pause it sent the final `3`. It collected 1.5 seconds of window frames and timed the first one whose two result rows matched the final pixels. After shutdown, local text recognition verified #1, #2 and the filtered rows #202 and #1102 with their titles. A missing result within that period fails the trial. Idle memory was sampled five seconds after the matching frame with search active.
-
-Calibration exposed a locked desktop and stalls during macOS text recognition. We excluded those attempts and ran the full alternating schedule with text recognition after shutdown using Vision revision 2. All twelve trials passed, the temporary profiles were empty and the pair passed verification again. The run covers local startup and search. It excludes live provider requests, cold boot, scrolling, expansion and refresh.
-
-## Large-tree interactions
-
-On December 20 we repeated the [large-tree run](../native/review.md#large-tree-startup-and-search) on the same M1 Mac and base revision. The verified manifest SHA-256 was `f307291651dcf77e40341bae064e3c4634a6e8ce39b7e2ca5f2081a8425cae83`. Both apps used fresh disposable state on every launch. We retained OS caches, ran one warmup each and alternated the order over five measured pairs. Times are milliseconds. Each cell gives the median and range. Warmups appear separately in Electron / Native order.
-
-| Measure                | Electron             | Native              | Warmups         |
-| ---------------------- | -------------------- | ------------------- | --------------- |
-| First selected root    | 794.4 (714.3–973.4)  | 569.4 (514.9–610.5) | 1445.1 / 800.4  |
-| Selection after launch | 893.2 (814.2–1073.5) | 756.2 (706.0–776.0) | 1541.1 / 1000.7 |
-| Search                 | 79.0 (65.3–104.0)    | 51.7 (29.2–67.4)    | 69.5 / 56.7     |
-| Collapse               | 73.9 (66.3–82.6)     | 71.8 (56.0–75.9)    | 69.7 / 59.4     |
-| Expand                 | 89.4 (66.5–95.6)     | 61.9 (54.8–72.3)    | 80.9 / 74.1     |
-| Local refresh          | 262.1 (234.2–274.4)  | 139.5 (122.5–148.4) | 260.4 / 148.4   |
-| Scroll three rows      | 138.1 (132.6–163.9)  | 57.9 (49.6–73.7)    | 135.6 / 57.0    |
-| Idle MiB               | 636.0 (619.0–640.4)  | 201.5 (193.1–202.6) | 643.8 / 201.3   |
-| Peak MiB               | 645.1 (638.8–670.1)  | 202.7 (197.8–203.6) | 648.7 / 201.3   |
-
-Native reached the selected child sooner in every measured pair. Two of five measured Electron launches exceeded one second, as did its warmup. These runs show that a local launch can take that long on this machine. They cannot establish what delayed an earlier session. Collapse times overlapped. Local refresh and the three-row scroll had the largest median gaps among the interactions.
-
-Preparation checked the same ordered IDs and depths for 10,101 issues, 1,212 filtered rows and 10,001 rows with #2 collapsed. Launch ends at visible selection of #2 after a click. Search starts at the final keystroke in `region 3` and ends at #202 and #1102. We then cleared the query and checked #102 and #202 before timing these actions.
-
-- Collapse #2 to reveal #3 and #103 in the two sampled rows. Expand it to restore #102 and #202.
-- Refresh to show “Updated 27” on #102 alongside unchanged #202. Electron clones a prepared snapshot. Native reads and parses the bundled JSON and rebuilds the tree. This measures each offline path end to end. Neither app waits for a provider.
-- Scroll down three rows with one wheel event, 90 pixels in Electron and 105 in Native. Check #402 and #502. This measures a single movement. Sustained scrolling and dropped frames remain untested.
-
-For each action the probe finds the first captured display timestamp whose two row crops match the final pixels. It observes 850 ms per action, 1.5 seconds for search and 1.8 seconds for refresh. After shutdown it checks both IDs and title prefixes with Vision, retrying a crop at higher resolution if necessary. We excluded calibration runs, including one where the recognizer missed the refreshed key. No timings from earlier builds enter this table.
-
-Peak sums resident memory across the app and its children at each sample, taken every 250 ms and at phase boundaries. Shared pages can count more than once and brief peaks can fall between samples. Idle follows five quiet seconds after the scroll frame callback. The earlier search-only run sampled idle after search.
-
-## Remaining comparison
-
-Cold boot, live provider latency and distribution-ready packages remain open in the [desktop audit](performance.md). Keep Electron as the default.
+The page [as it was on December 20](https://github.com/vinnyputty/canopy/blob/ec50d3a/docs/gpui-baseline.md) has more detail about the first measurements, including how the measuring script itself affected the times.
