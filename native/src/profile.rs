@@ -51,6 +51,11 @@ impl Drop for Lock {
     }
 }
 
+/// Where the next contents of a file are written.
+pub fn staged(path: &Path) -> PathBuf {
+    path.with_extension("tmp")
+}
+
 /// The next contents of a file. They are removed again unless they are committed.
 pub struct Staged {
     tmp: PathBuf,
@@ -231,7 +236,7 @@ impl Profile {
     /// more space.
     pub fn stage(&self, path: &Path, bytes: &[u8]) -> std::io::Result<Staged> {
         let staged = Staged {
-            tmp: path.with_extension("tmp"),
+            tmp: staged(path),
             path: path.to_owned(),
         };
         let _ = fs::remove_file(&staged.tmp);
@@ -253,6 +258,11 @@ impl Profile {
     /// Holds a folder of saved trees for each account.
     pub fn trees(&self) -> PathBuf {
         self.directory.join("trees-v1")
+    }
+
+    /// Holds a folder of unsent text for each account.
+    pub fn drafts(&self) -> PathBuf {
+        self.directory.join("drafts-v1")
     }
 
     pub fn settings(&self) -> PathBuf {

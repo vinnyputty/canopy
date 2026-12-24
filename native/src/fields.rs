@@ -102,11 +102,16 @@ pub(crate) enum FieldProblem {
     /// The issue is as it was. The same change may be sent again.
     Retry,
     Unknown,
+    /// As unknown as before, and why a check couldn't tell.
+    Unchecked(&'static str),
 }
 
 impl FieldProblem {
     pub(crate) fn can_retry(&self) -> bool {
         matches!(self, Self::Held(_) | Self::Retry)
+    }
+    pub(crate) fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown | Self::Unchecked(_))
     }
 }
 

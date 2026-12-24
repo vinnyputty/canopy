@@ -5,10 +5,12 @@ use super::{
     workspace::{Store, Workspace},
 };
 use crate::{
+    accounts::text::{Arrival, Settled, check_noted, send_noted},
     desk::{
         edit::Problem,
         position::{Goal, Position},
     },
+    drafts::{Drafts, Mark},
     fields::{Change, Choices, Current, FieldProblem},
     handoff,
     instance::Request,
@@ -16,7 +18,9 @@ use crate::{
     model::{Facet, Issue, Page},
     palette,
     profile::{Profile, tests::Home},
+    saved_trees::Permit,
     settings::{self, Kept},
+    texts::TextProblem,
 };
 use gpui_kit::{
     AppContext, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
@@ -34,6 +38,9 @@ pub type Answer = Box<dyn Fn(&Account, &str, &mut Vec<serde_json::Value>) -> Che
 
 pub type List = Box<dyn Fn(&Issue, Facet, &str, u32) -> Check<Choices>>;
 pub type Saved = Box<dyn Fn(&Change) -> Result<Current, FieldProblem>>;
+pub type Described = Box<dyn Fn(&str, &str, bool) -> Result<String, TextProblem>>;
+/// Gets the text, and `None` when it is only looked for.
+pub type Commented = Box<dyn Fn(Option<&str>) -> Result<Arrival, TextProblem>>;
 
 thread_local! {
     pub static OPENED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
@@ -51,6 +58,17 @@ thread_local! {
     /// How saving a field goes.
     pub static SAVED: RefCell<Saved> =
         RefCell::new(Box::new(|change| panic!("unexpected {change:?}")));
+    /// What the provider says when a description is read to be edited.
+    pub static DESCRIPTION: RefCell<fn() -> Check<Option<String>>> =
+        const { RefCell::new(|| Ok(Some("As it was".into()))) };
+    /// How saving a description goes: the text it had, the new one, and whether to only check.
+    pub static DESCRIBED: RefCell<Described> =
+        RefCell::new(Box::new(|_, text, _| panic!("unexpected description {text:?}")));
+    /// How adding a comment goes, or looking for it.
+    pub static COMMENTED: RefCell<Commented> =
+        RefCell::new(Box::new(|text| panic!("unexpected comment {text:?}")));
+    /// The texts that were sent, and whether each was only a check.
+    pub static TEXTS: RefCell<Vec<(String, bool)>> = const { RefCell::new(vec![]) };
     static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
     static CLOCK: Cell<SystemTime> = const { Cell::new(SystemTime::UNIX_EPOCH) };
     /// The reader of Canopy Electron's workspaces, for files that already say what it answers.
@@ -131,6 +149,21 @@ pub fn open(account: &Account, root: &str) -> Check<super::Tree> {
     Ok((session, provider, page))
 }
 
+/// Adds a comment as `Account::send_comment` does, with the provider's part from `COMMENTED`.
+fn add_comment(
+    _: &Account,
+    drafts: &Drafts,
+    permit: &Permit,
+    issue: &Issue,
+    text: &str,
+) -> Settled<Result<(), TextProblem>> {
+    let mark = Mark { time: 1, seen: vec![] };
+    send_noted(drafts, (permit, issue), text, &mark, || {
+        TEXTS.with_borrow_mut(|sent| sent.push((text.into(), false)));
+        COMMENTED.with_borrow(|add| add(Some(text))).map(|_| ())
+    })
+}
+
 pub fn services() -> Services {
     Services {
         tree: || open(&account("alpha"), "TEAM-10"),
@@ -157,6 +190,24 @@ pub fn services() -> Services {
             field: |_, _, change, check_only| {
                 SENT.with_borrow_mut(|sent| sent.push((change.clone(), check_only)));
                 SAVED.with_borrow(|saved| saved(change))
+            },
+            description: |_, _| DESCRIPTION.with_borrow(|read| read()),
+            save_description: |_, _, base, text, check_only| {
+                TEXTS.with_borrow_mut(|sent| sent.push((text.into(), check_only)));
+                DESCRIBED.with_borrow(|save| save(base, text, check_only))
+            },
+            comment: add_comment,
+            check_comment: |_, drafts, permit, issue| {
+                TEXTS.with_borrow_mut(|sent| sent.push((String::new(), true)));
+                check_noted(drafts, (permit, issue), |text, _| {
+                    let found = COMMENTED.with_borrow(|add| add(None));
+                    match found {
+                        Ok(Arrival::Added(_)) => Ok(Arrival::Added(text.into())),
+                        Err(TextProblem::Unchecked(reason)) => Err(reason),
+                        Err(other) => panic!("a check can't end with {other:?}"),
+                        Ok(other) => Ok(other),
+                    }
+                })
             },
         },
         workspace: |message| WORKSPACE.with_borrow(|read| read(message)),
@@ -223,7 +274,7 @@ pub fn arrange(
         }
         assert!(desk.show("TEAM-20", &Goal::Issue(key.into()), None, w, cx));
         if ["draft", "save", "slow save"].contains(&state) {
-            desk.allow_live_edits(account("alpha"), s.services.edits);
+            desk.allow_live_edits(account("alpha"), s.services.edits, s.drafts.clone(), cx);
             desk.type_title("Half typed", w, cx);
         }
         if state.ends_with("save") {
@@ -340,8 +391,9 @@ impl App {
         self.shown();
     }
     pub fn allow_edits(&mut self) {
-        self.desk(|desk, _, _| {
-            desk.allow_live_edits(account("alpha"), services().edits);
+        let drafts = self.update(|s, _, _| s.drafts.clone());
+        self.desk(|desk, _, cx| {
+            desk.allow_live_edits(account("alpha"), services().edits, drafts, cx);
         });
     }
     pub fn update<R>(

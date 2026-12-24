@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    accounts::DENIED,
     account_window::harness::{ANSWER, ASKED, App, LIST, ONLINE, SAVED, SENT, account, clock},
     fields::{Priority, Status, Transition},
     model::SortBy,
@@ -609,6 +610,12 @@ fn an_unconfirmed_change_is_only_checked(cx: &mut TestAppContext) {
         assert_eq!(SENT.take(), []);
         ONLINE.set(true);
         app.pass(1);
+        // The provider can refuse the check too.
+        fail(|| FieldProblem::Unchecked(DENIED));
+        app.press("enter");
+        let said = app.shown();
+        assert!(said.contains(&format!("Canopy can't check it right now. {DENIED}")), "{said}");
+        assert_eq!(SENT.take(), [(sent.clone(), true)]);
         // The check can find that nothing arrived.
         fail(|| FieldProblem::Retry);
         app.press("enter");

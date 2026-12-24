@@ -28,14 +28,14 @@ pub(super) fn someone_elses(field: Facet) -> Current {
     }
 }
 
-struct Sample {
+pub(in crate::desk) struct Sample {
     desk: Entity<Desk>,
-    v: VisualTestContext,
+    pub(in crate::desk) v: VisualTestContext,
 }
 
 impl Sample {
     /// Opens one of the trials, with #419 selected.
-    fn new(cx: &mut TestAppContext, provider: Provider) -> Self {
+    pub(in crate::desk) fn new(cx: &mut TestAppContext, provider: Provider) -> Self {
         cx.update(gpui_kit::init);
         let mut desk = None;
         let window = cx.open_window(size(px(640.), px(380.)), |w, cx| {
@@ -54,16 +54,19 @@ impl Sample {
         sample
     }
     /// The same, after editing was turned on.
-    fn enabled(cx: &mut TestAppContext, provider: Provider) -> Self {
+    pub(in crate::desk) fn enabled(cx: &mut TestAppContext, provider: Provider) -> Self {
         let mut sample = Self::new(cx, provider);
         sample.desk(|s, _, _| s.trial.edits.enabled = true);
         sample
     }
-    fn desk<R>(&mut self, act: impl FnOnce(&mut Desk, &mut Window, &mut Context<Desk>) -> R) -> R {
+    pub(in crate::desk) fn desk<R>(
+        &mut self,
+        act: impl FnOnce(&mut Desk, &mut Window, &mut Context<Desk>) -> R,
+    ) -> R {
         let desk = self.desk.clone();
         self.v.update(|w, cx| desk.update(cx, |s, cx| act(s, w, cx)))
     }
-    fn press(&mut self, keys: &str) -> String {
+    pub(in crate::desk) fn press(&mut self, keys: &str) -> String {
         for key in keys.split(' ') {
             self.v.simulate_keystrokes(key);
             let keystroke = Keystroke { key: key.into(), ..Default::default() };
@@ -73,7 +76,7 @@ impl Sample {
         self.said()
     }
     /// Everything assistive technology is told.
-    fn said(&mut self) -> String {
+    pub(in crate::desk) fn said(&mut self) -> String {
         self.v.run_until_parked();
         self.v.update(|w, cx| {
             w.refresh();
@@ -89,27 +92,27 @@ impl Sample {
         self.desk(|s, w, cx| s.choose_item(mark, w, cx));
         self.said()
     }
-    fn act(&mut self, action: Action) -> String {
+    pub(in crate::desk) fn act(&mut self, action: Action) -> String {
         self.desk(|s, w, cx| s.edit_action(action, w, cx));
         self.said()
     }
-    fn issue(&mut self) -> Issue {
+    pub(in crate::desk) fn issue(&mut self) -> Issue {
         self.desk(|s, _, _| s.page.issue(419))
     }
     fn assign(&mut self, people: Vec<Person>) {
         let key = (self.issue().identity, Facet::Assignee);
         self.desk(|s, _, _| s.trial.edits.fields.insert(key, Current::Assignees(people)));
     }
-    fn fault(&mut self, fault: Fault) {
+    pub(in crate::desk) fn fault(&mut self, fault: Fault) {
         self.desk(|s, _, _| s.trial.edits.fault = fault);
     }
-    fn writes(&mut self) -> usize {
+    pub(in crate::desk) fn writes(&mut self) -> usize {
         self.desk(|s, _, _| std::mem::take(&mut s.trial.edits.writes))
     }
-    fn is_open(&mut self) -> bool {
+    pub(in crate::desk) fn is_open(&mut self) -> bool {
         self.desk(|s, _, _| s.editor.is_some())
     }
-    fn offered(&mut self, command: Command) -> Option<Option<&'static str>> {
+    pub(in crate::desk) fn offered(&mut self, command: Command) -> Option<Option<&'static str>> {
         self.desk(|s, _, _| s.plan(command).map(|plan| plan.blocked))
     }
 }

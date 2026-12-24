@@ -1,9 +1,8 @@
 //! Lists the choices for one field of one issue, and saves one of them.
 
-use super::{Account, DENIED, UNAVAILABLE, note, reader, request};
+use super::{Account, DENIED, UNAVAILABLE, note, reader, request, unanswered};
 use crate::{
     fields::{Change, Choice, Choices, Current, FieldProblem, Priority, Status, Transition},
-    limits::wait_message,
     live::Check,
     model::{Facet, Issue, Provider},
 };
@@ -245,15 +244,21 @@ impl Account {
         send: impl FnOnce(&Value) -> Check<Value>,
     ) -> Result<Current, FieldProblem> {
         if !self.may_edit(issue) || !self.reaches(issue) {
-            return Err(FieldProblem::Denied);
+            return Err(match check_only {
+                true => FieldProblem::Unchecked(DENIED),
+                false => FieldProblem::Denied,
+            });
         }
         let provider = issue.identity.project.connection.provider;
         if !change.makes_sense(provider) {
             return Err(FieldProblem::Invalid);
         }
-        let not_sent = |now| match self.limit.until(now) {
-            _ if check_only => FieldProblem::Unknown,
-            Some(until) => FieldProblem::Held(wait_message(self.provider_name(), now, until)),
+        let unchecked = |reason: Option<_>| {
+            reason.map_or(FieldProblem::Unknown, FieldProblem::Unchecked)
+        };
+        let not_sent = |now| match self.paused(now) {
+            reason if check_only => unchecked(reason),
+            Some(reason) => FieldProblem::Held(reason),
             None => FieldProblem::Retry,
         };
         let sent = SystemTime::now();
@@ -267,7 +272,7 @@ impl Account {
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
                 // Whether an earlier save arrived is still unknown.
-                Some("expired" | "denied") if check_only => FieldProblem::Unknown,
+                error if check_only => unchecked(self.paused(now).or(unanswered(error))),
                 Some("expired" | "denied") => FieldProblem::Denied,
                 Some("invalid") => FieldProblem::Invalid,
                 Some("unavailable") => FieldProblem::Unavailable,

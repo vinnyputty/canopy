@@ -49,6 +49,9 @@ async function priorityOrder(reader, issues, known, now) {
   return order;
 }
 
+/** How long the requests for one answer may take together, in milliseconds. */
+export const LONGEST_REQUEST = 60_000;
+
 export async function readJira(
   [provider, site, key, mode, ...extra],
   input,
@@ -296,7 +299,10 @@ export async function readJira(
 
 export async function jiraConnection({ site, email, token, scoped }, fetch) {
   let base = 'https://' + site;
-  const options = { redirect: 'error', signal: AbortSignal.timeout(60000) };
+  const options = {
+    redirect: 'error',
+    signal: AbortSignal.timeout(LONGEST_REQUEST),
+  };
   if (scoped) {
     const tenant = await fetch(base + '/_edge/tenant_info', options);
     if (!tenant.ok) throw Error();

@@ -37,6 +37,7 @@ const BUSY: Duration = Duration::from_millis(50);
 const UNASKED: &str = "Quitting Canopy Pilot from the Dock won't ask about an unsaved change to an issue this time. Close its window or press ⌘Q instead.";
 
 const LOST: &str = "Canopy Pilot was told to quit. Your unsaved change to an issue was lost.";
+const DRAFT_LOST: &str = "Canopy Pilot was told to quit. Your draft couldn't be saved on this computer and was lost.";
 const UNFINISHED: &str = "Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.";
 const ACCOUNT: &str = "Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.";
 const CONNECTING: &str = "Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.";
@@ -193,10 +194,23 @@ impl Accounts {
     }
 
     fn last_save(&mut self, cx: &mut App) {
-        if !self.leaves()
-            && let Err(e) = self.checkpoint(cx)
+        if self.leaves() {
+            return;
+        }
+        if let Some(tree) = &self.tree
+            && let Err(e) = tree.read(cx).keep_draft_now(cx)
         {
             eprintln!("{e}")
+        }
+        if let Err(e) = self.checkpoint(cx) {
+            eprintln!("{e}")
+        }
+    }
+
+    /// Saves a comment or description that is being typed. `writing` holds until that is done.
+    fn flush_draft(&self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tree) = self.tree.clone() {
+            tree.update(cx, |tree, cx| tree.flush_draft(w, cx));
         }
     }
 
@@ -235,6 +249,14 @@ impl Accounts {
 
     /// Whether the app may go now. Otherwise the window shows what it is waiting for.
     pub(super) fn may_leave(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.leaves() {
+            self.flush_draft(w, cx);
+        }
+        self.may_go(w, cx)
+    }
+
+    /// The same once a draft was handed over to be saved. Trying that again could go on forever.
+    fn may_go(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.leaving == Some(Leaving::Approved) {
             return true;
         }
@@ -365,7 +387,7 @@ impl Accounts {
                 self.stop_now(w, cx)
             } else if self.write_failed(cx) {
                 self.stay(w, cx)
-            } else if self.may_leave(w, cx) {
+            } else if self.may_go(w, cx) {
                 quit(cx)
             }
             return;
@@ -379,6 +401,7 @@ impl Accounts {
             return;
         }
         self.stopping = true;
+        self.flush_draft(w, cx);
         if !self.writing(cx) {
             self.stop_now(w, cx);
             return;
@@ -400,6 +423,8 @@ impl Accounts {
         let draft = self.draft(cx);
         if matches!(self.screen, Screen::Saving | Screen::SaveFailed) {
             Some(ACCOUNT)
+        } else if draft == Some(Draft::Unkept) {
+            Some(DRAFT_LOST)
         } else if self.writing(cx) || draft == Some(Draft::Unconfirmed) {
             Some(UNFINISHED)
         } else {
@@ -435,6 +460,14 @@ impl Accounts {
                     ("Keep editing", Choice::Stay),
                     ("Discard and quit", Choice::Discard),
                     ("Save and quit", Choice::Save),
+                ],
+            ),
+            Leaving::Asking if draft == Some(Draft::Unkept) => (
+                "Quit without your draft?",
+                "Canopy couldn't save your draft on this computer. If you quit now, your text is lost.",
+                &[
+                    ("Keep editing", Choice::Stay),
+                    ("Discard and quit", Choice::Discard),
                 ],
             ),
             Leaving::Asking => (

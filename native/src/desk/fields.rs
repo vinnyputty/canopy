@@ -1,7 +1,7 @@
 //! Changing the status, priority, assignee or labels of the selected issue.
 
 use super::{
-    edit::{Action, Editor, unconfirmed},
+    edit::{Action, Editor, Next, unconfirmed},
     *,
 };
 use crate::commands::Plan;
@@ -171,7 +171,7 @@ impl Pick {
         matches!(&self.current, Some(Current::Assignees(people)) if people.len() > 1)
     }
     pub(super) fn is_unconfirmed(&self) -> bool {
-        self.problem == Some(FieldProblem::Unknown)
+        self.problem.as_ref().is_some_and(FieldProblem::is_unknown)
     }
     #[cfg(feature = "pilot")]
     pub(super) fn has_failed(&self) -> bool {
@@ -316,7 +316,7 @@ impl Pick {
 
 impl Desk {
     /// Who "me" is when an issue is assigned.
-    fn me(&self) -> Option<Person> {
+    pub(super) fn me(&self) -> Option<Person> {
         #[cfg(feature = "pilot")]
         if let Some((account, _)) = self.trial.edits.live() {
             return Some(Person {
@@ -367,7 +367,10 @@ impl Desk {
 
     /// What turning editing on leads to if this was asked for: the words on the button, and what
     /// happens to the issue. `None` if the person still has to choose something.
-    pub(super) fn enable_and(&self, ask: Ask) -> Option<(&'static str, String)> {
+    pub(super) fn enable_and(&self, next: Next) -> Option<(&'static str, String)> {
+        let Next::Pick(ask) = next else {
+            return None;
+        };
         let issue = self.page.issue(self.page.selected);
         let key = &issue.key;
         Some(match ask {
@@ -385,7 +388,7 @@ impl Desk {
     }
 
     /// Why a check can't run right now.
-    fn unchecked(&self) -> Option<&'static str> {
+    pub(super) fn unchecked(&self) -> Option<&'static str> {
         #[cfg(feature = "pilot")]
         if let Some(reason) = self.held() {
             return Some(reason);
@@ -713,7 +716,10 @@ impl Desk {
         };
         let mut again = false;
         match &problem {
-            FieldProblem::Retry | FieldProblem::Held(_) | FieldProblem::Unknown => {}
+            FieldProblem::Retry
+            | FieldProblem::Held(_)
+            | FieldProblem::Unknown
+            | FieldProblem::Unchecked(_) => {}
             FieldProblem::Conflict(now) => {
                 if let (Some((Change::Labels { original, value }, _)), Current::Labels(now)) =
                     (&pick.unsaved, now)
@@ -775,6 +781,22 @@ impl Desk {
 
     /// Shows what an issue has now wherever it appears.
     fn show_change(&mut self, identity: &Identity, now: &Current, cx: &mut Context<Self>) {
+        let changed = |page: &Page| {
+            let rank = match now {
+                Current::Priority(Some(now)) => page.priority_rank(&now.id),
+                _ => None,
+            };
+            page.with_issue(identity, |issue| now.put(issue, rank))
+        };
+        self.change_everywhere(changed, cx);
+    }
+
+    /// Changes every view for which `changed` has another tree.
+    pub(super) fn change_everywhere(
+        &mut self,
+        changed: impl Fn(&Page) -> Option<Page>,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(feature = "pilot")]
         self.trial.edits.mark_changed();
         // Many views share one tree, and go on sharing the new one.
@@ -784,11 +806,7 @@ impl Desk {
             if let Some((_, fresh)) = known {
                 return fresh;
             }
-            let rank = match now {
-                Current::Priority(Some(now)) => page.priority_rank(&now.id),
-                _ => None,
-            };
-            let fresh = page.with_issue(identity, |issue| now.put(issue, rank));
+            let fresh = changed(page);
             done.borrow_mut().push((page.clone(), fresh.clone()));
             fresh
         };
@@ -842,7 +860,7 @@ impl Desk {
             return (Some(("Discard", Action::Discard)), ("Keep editing", Action::Keep));
         }
         let main = match &pick.problem {
-            Some(FieldProblem::Unknown) => Some(("Check", Action::Check)),
+            Some(problem) if problem.is_unknown() => Some(("Check", Action::Check)),
             Some(problem) if problem.can_retry() => Some(("Retry", Action::Save)),
             _ if pick.lists() && pick.field() == Facet::Label => {
                 Some((Command::MainAnswer.name(), Action::Save))
@@ -855,7 +873,7 @@ impl Desk {
 
 #[cfg(test)]
 #[path = "fields_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(all(test, feature = "pilot"))]
 #[path = "fields_live_tests.rs"]

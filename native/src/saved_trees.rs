@@ -191,7 +191,8 @@ fn decode(
     ))
 }
 
-fn folder(text: &str) -> String {
+/// A name for a file or folder that stands for `text`, whatever is in it.
+pub(crate) fn folder(text: &str) -> String {
     let digest = Sha256::digest(text.to_ascii_lowercase());
     digest[..12].iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -209,11 +210,36 @@ impl Turn {
     }
 }
 
-/// Allows saving trees for one account until that account is disconnected.
+/// Allows saving files for one account until that account is disconnected.
 #[derive(Clone)]
 pub struct Permit {
-    account: String,
+    pub(crate) account: String,
     connection: u64,
+}
+
+/// How often each account has been disconnected since the app started. Never locked while the disk
+/// is busy.
+#[derive(Clone, Default)]
+pub(crate) struct Permits(Arc<Mutex<BTreeMap<String, u64>>>);
+
+impl Permits {
+    fn disconnected(&self) -> MutexGuard<'_, BTreeMap<String, u64>> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+    /// Session-only accounts get none.
+    pub(crate) fn give(&self, account: &Account) -> Option<Permit> {
+        let name = account.name();
+        (!account.temporary).then(|| Permit {
+            connection: *self.disconnected().get(&name).unwrap_or(&0),
+            account: name,
+        })
+    }
+    pub(crate) fn allows(&self, permit: &Permit) -> bool {
+        self.disconnected().get(&permit.account).unwrap_or(&0) == &permit.connection
+    }
+    pub(crate) fn end(&self, account: &str) {
+        *self.disconnected().entry(account.into()).or_default() += 1;
+    }
 }
 
 /// Every copy uses the same files and waits for the others.
@@ -221,8 +247,7 @@ pub struct Permit {
 pub struct SavedTrees {
     /// Locked while the disk is busy, so the window must stay away from it.
     files: Arc<Mutex<Files>>,
-    /// How often each account has been disconnected since the app started.
-    disconnected: Arc<Mutex<BTreeMap<String, u64>>>,
+    permits: Permits,
 }
 
 struct Files {
@@ -242,25 +267,17 @@ impl SavedTrees {
         };
         Self {
             files: Arc::new(Mutex::new(files)),
-            disconnected: Default::default(),
+            permits: Permits::default(),
         }
     }
 
     fn files(&self) -> MutexGuard<'_, Files> {
         self.files.lock().unwrap_or_else(|broken| broken.into_inner())
     }
-    fn disconnected(&self) -> MutexGuard<'_, BTreeMap<String, u64>> {
-        let counts = self.disconnected.lock();
-        counts.unwrap_or_else(|broken| broken.into_inner())
-    }
 
     /// Session-only accounts get none. This never waits for the disk.
     pub fn permit(&self, account: &Account) -> Option<Permit> {
-        let name = account.name();
-        (!account.temporary).then(|| Permit {
-            connection: *self.disconnected().get(&name).unwrap_or(&0),
-            account: name,
-        })
+        self.permits.give(account)
     }
 
     /// The saved tree of `root` and when the provider sent it. A file that can't be used counts as
@@ -299,7 +316,7 @@ impl SavedTrees {
         changed: bool,
     ) -> Check<()> {
         let mut files = self.files();
-        if self.disconnected().get(&permit.account).unwrap_or(&0) != &permit.connection {
+        if !self.permits.allows(permit) {
             return Ok(());
         }
         let path = files.path(&permit.account, &page.issue(page.root).key);
@@ -338,7 +355,7 @@ impl SavedTrees {
     pub fn disconnect(&self, account: &Account) -> Check<()> {
         let name = account.name();
         // A save that already has the files ends before they are deleted. A later one sees this.
-        *self.disconnected().entry(name.clone()).or_default() += 1;
+        self.permits.end(&name);
         let mut files = self.files();
         let folder = files.folder(&name);
         files.loaded.retain(|path, _| !path.starts_with(&folder));

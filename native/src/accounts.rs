@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 
 mod fields;
+pub(crate) mod text;
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
@@ -19,6 +20,9 @@ pub const DENIED: &str = "Access denied. Check the selected repositories or Jira
 pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
 pub const UNAVAILABLE: &str = "This can't be changed on this issue.";
+/// The account added a comment that may be the one a check looks for.
+const ANOTHER: &str = "There is another comment.";
+const DETAILS: &str = "Check your connection details and token type.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -53,6 +57,10 @@ pub(crate) struct Edits {
     pub(crate) title: EditTitle,
     pub(crate) list: fields::ListChoices,
     pub(crate) field: fields::SaveField,
+    pub(crate) description: text::ReadDescription,
+    pub(crate) save_description: text::SaveDescription,
+    pub(crate) comment: text::SendComment,
+    pub(crate) check_comment: text::CheckComment,
 }
 
 impl Edits {
@@ -60,6 +68,10 @@ impl Edits {
         title: Account::edit_title,
         list: Account::list_choices,
         field: Account::save_field,
+        description: Account::read_description,
+        save_description: Account::save_description,
+        comment: Account::send_comment,
+        check_comment: Account::check_comment,
     };
 }
 
@@ -146,7 +158,20 @@ fn request(
         Some("limited") => LIMITED,
         Some("offline") => OFFLINE,
         Some("unavailable") => UNAVAILABLE,
-        _ => "Check your connection details and token type.",
+        Some("another") => ANOTHER,
+        _ => DETAILS,
+    })
+}
+
+/// Why a check couldn't say anything, if the reader said so.
+fn unanswered(error: Option<&str>) -> Option<&'static str> {
+    Some(match error? {
+        "expired" => EXPIRED,
+        "denied" => DENIED,
+        "gone" => GONE,
+        "offline" => OFFLINE,
+        "limited" => LIMITED,
+        _ => return None,
     })
 }
 
@@ -287,6 +312,12 @@ impl Account {
             && issue.identity.project.connection.account == format!("{}:{}", c.scope(), self.id)
     }
 
+    /// Why nothing can be sent now, if the provider asked for a pause.
+    fn paused(&self, now: SystemTime) -> Option<&'static str> {
+        let until = self.limit.until(now)?;
+        Some(wait_message(self.provider_name(), now, until))
+    }
+
     /// Whether the issue is in one of the selected repositories, or on the Jira site.
     fn reaches(&self, issue: &crate::model::Issue) -> bool {
         let c = &self.credentials;
@@ -311,8 +342,13 @@ impl Account {
         send: impl FnOnce(Value) -> Check<Value>,
     ) -> Result<(), Problem> {
         let c = &self.credentials;
+        let unchecked = |reason: Option<_>| reason.map_or(Problem::Unknown, Problem::Unchecked);
+        let denied = || match check_only {
+            true => Problem::Unchecked(DENIED),
+            false => Problem::Denied,
+        };
         if !self.may_edit(issue) {
-            return Err(Problem::Denied);
+            return Err(denied());
         }
         if value.trim().is_empty()
             || value.contains(char::is_control)
@@ -321,21 +357,24 @@ impl Account {
             return Err(Problem::Invalid);
         }
         if !self.reaches(issue) {
-            return Err(Problem::Denied);
+            return Err(denied());
         }
         let sent = SystemTime::now();
-        if let Some(until) = self.limit.until(sent) {
+        if let Some(reason) = self.paused(sent) {
             return Err(if check_only {
-                Problem::Unknown
+                Problem::Unchecked(reason)
             } else {
-                Problem::Held(wait_message(self.provider_name(), sent, until))
+                Problem::Held(reason)
             });
         }
         let reply=send(json!({"action":"title","account":c,"key":issue.key,"id":issue.identity.native_id,"original":original,"value":value,"checkOnly":check_only})).map_err(|_|Problem::Unknown)?;
-        note(&self.limit, sent, SystemTime::now(), &reply);
+        let now = SystemTime::now();
+        note(&self.limit, sent, now, &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
-                Some("expired" | "denied") if !check_only => Problem::Denied,
+                // Whether an earlier save arrived is still unknown.
+                error if check_only => unchecked(self.paused(now).or(unanswered(error))),
+                Some("expired" | "denied") => Problem::Denied,
                 Some("invalid") => Problem::Invalid,
                 _ => Problem::Unknown,
             });
