@@ -318,6 +318,7 @@ fn an_expired_sign_in_is_remembered_until_an_answer_arrives() {
     let send = |response| request(&limit, SystemTime::now, &json!({}), |_| response);
     let expired = Ok(json!({"ok": false, "error": "expired"}));
     assert_eq!(send(expired), Err(EXPIRED));
+    assert_eq!(send(Ok(json!({"ok": false, "error": "gone"}))), Err(GONE));
     assert!(limit.signed_out());
     assert_eq!(send(Err("Reader unavailable")), Err("Reader unavailable"));
     assert_eq!(send(Ok(json!({"ok": false, "error": "offline"}))), Err(OFFLINE));

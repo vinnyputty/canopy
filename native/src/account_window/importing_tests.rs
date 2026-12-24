@@ -590,11 +590,31 @@ fn a_choice_that_was_not_saved_stays(cx: &mut TestAppContext) {
     assert_eq!((now.theme, now.palette), (Theme::Light, settings::Palette::Forest));
     let saved = fs::read_to_string(&settings).unwrap();
     assert!(saved.contains("light") && saved.contains("forest"), "{saved}");
-    go(&mut app, Do::AskUndo);
+    let shown = go(&mut app, Do::AskUndo);
+    assert!(!shown.contains("Changes you made in Settings"), "{shown}");
     go(&mut app, Do::Undo);
-    assert_eq!(look_now(&mut app).palette, settings::Palette::Default);
+    let now = look_now(&mut app);
+    assert_eq!((now.theme, now.palette), (Theme::Light, settings::Palette::Default));
+    assert_eq!(fs::read_to_string(&settings).unwrap(), r#"{"theme":"light"}"#);
 }
 
+#[gpui_kit::test]
+fn a_choice_that_was_not_saved_does_not_hide_that_the_file_changed(cx: &mut TestAppContext) {
+    let mut app = ready(cx, &theirs());
+    let settings = app.profile.settings();
+    let tmp = settings.with_extension("tmp");
+    fs::create_dir(&tmp).unwrap();
+    fs::write(tmp.join("full"), "").unwrap();
+    change(&mut app, |c| c.theme = Theme::Light);
+    go(&mut app, Do::Look);
+    fs::remove_dir_all(&tmp).unwrap();
+    let others = r#"{"palette":"ocean"}"#;
+    fs::write(&settings, others).unwrap();
+    let before = files(&app);
+    app.act(Action::Import(Do::Import));
+    assert!(app.problem().contains(NOTHING), "{}", app.problem());
+    assert!(files(&app)[0] == before[0] && files(&app)[2].is_none());
+}
 
 #[gpui_kit::test]
 fn a_separate_profile_does_not_open_what_electron_keeps(cx: &mut TestAppContext) {

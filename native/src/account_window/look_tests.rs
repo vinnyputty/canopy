@@ -1,6 +1,6 @@
 //! Looks at every screen in every theme, at both ends of the window and text sizes.
 
-use super::{Action, Screen, harness::{ANSWER, App}, importing, leaving::Leaving};
+use super::{Action, Screen, harness::{ANSWER, App, ONLINE}, importing, leaving::Leaving};
 use crate::{
     accounts::OFFLINE,
     live::Check,
@@ -477,6 +477,26 @@ fn a_card_taller_than_the_window_scrolls_to_its_top() {
     });
 }
 
+#[test]
+fn only_a_real_warning_has_the_color_of_one() {
+    painted::run(|cx| {
+        let mut app = App::new(cx);
+        answer(|_| Ok(()));
+        app.act(Action::Resume);
+        app.shown();
+        let warning = app.v.update(|_, cx| gpui_kit::rgb(crate::look::look(cx).warning));
+        let mut warns = |notice| {
+            app.desk(|desk, _, cx| desk.announce("TEAM-10", notice, cx));
+            assert!(app.shown().contains(notice));
+            let frame = paint(&mut app, None);
+            frame.visible().any(|mark| mark.color == warning.into())
+        };
+        assert!(warns(crate::desk::freshness::FAILED));
+        assert!(!warns(crate::desk::freshness::CHANGED));
+        assert!(!warns(crate::desk::freshness::UNCHANGED));
+    });
+}
+
 /// The lines of dashes that are whole in `frame`, by how many dashes they have.
 fn lines(frame: &Frame) -> std::collections::BTreeMap<i32, usize> {
     let mut lines = std::collections::BTreeMap::new();
@@ -503,12 +523,16 @@ fn page_keys_show_every_line_of_a_description() {
         });
         app.act(Action::Resume);
         app.shown();
-        for (size, text) in [
-            (SMALLEST, TextSize::Large),
-            (SMALLEST, TextSize::Small),
-            (USUAL, TextSize::Large),
+        for (size, text, online) in [
+            (SMALLEST, TextSize::Large, true),
+            (SMALLEST, TextSize::Small, true),
+            (USUAL, TextSize::Large, true),
+            (SMALLEST, TextSize::Large, false),
         ] {
             resize(&mut app, size, text);
+            ONLINE.set(online);
+            app.update(|s, w, cx| s.tick(w, cx));
+            assert_eq!(app.shown().contains("You're offline."), !online);
             for graph in [false, true] {
                 app.press("r home down enter");
                 if graph {
@@ -530,7 +554,7 @@ fn page_keys_show_every_line_of_a_description() {
                         now = next;
                     }
                     let missing: Vec<_> = (1..=LINES).filter(|n| !seen.contains(n)).collect();
-                    assert!(missing.is_empty(), "{key} {size:?} {text:?} {graph}: {missing:?}");
+                    assert!(missing.is_empty(), "{key} {size:?} {text:?} {online} {graph}: {missing:?}");
                 }
                 if graph {
                     app.press("g");

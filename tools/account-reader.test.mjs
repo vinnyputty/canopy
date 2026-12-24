@@ -443,8 +443,8 @@ test('scoped Jira validates tenant and site before authenticated access', async 
 test('GitHub reads sanitize access errors', async () => {
   for (const [status, error] of [
     [403, 'denied'],
-    [404, 'denied'],
-    [410, 'denied'],
+    [404, 'gone'],
+    [410, 'gone'],
     [500, 'offline'],
   ])
     assert.deepEqual(
@@ -453,6 +453,19 @@ test('GitHub reads sanitize access errors', async () => {
         async () => response({}, status),
       ),
       { ok: false, error },
+    );
+  // Only the issue's own address says that the issue is gone.
+  for (const status of [404, 410])
+    assert.deepEqual(
+      await handle(
+        {
+          action: 'github',
+          account,
+          path: '/repos/owner/repo/issues/1/comments?per_page=100&page=1',
+        },
+        async () => response({}, status),
+      ),
+      { ok: false, error: 'denied' },
     );
 });
 test('a moved GitHub root is refused and its new address gets no request', async () => {
@@ -479,7 +492,7 @@ test('a moved GitHub root is refused and its new address gets no request', async
     );
   try {
     for (status of [301, 302, 307, 308]) {
-      assert.deepEqual(await read(root), { ok: false, error: 'denied' });
+      assert.deepEqual(await read(root), { ok: false, error: 'gone' });
       assert.deepEqual(seen.splice(0), [['from', root]]);
     }
     // Only the root's own address says that the root was moved.

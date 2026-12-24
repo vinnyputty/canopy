@@ -358,6 +358,7 @@ impl Page {
                 != (&view.arrangement.filters, view.arrangement.hide_done)
             {
                 view.revealed = None;
+                view.away = None;
             }
             view.arrangement = next;
         });

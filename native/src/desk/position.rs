@@ -34,6 +34,38 @@ struct Occurrence {
 }
 
 impl Occurrence {
+    /// The row `place` leads to, whether or not `page` has it.
+    fn at((place, key): (Place, String), page: &Page) -> Self {
+        let (id, link) = match place {
+            Place::Issue(_, issue) => (Some(issue.native_id), None),
+            Place::Named {
+                native_id, link, ..
+            } => (native_id, link),
+            Place::Link {
+                source,
+                label,
+                target,
+            } => (
+                target.ok().map(|issue| issue.native_id),
+                Some((page.issue(source).key, label.to_owned())),
+            ),
+        };
+        let (parent, relation) = link.unzip();
+        Self {
+            key,
+            id,
+            parent: parent.unwrap_or_default(),
+            relation,
+        }
+    }
+    fn place(self) -> (Place, String) {
+        let place = Place::Named {
+            key: self.key.clone(),
+            native_id: self.id,
+            link: self.relation.map(|label| (self.parent, label)),
+        };
+        (place, self.key)
+    }
     /// An issue has one row of its own, wherever it moves. A linked row belongs to its parent.
     fn is_same(&self, other: &Self) -> bool {
         let same = match (&self.id, &other.id) {
@@ -199,32 +231,12 @@ impl Position {
         Self {
             root: page.issue(page.root).key.clone(),
             query: page.query.clone(),
-            selected: page.wanted_place().and_then(|(place, key)| {
+            selected: page.wanted_place().and_then(|wanted| {
                 if page.lost().is_none() {
                     return get(page.selected);
                 }
                 // Resume must not take the row that stands in for the one that is hidden or gone.
-                let (id, link) = match place {
-                    Place::Issue(_, issue) => (Some(issue.native_id), None),
-                    Place::Named {
-                        native_id, link, ..
-                    } => (native_id, link),
-                    Place::Link {
-                        source,
-                        label,
-                        target,
-                    } => (
-                        target.ok().map(|issue| issue.native_id),
-                        Some((page.issue(source).key, label.to_owned())),
-                    ),
-                };
-                let (parent, relation) = link.unzip();
-                Some(Occurrence {
-                    key,
-                    id,
-                    parent: parent.unwrap_or_default(),
-                    relation,
-                })
+                Some(Occurrence::at(wanted, page))
             }),
             opened: page.opened.and_then(get),
             folded: page.folded.iter().filter_map(|id| get(*id)).collect(),
@@ -239,7 +251,10 @@ impl Position {
             links: page.links,
             task: None,
             arrangement: page.arrangement.clone(),
-            revealed: page.revealed.and_then(get),
+            revealed: page.revealed.and_then(get).or_else(|| {
+                let away = page.away.clone()?;
+                Some(Occurrence::at(away, page))
+            }),
             electron: None,
         }
     }
@@ -252,14 +267,8 @@ impl Position {
                 .map(|(id, _)| *id)
         };
         let selected = self.selected.as_ref().and_then(resolve);
-        let gone = self.selected.clone().filter(|_| selected.is_none()).map(|was| {
-            let place = Place::Named {
-                key: was.key.clone(),
-                native_id: was.id,
-                link: was.relation.map(|label| (was.parent, label)),
-            };
-            (place, was.key)
-        });
+        let gone = self.selected.clone().filter(|_| selected.is_none()).map(Occurrence::place);
+        let revealed = self.revealed.as_ref().and_then(resolve);
         let folded = match &self.electron {
             Some(place) => place.folded(&page, selected),
             None => self.folded.iter().filter_map(resolve).collect(),
@@ -270,7 +279,8 @@ impl Position {
             query: self.query,
             links: self.links,
             arrangement: self.arrangement,
-            revealed: self.revealed.as_ref().and_then(resolve),
+            revealed,
+            away: self.revealed.filter(|_| revealed.is_none()).map(Occurrence::place),
         };
         page.restore(view, self.opened.as_ref().and_then(resolve), gone);
         let task_requested = self.task.is_some();

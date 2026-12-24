@@ -41,6 +41,8 @@ const UNFINISHED: &str = "Canopy Pilot was told to quit before a save could be c
 const ACCOUNT: &str = "Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.";
 const CONNECTING: &str = "Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.";
 
+const RECONNECTING: &str = "Canopy Pilot was told to quit before it could check your account again. The account stays connected as it was. To change that, choose Reconnect the next time you open the app.";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Leaving {
     Asking,
@@ -209,9 +211,13 @@ impl Accounts {
         matches!(self.leaving, Some(Leaving::Waiting | Leaving::SavingTrees))
     }
 
-    /// Whether access to an account is being checked, which comes before saving it.
-    fn connecting(&self) -> bool {
-        self.pending && matches!(self.screen, Screen::Form { .. })
+    /// What to say if access to an account is being checked, which comes before saving it.
+    fn connecting(&self) -> Option<&'static str> {
+        let Screen::Form { replace, .. } = self.screen else {
+            return None;
+        };
+        let saved = replace.and_then(|i| self.book.entries.get(i)).is_some_and(|a| !a.temporary);
+        self.pending.then_some(if saved { RECONNECTING } else { CONNECTING })
     }
 
     fn writing(&self, cx: &App) -> bool {
@@ -275,8 +281,8 @@ impl Accounts {
         if self.screen != Screen::Saving {
             self.generation += 1;
         }
-        if self.connecting() {
-            eprintln!("{CONNECTING}")
+        if let Some(message) = self.connecting() {
+            eprintln!("{message}")
         }
         self.keep_titles(cx);
         if self.saves.waiting == 0 {
@@ -466,10 +472,9 @@ impl Accounts {
                     ("Try again", Choice::Retry),
                 ],
             ),
-            Leaving::SavingTrees if self.connecting() => ("Quitting", CONNECTING, &[]),
             Leaving::SavingTrees => (
                 "Quitting",
-                "Saving your issue trees on this computer.",
+                self.connecting().unwrap_or("Saving your issue trees on this computer."),
                 &[],
             ),
             Leaving::Approved => ("Quitting", "", &[]),

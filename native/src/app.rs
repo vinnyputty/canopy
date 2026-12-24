@@ -132,14 +132,10 @@ fn run(
                     if let Some(placement) = placement {
                         placement.apply(&mut options, cx);
                     }
-                    gpui_kit::open_window(options, cx, move |w, cx| {
-                        desktop::take_focus(w);
-                        settings::follow(w);
-                        cx.new(|cx| {
-                            #[cfg(test)]
-                            tests::opened(w, cx);
-                            create(w, cx)
-                        })
+                    desktop::open(options, cx, move |w, cx| {
+                        #[cfg(test)]
+                        tests::opened(w, cx);
+                        create(w, cx)
                     })
                 });
                 if open.await.is_err() {

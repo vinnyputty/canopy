@@ -1,7 +1,7 @@
 use crate::{palette, settings};
 use gpui_kit::{
-    App, Bounds, Window, WindowBounds, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Render, Task, Window, WindowBounds,
+    WindowOptions, px, size,
 };
 #[cfg(any(feature = "capture", not(feature = "pilot")))]
 use std::{ffi::OsString, io::Write, process::ExitCode};
@@ -26,18 +26,28 @@ pub fn prepare(cx: &mut App) {
 #[cfg(target_os = "macos")]
 fn tell_focus() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    // SAFETY: GPUI registers its window class before `main`, and this code is never unloaded.
+    // SAFETY: GPUIWindow is a subclass of NSWindow that GPUI registers before `main`, and this code
+    // is never unloaded.
     ONCE.call_once(|| unsafe {
         accesskit_macos::add_focus_forwarder_to_window_class("GPUIWindow")
     });
 }
 
-/// Gives a new window the keyboard. GPUI on macOS focuses a window before screen readers can hear
-/// about it, and then says that nothing in it has focus until it's left and entered again.
-pub fn take_focus(w: &Window) {
-    if cfg!(target_os = "macos") {
-        w.activate_window()
-    }
+/// Opens a window with `options` that follows the settings, and gives it the keyboard.
+pub fn open<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    create: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+) -> Task<gpui_kit::Result<(AnyWindowHandle, Entity<V>)>> {
+    gpui_kit::open_window(options, cx, move |w, cx| {
+        // GPUI on macOS focuses a window before screen readers can hear about it, and then says that
+        // nothing in it has focus until it's left and entered again. So `options` don't ask for it.
+        if cfg!(target_os = "macos") {
+            w.activate_window()
+        }
+        settings::follow(w);
+        cx.new(|cx| create(w, cx))
+    })
 }
 
 /// The sample builds have no saved workspace for a command to open.
@@ -69,7 +79,7 @@ pub fn options(cx: &App) -> WindowOptions {
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(380.)).min(&bounds.size)),
-        // See `take_focus`.
+        // See `open`.
         focus: cfg!(not(target_os = "macos")),
         ..Default::default()
     }

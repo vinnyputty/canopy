@@ -1,6 +1,6 @@
 use super::{Desk, Menu};
 use crate::{
-    account_window::harness::{ANSWER, App, Screen},
+    account_window::harness::{ANSWER, App, Screen, issue},
     model::{
         Arrangement, Choice, Completeness, Connection, Facet, Identity, Issue, Link, Page, Project,
         Provider, SortBy,
@@ -806,4 +806,22 @@ fn crowded(provider: Provider) -> Page {
     let link = |issue: &Issue| Link { from: 1, target: Ok(issue.identity.clone()), label: "Blocks" };
     let links: Vec<_> = issues[1..].iter().map(link).collect();
     Page::from_issues(&issues, &links, Completeness::Complete, 1).unwrap()
+}
+
+#[gpui_kit::test]
+fn an_issue_shown_from_elsewhere_comes_back_even_after_accounts(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    app.toggle(Facet::Assignee, named("Sam"));
+    assert_eq!(app.command(&issue("alpha", "TEAM-10", "TEAM-15")), "shown");
+    app.screen();
+    assert_eq!(app.keys(), [10, 11, 14, 15]);
+    answer(|rows| rows.retain(|row| row["key"] != "TEAM-15"));
+    app.refresh_tree();
+    assert_eq!(app.keys(), [10, 11]);
+    app.back_and_resume();
+    assert_eq!(app.keys(), [10, 11]);
+    answer(|_| {});
+    app.refresh_tree();
+    assert_eq!(app.keys(), [10, 11, 14, 15]);
+    assert_eq!(app.place().unwrap().1, "TEAM-15");
 }

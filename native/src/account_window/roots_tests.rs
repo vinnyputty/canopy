@@ -1,6 +1,6 @@
 use crate::{
     account_roots::NOT_SELECTED,
-    accounts::{DENIED, EXPIRED, LIMITED, OFFLINE},
+    accounts::{DENIED, EXPIRED, GONE, LIMITED, OFFLINE},
     account_window::{
         Action,
         harness::{ANSWER, App, OPENED, account, issue, view},
@@ -213,6 +213,8 @@ fn a_tab_that_cannot_be_reopened_waits_behind_the_others(cx: &mut TestAppContext
     for (reason, after) in [
         (NOT_SELECTED, ["TEAM-10", "TEAM-30"]),
         (DENIED, ["TEAM-30", "TEAM-10"]),
+        (GONE, ["TEAM-10", "TEAM-30"]),
+        (GONE, ["TEAM-30", "TEAM-10"]),
     ] {
         ANSWER.set(Box::new(move |_, _, _| Err(reason)));
         app.type_keys("secondary-shift-t");

@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     account_roots::NOT_SELECTED,
-    accounts::DENIED,
+    accounts::{DENIED, GONE},
     desk::position::{Ask, Goal, Position},
     limits::wait_message,
     live::intern_name,
@@ -216,7 +216,7 @@ impl Accounts {
                         let why = s.why(&account, e, cx);
                         s.problem =
                             Some(intern_name(&format!("{root} couldn't be opened. {why}")));
-                        let refused = [DENIED, NOT_SELECTED].contains(&e);
+                        let refused = [DENIED, GONE, NOT_SELECTED].contains(&e);
                         if !refused || account.limit.until(s.now(cx)).is_some() {
                             return;
                         }

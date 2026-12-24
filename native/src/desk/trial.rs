@@ -529,11 +529,14 @@ impl Desk {
         } else {
             hint
         });
+        let warns = notice.is_some();
+        #[cfg(feature = "pilot")]
+        let warns = warns && !freshness::is_news(message);
         let bar = bar
             .child(
                 text(
                     message.to_owned(),
-                    if notice.is_some() { l.warning } else { l.soft },
+                    if warns { l.warning } else { l.soft },
                     12.,
                 )
                 .id("notice")

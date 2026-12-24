@@ -24,10 +24,18 @@ fn a_window_is_moved_and_shrunk_until_it_is_visible() {
         (area(50., 50., 4000., 3000.), screen),
         (area(100., 100., 5., 5.), area(100., 100., 640., 380.)),
     ] {
-        assert_eq!(fit(saved, screen, least), expected, "{saved:?}");
+        assert_eq!(fit(saved, px(0.), screen, least), expected, "{saved:?}");
     }
     let small = area(0., 0., 500., 300.);
-    assert_eq!(fit(area(9., 9., 800., 600.), small, least), small);
+    assert_eq!(fit(area(9., 9., 800., 600.), px(0.), small, least), small);
+    // The title bar comes on top of the content.
+    for (saved, expected) in [
+        (area(100., 100., 800., 600.), area(100., 100., 800., 600.)),
+        (area(1400., 880., 800., 600.), area(640., 268., 800., 600.)),
+        (area(50., 50., 4000., 3000.), area(0., 25., 1440., 843.)),
+    ] {
+        assert_eq!(fit(saved, px(32.), screen, least), expected, "{saved:?}");
+    }
 }
 
 #[gpui_kit::test]
@@ -46,6 +54,7 @@ fn a_missing_or_damaged_file_means_the_default_window(cx: &mut TestAppContext) {
             &place.replace("500", "-5"),
             &place.replace("700", "1e999"),
             &place.replace("700", "\"700\""),
+            &place.replace("}", r#","title_bar":-32}"#),
         ];
         for text in damaged {
             fs::write(profile.window(), text).unwrap();
@@ -85,6 +94,33 @@ fn a_window_opens_on_its_own_display_or_the_main_one(cx: &mut TestAppContext) {
             assert_eq!(bounds.intersect(&main.visible_bounds()), bounds);
             assert_eq!(bounds.origin.x == px(40.), x == 40.);
         }
+        let area_of_main = main.visible_bounds();
+        let mut placement = Placement::load(&profile);
+        placement.title_bar = px(32.);
+        placement.record(None, area(40., 90_000., 700., 532.), false);
+        let (_, bounds) = opened(&Placement::load(&profile), cx).unwrap();
+        assert_eq!(bounds.get_bounds().bottom(), area_of_main.bottom() - px(32.));
+    });
+}
+
+#[gpui_kit::test]
+fn a_maximized_window_in_full_screen_keeps_the_size_it_returns_to(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let profile = home.isolated("one");
+    cx.update(|cx| {
+        let mut placement = Placement::load(&profile);
+        let (ordinary, whole) = (area(30., 40., 700., 500.), area(0., 0., 1900., 1000.));
+        let mut see = |now, maximized| {
+            let (bounds, maximized) = placement.state(now, maximized);
+            placement.record(None, bounds, maximized);
+            opened(&Placement::load(&profile), cx).unwrap().1
+        };
+        see(WindowBounds::Windowed(ordinary), false);
+        let full = see(WindowBounds::Fullscreen(ordinary), false);
+        assert_eq!(full, WindowBounds::Windowed(ordinary));
+        see(WindowBounds::Windowed(whole), true);
+        let full = see(WindowBounds::Fullscreen(whole), false);
+        assert_eq!(full, WindowBounds::Maximized(ordinary));
     });
 }
 

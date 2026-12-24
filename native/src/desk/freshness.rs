@@ -18,6 +18,11 @@ pub(crate) const UNCHANGED: &str = "Up to date. Nothing changed.";
 pub(crate) const CHANGED: &str = "Updated with changes.";
 pub(crate) const FAILED: &str = "Refresh failed.";
 
+/// Whether `message` says that a refresh went as it should.
+pub(super) fn is_news(message: &str) -> bool {
+    [CHANGED, UNCHANGED].contains(&message)
+}
+
 /// What the window knows about one open root.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Freshness {
@@ -94,7 +99,7 @@ impl Desk {
     /// Says how a refresh of `root` that the person asked for went, if they are still looking at it.
     pub(crate) fn announce(&mut self, root: &str, message: &'static str, cx: &mut Context<Self>) {
         if !self.active_root().eq_ignore_ascii_case(root)
-            || ([CHANGED, UNCHANGED].contains(&message) && self.page.lost().is_some())
+            || (is_news(message) && self.page.lost().is_some())
         {
             return;
         }
