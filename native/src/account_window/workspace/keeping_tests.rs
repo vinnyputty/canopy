@@ -1,16 +1,19 @@
 //! Saving the tabs soon after they change.
 
-use super::{BUSY, CHANGED, COPIED, SETTLED, Store, Workspace};
+use super::{BUSY, CHANGED, COPIED, SETTLED, Save, Store, Workspace};
 use crate::{
     account_window::{
-        Action,
+        Accounts, Action,
         harness::{ANSWER, App, account},
+        importing::{Do, tests::{go, leave, look_now, theirs}},
         leaving::Leaving,
     },
+    desk::position::Position,
     model::{Choice, Facet, SortBy},
     profile::Lock,
+    settings::{Theme, change, reload},
 };
-use gpui_kit::TestAppContext;
+use gpui_kit::{App as Cx, TestAppContext};
 use std::{os::unix::fs::{MetadataExt, PermissionsExt}, time::Duration};
 
 impl App {
@@ -293,4 +296,131 @@ fn workspaces_that_are_still_to_be_copied_come_first(cx: &mut TestAppContext) {
     let save = app.update(|s, _, cx| s.save(cx)).unwrap();
     assert_eq!(save.run(), Err(CHANGED));
     assert!(!app.profile.workspaces().exists());
+}
+
+/// Saves that arrive when their tree has closed already. Each adds a tab for its root.
+fn stragglers(app: &mut App) -> impl FnMut(&mut App, &str, &'static str) -> Save + use<> {
+    let shown = |s: &Accounts, cx: &Cx| s.shown(s.tree.as_ref().unwrap().read(cx));
+    let mut shown = app.update(|s, _, cx| [(); 4].map(|_| shown(s, cx))).into_iter();
+    move |app, name, root| {
+        let mut shown = shown.next().unwrap();
+        shown.missing.push(Position::filtered(root.into(), String::new()));
+        app.update(|s, _, _| Save { store: s.store.clone(), account: account(name), shown })
+    }
+}
+
+#[gpui_kit::test]
+fn an_import_and_its_undo_know_what_was_just_saved(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let mut straggler = stragglers(&mut app);
+    leave(&app, &theirs());
+    app.act(Action::Cancel);
+    go(&mut app, Do::Look);
+    // One lands behind the preview.
+    straggler(&mut app, "alpha", "TEAM-71").run().unwrap();
+    app.v.update(|_, cx| change(cx, |c| c.theme = Theme::Light));
+    // One is for an account that has nothing to import, and one comes too late.
+    straggler(&mut app, "beta", "TEAM-73").run().unwrap();
+    let late = straggler(&mut app, "alpha", "TEAM-74");
+    go(&mut app, Do::Import);
+    assert_eq!(app.problem(), "");
+    let saved = app.saved();
+    for root in ["TEAM-71", "TEAM-73", "HARBOR-900"] {
+        assert!(saved.contains(root), "{root}");
+    }
+    assert_eq!(late.run(), Err(BUSY));
+    assert_eq!(app.saved(), saved);
+}
+
+#[gpui_kit::test]
+fn a_preview_counts_what_was_saved_while_the_file_was_read(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let mut straggler = stragglers(&mut app);
+    leave(&app, &theirs());
+    app.act(Action::Cancel);
+    app.act(Action::Import(Do::Look));
+    straggler(&mut app, "alpha", "TEAM-71").run().unwrap();
+    assert!(app.shown().contains("Import this workspace?"));
+    go(&mut app, Do::Import);
+    assert_eq!(app.problem(), "");
+    assert!(app.saved().contains("TEAM-71") && app.saved().contains("HARBOR-900"));
+}
+
+#[gpui_kit::test]
+fn undo_lists_what_was_just_saved(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let mut straggler = stragglers(&mut app);
+    leave(&app, &theirs());
+    app.act(Action::Cancel);
+    go(&mut app, Do::Look);
+    go(&mut app, Do::Import);
+    let shown = go(&mut app, Do::AskUndo);
+    assert!(!shown.contains("TEAM-71"), "{shown}");
+    straggler(&mut app, "alpha", "TEAM-71").run().unwrap();
+    app.v.update(|_, cx| change(cx, |c| c.theme = Theme::Light));
+    let shown = app.shown();
+    assert!(shown.contains("Tabs you opened: TEAM-71"), "{shown}");
+    // What nobody agreed to lose stops it, and another account's tabs don't.
+    straggler(&mut app, "alpha", "TEAM-72").run().unwrap();
+    go(&mut app, Do::Undo);
+    assert!(app.problem().contains("changed in the meantime"), "{}", app.problem());
+    assert!(app.saved().contains("TEAM-72"));
+    app.act(Action::Cancel);
+    assert!(go(&mut app, Do::AskUndo).contains("Tabs you opened: TEAM-72"));
+    straggler(&mut app, "beta", "TEAM-73").run().unwrap();
+    let late = straggler(&mut app, "alpha", "TEAM-74");
+    go(&mut app, Do::Undo);
+    assert_eq!(app.problem(), "");
+    let saved = app.saved();
+    assert!(!saved.contains("TEAM-72") && !saved.contains("HARBOR-900") && saved.contains("TEAM-73"));
+    assert_eq!(late.run(), Err(BUSY));
+    assert_eq!(app.saved(), saved);
+}
+
+#[gpui_kit::test]
+fn accounts_shows_what_was_saved_while_it_loaded(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    let mut straggler = stragglers(&mut app);
+    app.act(Action::Cancel);
+    app.act(Action::Retry);
+    straggler(&mut app, "alpha", "TEAM-71").run().unwrap();
+    app.shown();
+    let tabs = app.update(|s, _, _| s.store.get(&account("alpha")).unwrap().tabs.len());
+    assert_eq!(tabs, 3);
+}
+
+#[gpui_kit::test]
+fn an_import_that_stopped_half_way_ends_only_with_the_window_watching(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    leave(&app, &theirs());
+    let profile = app.profile.clone();
+    go(&mut app, Do::Look);
+    go(&mut app, Do::Import);
+    let [record, settings] = [profile.import(), profile.settings()].map(|path| std::fs::read(path).unwrap());
+    go(&mut app, Do::AskUndo);
+    go(&mut app, Do::Undo);
+    app.open_tabs();
+    app.wait(SETTLED);
+    // As if another copy of the app had died after it replaced the settings.
+    let mut record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&app.saved()).unwrap();
+    let name = account("alpha").name();
+    record["accounts"][&name]["before"] = saved["accounts"][&name].clone();
+    let record = serde_json::to_vec(&record).unwrap();
+    std::fs::write(profile.next_import(), &record).unwrap();
+    std::fs::write(profile.settings(), &settings).unwrap();
+    app.v.update(|_, cx| reload(&profile, cx));
+    let before = app.saved();
+    app.press("d");
+    app.wait(SETTLED * 3);
+    assert_eq!((app.saved(), app.problem()), (before, ""));
+    assert_eq!(std::fs::read(profile.next_import()).unwrap(), record);
+    assert_eq!(std::fs::read(profile.settings()).unwrap(), settings);
+    assert_eq!(look_now(&mut app).theme, Theme::Dark);
+
+    app.act(Action::Cancel);
+    assert_eq!(app.problem(), "");
+    assert!(app.on_disk().tabs[0].arrangement.hide_done);
+    assert!(!profile.next_import().exists() && !profile.settings().exists());
+    assert_eq!(look_now(&mut app).theme, Theme::System);
 }

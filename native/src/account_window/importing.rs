@@ -8,6 +8,7 @@ use super::{
     *,
 };
 use crate::{
+    commands::Plan as CommandPlan,
     electron::{self, Problem},
     limits::age,
 };
@@ -18,8 +19,6 @@ use gpui_kit::component::{
 };
 use std::path::{Path, PathBuf};
 
-const IMPORT: &str = "Import from Canopy Electron…";
-const UNDO: &str = "Undo import…";
 const FOUND: &str = "Your workspace from Canopy Electron is on this computer.";
 const READING: &str = "Reading the file…";
 const CHOOSING: &str = "Choose a file in the window that just opened.";
@@ -117,6 +116,7 @@ impl Accounts {
     pub(super) fn look_for_import(&mut self) {
         let usual = self.profile.electron().map(electron::usual);
         self.importing.found = usual.is_some_and(|path| there(&path));
+        self.store.claim();
         // A list that can't be read looks like one without accounts.
         self.importing.last = if self.writable {
             self.store.forget_others(&self.book.entries);
@@ -131,6 +131,7 @@ impl Accounts {
         if self.screen != Screen::Import {
             return;
         }
+        self.store.claim();
         let accounts = &self.book.entries;
         match &mut self.importing.step {
             Step::Preview(file, plan) => {
@@ -264,6 +265,7 @@ impl Accounts {
                 let step = match result.unwrap_or(Err(Problem::NoReader)) {
                     Ok(file) => {
                         let chosen = cx.global::<settings::Settings>().unsaved();
+                        s.store.claim();
                         let plan = s.store.plan(&s.book.entries, &file, chosen);
                         Step::Preview(Box::new(file), plan)
                     }
@@ -318,37 +320,71 @@ impl Accounts {
         cx.notify();
     }
 
+    pub(super) fn can_undo_import(&self) -> bool {
+        matches!(self.importing.last, Ok(Some(_)))
+    }
+
+    /// What `command` does on the import screen, if it has a button there now.
+    pub(super) fn import_plan(&self, command: Command) -> Option<CommandPlan<Action>> {
+        if command == Command::Cancel {
+            let plan = CommandPlan::to(Action::Cancel);
+            let nothing_to_do = !self.pending
+                && matches!(&self.importing.step, Step::Preview(_, plan) if plan.is_empty());
+            return Some(if nothing_to_do { plan.named("Close") } else { plan });
+        }
+        if self.pending {
+            return None;
+        }
+        let what = match (&self.importing.step, command) {
+            (Step::Missing, Command::ChooseFile) => Do::Choose,
+            (Step::Missing, Command::LookAgain) if self.profile.electron().is_some() => Do::Look,
+            (Step::Failed(_), Command::TryAgain) => Do::Again,
+            (Step::Preview(_, plan), Command::StartImport) if !plan.is_empty() => Do::Import,
+            (Step::Failed(_) | Step::Preview(..), Command::ChooseOther) => Do::Choose,
+            (Step::Undo(_), Command::ConfirmUndo) => Do::Undo,
+            _ => return None,
+        };
+        Some(CommandPlan::to(Action::Import(what)))
+    }
+
     fn import_button(
         &self,
         id: &'static str,
-        name: &'static str,
-        what: Do,
+        name: impl Into<SharedString>,
+        action: Action,
         cx: &mut Context<Self>,
     ) -> Button {
-        sized(id, name)
-            .outline()
-            .bg(rgb(look(cx).panel))
-            .on_click(cx.listener(move |s, _, w, cx| s.act(Action::Import(what), w, cx)))
+        Button::new(id)
+            .small()
+            .h(u(34.))
+            .px(u(12.))
+            .text_size(u(14.))
+            .label(name)
+            .on_click(cx.listener(move |s, _, w, cx| s.act(action, w, cx)))
     }
 
-    /// The button for what the screen is about.
-    fn main_button(&self, name: &'static str, what: Do, cx: &mut Context<Self>) -> Button {
-        sized("confirm", name)
-            .primary()
-            .on_click(cx.listener(move |s, _, w, cx| s.act(Action::Import(what), w, cx)))
+    fn other_button(
+        &self,
+        id: &'static str,
+        name: impl Into<SharedString>,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let button = self.import_button(id, name, action, cx);
+        button.outline().bg(rgb(look(cx).panel))
     }
 
     /// The line in Accounts that an import and its undo start from.
     pub(super) fn import_row(&self, cx: &mut Context<Self>) -> Div {
         let l = look(cx);
         let last = self.importing.last.as_ref();
-        let (text, undo) = match last {
-            Err(problem) => (Some((*problem).to_owned()), false),
+        let text = match last {
+            Err(problem) => Some((*problem).to_owned()),
             Ok(Some(last)) => {
                 let when = age(self.now(cx), last.at);
-                (Some(format!("Imported from Canopy Electron {when}.")), true)
+                Some(format!("Imported from Canopy Electron {when}."))
             }
-            Ok(None) => (self.importing.found.then(|| FOUND.to_owned()), false),
+            Ok(None) => self.importing.found.then(|| FOUND.to_owned()),
         };
         let mut out = div().flex().flex_col().gap(u(8.));
         if let Some(text) = text {
@@ -362,11 +398,12 @@ impl Accounts {
         out.child(
             row()
                 .child(
-                    self.import_button("import", IMPORT, Do::Look, cx)
+                    self.other_button("import", Command::Import.name(), Action::Import(Do::Look), cx)
                         .track_focus(&self.importing.opener),
                 )
-                .when(undo, |d| {
-                    d.child(self.import_button("undo-import", UNDO, Do::AskUndo, cx))
+                .when(self.can_undo_import(), |d| {
+                    let undo = Command::UndoImport.name();
+                    d.child(self.other_button("undo-import", undo, Action::Import(Do::AskUndo), cx))
                 }),
         )
     }
@@ -437,39 +474,28 @@ impl Accounts {
     }
 
     fn import_buttons(&self, cx: &mut Context<Self>) -> Div {
-        let other = "Choose another file…";
-        let mut buttons = vec![];
-        if !self.pending {
-            match &self.importing.step {
-                Step::Reading => {}
-                Step::Missing => {
-                    buttons.push(self.main_button("Choose a file…", Do::Choose, cx));
-                    if self.profile.electron().is_some() {
-                        buttons.push(self.import_button("again", "Look again", Do::Look, cx));
-                    }
-                }
-                Step::Failed(_) => {
-                    buttons.push(self.import_button("again", "Try again", Do::Again, cx));
-                    buttons.push(self.import_button("choose", other, Do::Choose, cx));
-                }
-                Step::Preview(_, plan) => {
-                    if !plan.is_empty() {
-                        buttons.push(self.main_button("Import", Do::Import, cx));
-                    }
-                    buttons.push(self.import_button("choose", other, Do::Choose, cx));
-                }
-                Step::Undo(_) => {
-                    buttons.push(self.main_button("Undo import", Do::Undo, cx));
-                }
+        const MAIN: [Command; 3] =
+            [Command::ChooseFile, Command::StartImport, Command::ConfirmUndo];
+        const OTHERS: [(&str, Command); 4] = [
+            ("again", Command::LookAgain),
+            ("again", Command::TryAgain),
+            ("choose", Command::ChooseOther),
+            ("cancel", Command::Cancel),
+        ];
+        let find = |command: Command| {
+            let plan = self.import_plan(command)?;
+            Some((plan.name.unwrap_or_else(|| command.name().into()), plan.act?))
+        };
+        let mut buttons = row();
+        for (name, action) in MAIN.into_iter().filter_map(find) {
+            buttons = buttons.child(self.import_button("confirm", name, action, cx).primary());
+        }
+        for (id, command) in OTHERS {
+            if let Some((name, action)) = find(command) {
+                buttons = buttons.child(self.other_button(id, name, action, cx));
             }
         }
-        let nothing_to_do = !self.pending
-            && matches!(&self.importing.step, Step::Preview(_, plan) if plan.is_empty());
-        let cancel = sized("cancel", if nothing_to_do { "Close" } else { "Cancel" })
-            .outline()
-            .bg(rgb(look(cx).panel))
-            .on_click(cx.listener(|s, _, w, cx| s.act(Action::Cancel, w, cx)));
-        row().children(buttons).child(cancel)
+        buttons
     }
 
     pub(super) fn import_panel(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -504,8 +530,8 @@ impl Accounts {
             .gap(u(10.))
             .child(
                 row()
-                    .justify_between()
-                    .child(label(l, "CANOPY PILOT").text_color(rgb(l.accent)))
+                    .child(label(l, "CANOPY PILOT").flex_1().text_color(rgb(l.accent)))
+                    .child(palette::button(false))
                     .child(settings::button(false)),
             )
             .child(
@@ -550,9 +576,9 @@ impl Accounts {
             .bg(rgb(l.bg))
             .text_color(rgb(l.ink))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                match e.keystroke.key.as_str() {
-                    "escape" => s.act(Action::Cancel, w, cx),
-                    key => s.scroll_import(key, cx),
+                match pressed(&e.keystroke, Area::Accounts, cx) {
+                    Some(Command::Cancel) => s.act(Action::Cancel, w, cx),
+                    _ => s.scroll_import(&e.keystroke.key, cx),
                 }
             }))
             .child(
@@ -570,15 +596,6 @@ impl Accounts {
             )
             .into_any_element()
     }
-}
-
-fn sized(id: &'static str, name: &'static str) -> Button {
-    Button::new(id)
-        .small()
-        .h(u(34.))
-        .px(u(12.))
-        .text_size(u(14.))
-        .label(name)
 }
 
 /// One part of a preview, under its heading.

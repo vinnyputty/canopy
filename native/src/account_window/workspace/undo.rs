@@ -250,10 +250,7 @@ impl Store {
 
     /// Takes the lock and checks that the file is still the one this copy of the app knows.
     fn hold(&mut self) -> Check<Lock> {
-        if self.carry_over()? {
-            return Err(COPIED);
-        }
-        let lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
+        let lock = self.own()?;
         self.settle_import()?;
         if self.is_newer() {
             return Err(NEWER);

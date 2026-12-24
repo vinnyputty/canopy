@@ -1,6 +1,6 @@
 //! What a person can do in the window around a tree, for its keys and for the list of commands.
 
-use super::*;
+use super::{importing::Do, *};
 use crate::{
     commands::{Command, Group, Plan},
     palette::{Contents, Entry, Run},
@@ -65,6 +65,10 @@ impl Accounts {
                 self.book.entries.iter().find(|a| !a.temporary)?;
                 Plan::to(Action::Tasks)
             }
+            (Screen::List, Command::Import) => Plan::to(Action::Import(Do::Look)),
+            (Screen::List, Command::UndoImport) if self.can_undo_import() => {
+                Plan::to(Action::Import(Do::AskUndo))
+            }
             (Screen::List, Command::Retry) if !self.writable => Plan::to(Action::Retry),
             (Screen::List, Command::Resume) => {
                 let tabs = self.store.get(chosen?.1)?.tab_count()?;
@@ -105,6 +109,7 @@ impl Accounts {
             (Screen::Form { jira: true, .. }, Command::TokenType) => {
                 Plan::to(Action::TokenType).named(self.token_type())
             }
+            (Screen::Import, _) => self.import_plan(command)?,
             (
                 Screen::SaveFailed | Screen::Confirm(_) | Screen::Form { .. },
                 Command::Cancel,

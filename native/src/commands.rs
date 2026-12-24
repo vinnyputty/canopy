@@ -151,6 +151,8 @@ commands! {
     AddGithub(Accounts, [], [], "+ GitHub");
     AddJira(Accounts, [], [], "+ Jira Cloud");
     AllTasks(Accounts, [], [], "Next tasks");
+    Import(Accounts, [], [], "Import from Canopy Electron…");
+    UndoImport(Accounts, [], [], "Undo import…");
     LeaveTree(Accounts, [], [], "Accounts");
     LeaveUnsaved(Accounts, [], [], "Leave without saving");
     Reconnect(Accounts, [], [], "Reconnect");
@@ -160,6 +162,12 @@ commands! {
     Temporary(Here, [], [], "Use for this session");
     TokenType(Here, [], [], "Switch the token type");
     ConfirmDisconnect(Here, [], [], "Disconnect");
+    ChooseFile(Here, [], [], "Choose a file…");
+    LookAgain(Here, [], [], "Look again");
+    TryAgain(Here, [], [], "Try again");
+    StartImport(Here, [], [], "Import");
+    ChooseOther(Here, [], [], "Choose another file…");
+    ConfirmUndo(Here, [], [], "Undo import");
     Cancel(Here, [Accounts], ["escape"], "Cancel", "Cancel, or go back to Accounts");
 
     Commands(App, [Everywhere], ["secondary-k"], "Commands", "Open or close Commands");

@@ -106,7 +106,7 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 
 The pilot saves your tabs half a second after you change them, and again when you return to Accounts or quit. A change is a search, filter, sort, **Hide done**, fold, a switch between Outline and Graph, or opening, closing or switching a tab. If the app crashes, you lose at most the last moment. Your place in the tree, such as the selected issue and the scroll position, is saved along with the next change.
 
-The pilot keeps issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins and views are saved at once. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot can't save in the background, for example because another program changed the file, it leaves the file alone and tells you when you leave the tree. Then retry, or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+The pilot keeps issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins, views and imports are saved at once. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot can't save in the background, for example because another program changed the file, it leaves the file alone and tells you when you leave the tree. Then retry, or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
 
 This version opens workspace files from earlier versions. An earlier version can't open a file that this one saved. It says that the file is damaged or that a newer version wrote it, leaves it unchanged, and saves no new tabs or views. You can still open issues there, but you can't disconnect an account. Your tabs and views come back when you open this version again.
 
@@ -137,7 +137,7 @@ Pinned and recent roots also appear under the account in Accounts. If a root can
 
 ### Find an action, issue or root
 
-Choose **Commands** on Accounts or above a tree (the three lines in a narrow window), or press ⌘K (Ctrl+K on Linux). It opens over what you were doing. Escape takes you back to exactly where you were, even in the middle of typing a new title.
+Choose **Commands** on Accounts, during an import or above a tree (the three lines in a narrow window), or press ⌘K (Ctrl+K on Linux). It opens over what you were doing. Escape takes you back to exactly where you were, even in the middle of typing a new title.
 
 The list shows what you can do on the screen you're on, with the same names as the buttons and with each shortcut. It also has your open tabs, pinned and recent roots, saved views, and every choice in Settings. Type to find issues in your open tabs by key or title, and to find single filters and sorts. The pilot asks GitHub or Jira for nothing until you choose something.
 
@@ -303,7 +303,7 @@ If the copy fails, Accounts says why and names the file or folder to check. You 
 Bring your tabs, views and pinned issues from Canopy Electron. The import only reads Electron's file, so you can keep using both apps.
 
 1. Connect the accounts you use in Electron under [Accounts](#manage-pilot-accounts). Sign-ins don't come along. On GitHub, choose the same repositories.
-2. Choose **Import from Canopy Electron…**. The pilot reads Electron's `workspace.json` from its usual place. If the file isn't there, or you want another one, choose **Choose a file…** or **Choose another file…** and pick a `workspace.json` or a [backup you exported from Electron](../docs/workspace-backup.md).
+2. Go back to Accounts and choose **Import from Canopy Electron…**. The pilot reads Electron's `workspace.json` from its usual place. If the file isn't there, or you want another one, choose **Choose a file…** or **Choose another file…** and pick a `workspace.json` or a [backup you exported from Electron](../docs/workspace-backup.md).
 3. Read the preview. It lists what comes along, what stays behind and why, and any account to connect first. Nothing changes until you choose **Import**, and **Cancel** or Escape leaves everything as it was.
 4. Select an account and choose **Resume workspace** to open its tabs.
 
@@ -315,7 +315,7 @@ Bring your tabs, views and pinned issues from Canopy Electron. The import only r
 | Views of several roots, or of whole accounts                           | No. A view in the pilot shows one root.                                                                 |
 | Theme, palette, text size and row spacing                              | Yes, except the ones you have already chosen in the pilot's Settings.                                   |
 | Anything that belongs to a browser sign-in                             | No. Its ID in Electron doesn't say which Jira account it is.                                            |
-| Columns, shortcuts, inbox, seen history and copy template              | No. The pilot doesn't have them yet.                                                                    |
+| Columns, changed shortcuts, inbox, seen history and copy template      | No. The pilot doesn't have them yet.                                                                    |
 | Issues of Electron's demo                                              | No. They're samples and belong to none of your accounts.                                                |
 
 An import adds to what you have. It never closes a tab or removes a view, and importing the same file again adds nothing twice. If you connect another account later, import again to bring its tabs.

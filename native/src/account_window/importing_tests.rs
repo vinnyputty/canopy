@@ -13,6 +13,8 @@ use std::{fs, prelude::v1::test};
 
 const JIRA: &str = include_str!("../../fixtures/electron-jira.json");
 const GITHUB: &str = include_str!("../../fixtures/electron-github.json");
+const IMPORT: &str = Command::Import.name();
+const UNDO: &str = Command::UndoImport.name();
 const PREVIEW: &str = "Import this workspace?";
 
 /// A large workspace of Canopy Electron that belongs to `alpha`.
@@ -49,7 +51,7 @@ fn files(app: &App) -> [Option<Vec<u8>>; 3] {
     [profile.workspaces(), profile.settings(), profile.import()].map(|path| fs::read(path).ok())
 }
 
-fn look_now(app: &mut App) -> Choices {
+pub(in crate::account_window) fn look_now(app: &mut App) -> Choices {
     app.v.update(|_, cx| cx.global::<Settings>().choices)
 }
 

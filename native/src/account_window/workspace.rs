@@ -160,6 +160,11 @@ impl Save {
             return Err(COPIED);
         }
         let before = store.get(&self.account).cloned().unwrap_or_default();
+        let _lock = store.locked()?;
+        // The window has to know when that ends, because it can bring back other settings.
+        if store.is_changing() {
+            return Err(CHANGED);
+        }
         store.replace(&self.account, Some(self.shown.over(before)))?;
         aside.written = Some((store.previous, store.data));
         Ok(())
@@ -279,7 +284,7 @@ impl Store {
         std::mem::take(&mut self.restyled)
     }
     /// Takes over what was saved away from the window, and calls off what is still on its way.
-    fn claim(&mut self) {
+    pub(super) fn claim(&mut self) {
         let mut aside = held(&self.aside);
         self.turn += 1;
         aside.turn = self.turn;
@@ -400,6 +405,22 @@ impl Store {
             TryLockError::Error(_) => FAILED,
         })
     }
+    /// Takes the lock. If the file can't be read, that says more than that it's busy.
+    fn locked(&self) -> Check<Lock> {
+        self.lock().or_else(|e| self.current().and(Err(e)))
+    }
+    /// Takes the lock for a change that the window makes.
+    fn own(&mut self) -> Check<Lock> {
+        self.claim();
+        if self.carry_over()? {
+            return Err(COPIED);
+        }
+        self.locked()
+    }
+    /// Whether an import or an undo is still open.
+    fn is_changing(&self) -> bool {
+        self.profile.next_import().symlink_metadata().is_ok()
+    }
     /// Replaces the workspace file in one step. The caller holds the lock.
     fn write(&self, bytes: &[u8]) -> Check<()> {
         self.profile
@@ -416,19 +437,16 @@ impl Store {
         if a.temporary {
             return Ok(());
         }
-        self.claim();
-        if self.carry_over()? {
-            return Err(COPIED);
+        let _lock = self.own()?;
+        // A new workspace could pass for the end of an import or an undo that is still open.
+        if self.is_changing() {
+            self.settle_import()?;
         }
         self.replace(a, workspace)
     }
-    /// Changes the saved workspace of `a`, unless something else changed the file.
+    /// Changes the saved workspace of `a`, unless something else changed the file. The caller holds
+    /// the lock.
     fn replace(&mut self, a: &Account, workspace: Option<Workspace>) -> Check<()> {
-        let _lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
-        // A new workspace could pass for the end of an import or an undo that is still open.
-        if self.profile.next_import().symlink_metadata().is_ok() {
-            self.settle_import()?;
-        }
         if self.current()?.0 != self.previous {
             return Err(CHANGED);
         }
