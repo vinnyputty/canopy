@@ -13,6 +13,9 @@ struct Place {
     width: f32,
     height: f32,
     maximized: bool,
+    /// How much taller than its content the window was.
+    #[serde(default)]
+    title_bar: f32,
 }
 
 impl Place {
@@ -34,8 +37,14 @@ pub struct Placement {
     title_bar: Pixels,
 }
 
-/// Moves and shrinks the window until all of it is inside `area`.
-fn fit(bounds: Bounds<Pixels>, area: Bounds<Pixels>, least: Size<Pixels>) -> Bounds<Pixels> {
+/// Moves and shrinks the window until all of it is inside `area`, with a title bar above `bounds`.
+fn fit(
+    bounds: Bounds<Pixels>,
+    title_bar: Pixels,
+    mut area: Bounds<Pixels>,
+    least: Size<Pixels>,
+) -> Bounds<Pixels> {
+    area.size.height = (area.size.height - title_bar).max(px(0.));
     let size = bounds.size.max(&least).min(&area.size);
     let last = area.bottom_right() - point(size.width, size.height);
     Bounds::new(bounds.origin.max(&area.origin).min(&last), size)
@@ -48,11 +57,12 @@ impl Placement {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Place>(&bytes).ok())
             .filter(|place| {
-                [place.x, place.y, place.width, place.height]
+                [place.x, place.y, place.width, place.height, place.title_bar]
                     .iter()
                     .all(|value| value.is_finite())
                     && place.width > 0.
                     && place.height > 0.
+                    && place.title_bar >= 0.
             });
         Self {
             profile: profile.clone(),
@@ -71,7 +81,7 @@ impl Placement {
             return;
         };
         let least = options.window_min_size.unwrap_or_default();
-        let bounds = fit(place.bounds(), display.visible_bounds(), least);
+        let bounds = fit(place.bounds(), px(place.title_bar), display.visible_bounds(), least);
         options.display_id = Some(display.id());
         options.window_min_size = Some(least.min(&bounds.size));
         options.window_bounds = Some(if place.maximized {
@@ -107,15 +117,23 @@ impl Placement {
         }
     }
 
+    /// The size the window has or returns to, and whether that is the maximized one.
+    fn state(&self, bounds: WindowBounds, maximized: bool) -> (Bounds<Pixels>, bool) {
+        match bounds {
+            WindowBounds::Windowed(bounds) => (bounds, maximized),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+            // Nothing says whether these are the bounds of a maximized window.
+            WindowBounds::Fullscreen(bounds) => {
+                (bounds, self.saved.as_ref().is_some_and(|place| place.maximized))
+            }
+        }
+    }
+
     /// Saves where the window is now. A maximized window keeps the size it would return to. If the
     /// file cannot be written, the window opens where it last could.
     pub fn save(&mut self, w: &Window, cx: &App) {
         let display = w.display(cx);
-        let (bounds, maximized) = match w.inner_window_bounds() {
-            WindowBounds::Windowed(bounds) => (bounds, w.is_maximized()),
-            WindowBounds::Maximized(bounds) => (bounds, true),
-            WindowBounds::Fullscreen(bounds) => (bounds, false),
-        };
+        let (bounds, maximized) = self.state(w.inner_window_bounds(), w.is_maximized());
         #[cfg(target_os = "linux")]
         let bounds = Bounds::new(crate::x11::corner(w).unwrap_or(bounds.origin), bounds.size);
         self.record(
@@ -141,6 +159,7 @@ impl Placement {
             width: bounds.size.width.into(),
             height: bounds.size.height.into(),
             maximized,
+            title_bar: self.title_bar.into(),
         };
         if self.saved.as_ref() == Some(&place) {
             return;

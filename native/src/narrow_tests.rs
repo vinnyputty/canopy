@@ -431,6 +431,39 @@ fn a_revealed_issue_stays_until_the_reader_moves_on() {
 }
 
 #[test]
+fn a_revealed_issue_comes_back_until_the_reader_moves_on() {
+    let missing = || {
+        let mut page = load(&issues());
+        page.arrange(|a| a.filters.toggle(Facet::Status, name("Blocked")));
+        assert!(page.show(7));
+        assert_eq!(ids(&page), [1, 2, 4, 7]);
+        let left: Vec<_> = issues().into_iter().filter(|issue| issue.id != 7).collect();
+        page.refresh_from(&load(&left));
+        page.refresh_from(&load(&left));
+        assert_eq!(ids(&page), [1, 2, 4]);
+        page
+    };
+    let back = |mut page: Page| {
+        page.refresh_from(&load(&issues()));
+        (ids(&page), page.selected)
+    };
+    assert_eq!(back(missing()), (vec![1, 2, 4, 7], 7));
+    let mut page = missing();
+    page.arrange(|a| a.sort.by = SortBy::Title);
+    assert_eq!(back(page), (vec![1, 2, 4, 7], 7));
+
+    let mut page = missing();
+    page.choose(4);
+    assert_eq!(back(page), (vec![1, 2, 4], 4));
+    let mut page = missing();
+    page.arrange(|a| a.hide_done = true);
+    assert_eq!(back(page).0, [1, 2, 4]);
+    let mut page = missing();
+    page.search("resume".into());
+    assert_eq!(back(page).0, [1, 2, 4]);
+}
+
+#[test]
 fn the_parents_of_a_revealed_issue_can_be_chosen() {
     let mut page = filtered(&[(Facet::Status, name("Blocked"))]);
     assert!(page.show(6));

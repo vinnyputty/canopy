@@ -194,6 +194,21 @@ impl Store {
         Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
+    fn known_settings(&self) -> Check<Option<String>> {
+        self.settings().map_err(|_| {
+            intern_name(&format!(
+                "Canopy can't save, because it can't read its settings file {}. Check that you're allowed to read that file, then try again.",
+                self.profile.settings().display()
+            ))
+        })
+    }
+
+    /// Whether `plan` changes the settings, and they are still the ones it was made for.
+    pub(in crate::account_window) fn can_restyle(&self, plan: &Plan) -> bool {
+        let look = plan.look.as_ref();
+        look.is_some_and(|look| self.settings().is_ok_and(|now| now == look.before))
+    }
+
     fn record(&self, path: &Path) -> Result<Option<Record>, Unreadable> {
         let bytes = read(path).map_err(|_| Unreadable::Damaged)?;
         bytes.map(|bytes| Record::read(&bytes)).transpose()
@@ -220,7 +235,7 @@ impl Store {
         let (next, last) = (self.profile.next_import(), self.profile.import());
         let (_, data) = self.current()?;
         if let Ok(Some(record)) = self.record(&next) {
-            let settings = self.settings().map_err(|_| FAILED)?;
+            let settings = self.known_settings()?;
             // The workspace is replaced last. Without one, the settings are all there is.
             let landed = if record.accounts.is_empty() {
                 !record.is_undone(&data, settings.as_deref())
@@ -247,7 +262,7 @@ impl Store {
             }
         }
         if let Ok(Some(record)) = self.record(&last)
-            && record.is_undone(&data, self.settings().map_err(|_| FAILED)?.as_deref())
+            && record.is_undone(&data, self.known_settings()?.as_deref())
         {
             remove(&last).map_err(|_| FAILED)?;
         }
@@ -296,7 +311,7 @@ impl Store {
             return Err(CHANGED);
         }
         if let Some(look) = &plan.look
-            && look.before != self.settings().map_err(|_| FAILED)?
+            && look.before != self.known_settings()?
         {
             return Err(CHANGED);
         }

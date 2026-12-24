@@ -192,6 +192,7 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 | `You're offline. This tree may be out of date.`                                                              | This computer has no network connection.                                                                              | Go back online. The pilot then updates the tree.                                                                                               |
 | `Canopy can't reach GitHub. This tree may be out of date.`                                                   | The network is up but the provider didn't answer.                                                                     | Choose **Retry**, or wait for the next try.                                                                                                    |
 | `This tree couldn't be updated.` and a reason                                                                | The provider answered, but the pilot couldn't use the answer. The tree is from the time shown.                        | Choose **Retry**, or wait for the next try. If it keeps failing, open the issue on the provider's website to check that you still have access. |
+| `The issue was deleted or moved, or this account can't see it.`                                              | GitHub no longer has the issue at that address, or doesn't show it to this account. It doesn't say which.             | Look for the issue on GitHub. If it moved, open it from its new repository. Otherwise check the account's access.                              |
 | `TEAM-10 couldn't be opened.` and a reason                                                                   | A tab from your workspace has no saved tree and couldn't be read.                                                     | Use the other tabs. The tab appears when a later try works. If your sign-in expired, choose **Reconnect**.                                     |
 | `TEAM-12 is no longer in this tree. Choose another issue.` or `TEAM-12 is now hidden. Choose another issue.` | The issue you selected left the tree, or your search, filters, **Hide done** or a folded parent hides it.             | Select another issue. If this one is only hidden, press R or choose **Reset filters** to get it back.                                          |
 | `GitHub asked Canopy to slow down.` `Next update in 4 minutes.`                                              | This account reached the provider's request limit. Other accounts aren't affected.                                    | Wait. Refresh tells you when to try again.                                                                                                     |
@@ -277,16 +278,22 @@ Canopy Pilot was told to quit before an account change could be confirmed. The n
 Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.
 ```
 
+If you were choosing **Reconnect** for a saved account, the message says that the account stays connected as it was:
+
+```text
+Canopy Pilot was told to quit before it could check your account again. The account stays connected as it was. To change that, choose Reconnect the next time you open the app.
+```
+
 If you don't want to wait, press Ctrl-C again or send another `kill`. The pilot then stops at once and prints nothing. Your saved files stay whole, because the pilot replaces each one in a single step, but you lose any changes it hadn't saved yet. A save on its way to GitHub or Jira may or may not arrive, so check the issue.
 
 How logging out and the Dock behave:
 
-- **Quit from the Dock, or log out, on macOS:** macOS asks the pilot first, so you get the same prompts. A prompt cancels the logout, so answer it and log out again. If the pilot only has to finish a save, macOS waits and then goes on by itself. Automated tests cover the question macOS asks and the wait. Nobody has tried a real Dock quit or logout yet.
+- **Quit from the Dock, or log out, on macOS:** macOS asks the pilot first, so you get the same prompts. A prompt cancels the logout, so answer it and log out again. If the pilot only has to finish a save, macOS waits and then goes on by itself. That's usually a moment, but a provider that doesn't answer can hold up the logout for a minute, or two at worst. **Keep open** cancels the logout and lets the save go on. Automated tests cover the question macOS asks and the wait. Nobody has tried a real Dock quit or logout yet.
 - **Log out on Linux:** untested. The pilot treats the signals a session normally sends as a request to stop, like Ctrl-C. Save your edits before you log out.
 
 ### Window size and position
 
-The pilot reopens at the size and position you left it, maximized if it was. If the saved position is no longer on a connected display, the window opens fully visible on one that is. Wayland doesn't tell apps where their windows are, so there the pilot restores only the size and whether it was maximized.
+The pilot reopens at the size and position you left it, maximized if it was. A maximized window that you quit in full screen reopens maximized. If the saved position is no longer on a connected display, the window opens fully visible on one that is. Wayland doesn't tell apps where their windows are, so there the pilot restores only the size and whether it was maximized.
 
 The pilot keeps this in `window-v1.json` beside the workspace file. Delete the file while the pilot is closed to go back to the default window. The same folder holds an `instance` folder and `instance.lock`, which let a second launch find the open window. You don't need to remove them, even after a crash, unless the pilot says it [can't use the `instance` folder](#open-the-pilot-from-a-terminal).
 
@@ -326,7 +333,7 @@ The pilot opens nothing in Electron's folder except `workspace.json`, and never 
 
 Choose **Undo import…** on Accounts. It works after a restart too. Undo puts back the accounts that the import changed, and your settings if it changed those. Work in other accounts stays. If you opened tabs, saved views or changed settings since the import, Undo lists what would go before you confirm.
 
-You can undo only the latest import. Disconnecting an account removes it from Undo. If the pilot can't read your accounts, it offers Import and Undo again once it can.
+You can undo only the latest import. Disconnecting an account removes it from Undo, unless a newer version of Canopy made the import. The pilot leaves that version's `import-v1.json` alone, so what it holds about the account stays in the file. If the pilot can't read your accounts, it offers Import and Undo again once it can.
 
 If the app or the computer stops during an import or an undo, the next start gives you either everything from before it or everything from after it. The pilot keeps what Undo needs in `import-v1.json` beside the workspace file. It's plain text, like the workspace file, and goes away when you undo.
 

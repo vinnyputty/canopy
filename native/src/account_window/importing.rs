@@ -184,6 +184,15 @@ impl Accounts {
                 if plan.is_empty() {
                     return;
                 }
+                // Undo goes back to the settings file, so choices made before the import belong there.
+                let unsaved = !cx.global::<settings::Settings>().unsaved().is_empty();
+                if unsaved && self.store.can_restyle(plan) {
+                    settings::reload(&self.profile, cx);
+                    self.settings_changed(cx);
+                }
+                let Step::Preview(_, plan) = &self.importing.step else {
+                    return;
+                };
                 let now = self.now(cx);
                 let result = self.store.import(plan, &self.importing.source, now);
                 let done = if plan.has_tabs() { TABS } else { LOOKS };

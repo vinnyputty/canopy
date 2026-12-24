@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
 pub const DENIED: &str = "Access denied. Check the selected repositories or Jira permissions.";
+pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
 const INVALID: &str = "Invalid account data. Saved accounts were left alone.";
 
@@ -122,6 +123,7 @@ fn request(
     Err(match response["error"].as_str() {
         Some("expired") => EXPIRED,
         Some("denied") => DENIED,
+        Some("gone") => GONE,
         Some("limited") => LIMITED,
         Some("offline") => OFFLINE,
         _ => "Check your connection details and token type.",

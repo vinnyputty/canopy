@@ -467,6 +467,26 @@ fn opening_tabs_or_disconnecting_can_end_an_import_too(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_settings_file_that_cannot_be_read_is_named(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let traces = traces(&mut app);
+    app.open_tabs();
+    app.wait(SETTLED);
+    stop_half_way(&mut app, &traces);
+    let settings = app.profile.settings();
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    app.press("d");
+    app.act(Action::Cancel);
+    let why = format!(
+        "Canopy can't save, because it can't read its settings file {}. Check that you're allowed to read that file, then try again.",
+        settings.display()
+    );
+    assert_eq!(app.problem(), why);
+    std::fs::remove_dir(&settings).unwrap();
+}
+
+#[gpui_kit::test]
 fn an_import_that_cannot_be_read_holds_up_no_save(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.wait(SETTLED);

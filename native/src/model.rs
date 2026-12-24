@@ -385,6 +385,8 @@ pub struct View {
     pub arrangement: Arrangement,
     /// The row shown whatever hides it, until another one is selected.
     pub revealed: Option<Id>,
+    /// The same for an issue that is missing from the tree now, with its key. It may come back.
+    pub away: Option<(Place, String)>,
 }
 impl std::ops::Deref for Page {
     type Target = View;
@@ -518,6 +520,7 @@ impl Page {
                 links: true,
                 arrangement: Arrangement::default(),
                 revealed: None,
+                away: None,
             },
             lost: None,
             data: Arc::new(data),
@@ -735,7 +738,9 @@ impl Page {
         let remap = |id| before.moved(id, fresh);
         let wanted = self.wanted();
         self.opened = self.opened.and_then(remap);
-        self.view.revealed = self.revealed.and_then(remap);
+        let revealed = self.revealed_place();
+        self.view.revealed = revealed.as_ref().and_then(|(place, _)| fresh.data.find(place));
+        self.view.away = revealed.filter(|_| self.view.revealed.is_none());
         self.view.folded = self.folded.iter().copied().filter_map(remap).collect();
         self.data = fresh.data.clone();
         self.settle(wanted, Some(&before));
@@ -847,6 +852,7 @@ impl Page {
                     ..self.arrangement.clone()
                 },
                 revealed: Some(id),
+                away: None,
             },
             lost: None,
             data: self.data.clone(),
@@ -859,6 +865,7 @@ impl Page {
         whole.view.query.clear();
         whole.view.arrangement = Arrangement::default();
         whole.view.revealed = None;
+        whole.view.away = None;
         whole.reconcile();
         whole
     }
@@ -1007,6 +1014,7 @@ impl Page {
     /// Selects the issue the person asked for.
     pub fn choose(&mut self, n: Id) {
         self.view.selected = n;
+        self.view.away = None;
         self.lost = None;
         if self.revealed.is_none_or(|row| row == n) {
             return;
@@ -1094,6 +1102,11 @@ impl Page {
     pub(crate) fn wanted_place(&self) -> Option<(Place, String)> {
         self.wanted().map(|lost| (lost.place, lost.key))
     }
+    /// The issue that is shown whatever hides it and its key, even while the tree doesn't have it.
+    pub(crate) fn revealed_place(&self) -> Option<(Place, String)> {
+        let here = self.revealed.and_then(|id| Some((self.data.place(id)?, self.issue(id).key)));
+        here.or_else(|| self.away.clone())
+    }
     fn wanted(&self) -> Option<Lost> {
         self.lost.clone().or_else(|| {
             Some(Lost {
@@ -1143,6 +1156,7 @@ impl Page {
         self.opened = None;
         self.lost = None;
         self.view.revealed = None;
+        self.view.away = None;
         let query = self.query.trim().to_lowercase();
         let rows = self.rows_for(&query);
         self.view.selected = rows

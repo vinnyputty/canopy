@@ -1,4 +1,4 @@
-use super::{ACCOUNT, CONNECTING, Choice, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, SETTLED, UNFINISHED};
+use super::{ACCOUNT, CONNECTING, Choice, Duration, LAST_TREES, LAST_WRITE, LOST, Leaving, RECONNECTING, SETTLED, UNFINISHED};
 use crate::{
     account_window::{
         Action, Screen,
@@ -384,28 +384,38 @@ fn being_told_to_stop_says_what_it_cut_short(cx: &mut TestAppContext) {
     assert_eq!(cut_short(&mut app), Some(ACCOUNT));
 }
 
-/// Starts connecting alpha again while a saved tree is stuck, then quits.
-fn quit_while_connecting(cx: &mut TestAppContext) -> App {
+/// Starts connecting an account while a saved tree is stuck, then quits.
+fn quit_while_connecting(cx: &mut TestAppContext, form: Action, temporary: bool) -> App {
     let mut app = App::with_tree(cx);
-    app.act(Action::Reconnect(0));
+    app.update(|s, _, _| s.book.entries[0].temporary = temporary);
+    app.act(form);
     app.update(|s, w, cx| {
         s.services.verify = |_| Ok(account("alpha"));
         s.services.save = |_, _| panic!("nothing may be saved now");
         s.saves.waiting += 1;
         s.act(Action::Connect, w, cx);
-        assert!(s.connecting() && !s.may_leave(w, cx));
+        assert!(s.connecting().is_some() && !s.may_leave(w, cx));
     });
     app
 }
 
 #[gpui_kit::test]
 fn an_account_is_not_saved_on_the_way_out(cx: &mut TestAppContext) {
-    let mut app = quit_while_connecting(cx);
-    assert!(app.shown().contains(CONNECTING));
+    let mut app = quit_while_connecting(cx, Action::Reconnect(0), false);
+    let shown = app.shown();
+    assert!(shown.contains(RECONNECTING) && !shown.contains(CONNECTING));
     app.update(|s, _, _| assert!(s.screen != Screen::Saving && s.screen != Screen::SaveFailed));
     app.v.executor().advance_clock(LAST_TREES);
     app.v.run_until_parked();
     assert_eq!((leaving(&mut app), QUITS.get()), (Some(Leaving::Approved), 1));
+}
+
+#[gpui_kit::test]
+fn an_account_that_was_never_saved_is_not_said_to_stay(cx: &mut TestAppContext) {
+    for (form, temporary) in [(Action::Add(true), false), (Action::Reconnect(0), true)] {
+        let mut app = quit_while_connecting(cx, form, temporary);
+        assert!(app.shown().contains(CONNECTING));
+    }
 }
 
 #[gpui_kit::test]
@@ -524,6 +534,23 @@ mod appkit {
         app.v.executor().advance_clock(LAST_TREES);
         app.v.run_until_parked();
         assert_eq!((QUITS.get(), REPLIES.take()), (2, vec![true]));
+    }
+
+    #[gpui_kit::test]
+    fn being_told_to_stop_lets_a_logout_that_waits_go_on(cx: &mut TestAppContext) {
+        REPLIES.take();
+        QUITS.set(0);
+        let mut app = with_draft(cx);
+        app.desk(|desk, _, _| desk.hold_saving(true));
+        assert_eq!(ask(), Answer::Later);
+        app.terminate();
+        app.v.executor().advance_clock(LAST_WRITE - Duration::from_secs(1));
+        app.shown();
+        assert_eq!((QUITS.get(), REPLIES.take()), (0, vec![]));
+        app.v.executor().advance_clock(Duration::from_secs(1));
+        app.shown();
+        assert_eq!(leaving(&mut app), Some(Leaving::Approved));
+        assert_eq!((QUITS.get(), REPLIES.take()), (1, vec![true]));
     }
 
     #[gpui_kit::test]

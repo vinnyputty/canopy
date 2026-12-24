@@ -88,7 +88,7 @@ export async function handle(
       failure = 'offline';
       // GitHub doesn't count an unchanged answer against the account's limit.
       const known = action === 'github' ? memory.pages.get(url) : undefined;
-      // GitHub answers with a redirect if the root was moved. It isn't followed, so the token only
+      // GitHub answers with a redirect if the issue was moved. It isn't followed, so the token only
       // goes to the address that was asked.
       const root = action === 'github' && /\/issues\/\d+$/.test(url);
       const response = await transport(url, {
@@ -114,9 +114,11 @@ export async function handle(
           ? 'limited'
           : response.status === 401
             ? 'expired'
-            : [301, 302, 307, 308, 403, 404, 410].includes(response.status)
-              ? 'denied'
-              : 'offline';
+            : root && [301, 302, 307, 308, 404, 410].includes(response.status)
+              ? 'gone'
+              : [403, 404, 410].includes(response.status)
+                ? 'denied'
+                : 'offline';
         throw Error();
       }
       failure = 'invalid';

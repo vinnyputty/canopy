@@ -1450,18 +1450,31 @@ fn trees_are_saved_one_at_a_time(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_late_answer_for_next_tasks_does_not_undo_a_saved_title(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    // Next tasks was left before this answer reached the disk. It is newer than the tree on screen
-    // but older than the title.
-    let (trees, permit, late) = app.update(|s, _, _| {
-        let alpha = account("alpha");
-        let late = s.source().read(&alpha, "TEAM-10").unwrap();
-        (s.trees.clone(), s.trees.permit(&alpha).unwrap(), late)
+    app.go_back();
+    let (view, v, left) = (app.view.clone(), app.v.clone(), Rc::new(Cell::new(false)));
+    let seen = left.clone();
+    // The person leaves Next tasks and saves a title before the first answer arrives.
+    answer(move |_, root, _| {
+        if root == "TEAM-10" && !left.replace(true) {
+            let mut v = v.clone();
+            for action in [Action::Cancel, Action::Resume] {
+                v.update(|w, cx| view.update(cx, |s, cx| s.act(action, w, cx)));
+                v.run_until_parked();
+            }
+            let desk = v.update(|_, cx| view.read(cx).tree.clone().unwrap());
+            v.update(|w, cx| {
+                desk.update(cx, |desk, cx| {
+                    desk.allow_live_edits(account("alpha"), |_, _, _, _, _| Ok(()));
+                    desk.type_title("Half typed", w, cx);
+                    desk.save_draft(w, cx);
+                })
+            });
+            v.run_until_parked();
+        }
+        Ok(())
     });
-    app.desk(|desk, w, cx| {
-        desk.type_title("Half typed", w, cx);
-        desk.save_draft(w, cx);
-    });
+    app.act(Action::Tasks);
     app.v.run_until_parked();
-    trees.put(&permit, &late.page, late.turn, clock(), true).unwrap();
+    assert!(seen.get());
     assert_eq!(saved_title(&mut app, "alpha", "TEAM-10").unwrap(), "Half typed");
 }
