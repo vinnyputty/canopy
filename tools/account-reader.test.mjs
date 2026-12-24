@@ -704,6 +704,977 @@ test('title scope and input refusals perform no transport', async () => {
   }
 });
 
+/** A made-up provider with one issue. `answers` replaces what it says to one request. */
+function fakeProvider(gh) {
+  const jiraStatuses = { 1: 'To do', 2: 'Doing', 3: 'Done' };
+  const names = { ada: 'Ada', bo: 'Bo', 11: 'ada', 12: 'bo' };
+  const fake = {
+    issue: {
+      id: '42',
+      status: gh ? 'open' : '1',
+      priority: '1',
+      assignee: gh ? ['11'] : ['ada'],
+      label: ['bug', 'ui'],
+    },
+    repositoryLabels: ['bug', 'ui', 'docs', 'a/b'],
+    requiredFields: { resolution: { required: false } },
+    hidden: [],
+    reads: 0,
+    writes: [],
+    urls: [],
+    /** Runs before a request is answered: 'read1', 'write1', 'read2' and so on. */
+    before: {},
+  };
+  const api = gh
+    ? 'https://api.github.com/repos/owner/repo'
+    : 'https://example.atlassian.net/rest/api/3';
+  const issueUrl = api + (gh ? '/issues/1' : '/issue/A-1');
+  const person = (id) =>
+    gh
+      ? { id: Number(id), login: names[id] }
+      : { accountId: id, displayName: names[id] };
+  const read = () => {
+    const { id, status, priority, assignee, label } = fake.issue;
+    if (gh)
+      return {
+        id: Number(id),
+        html_url: 'https://github.com/owner/repo/issues/1',
+        state: status,
+        assignees: assignee.map(person),
+        labels: label.map((name) => ({ name })),
+      };
+    const fields = {
+      status: {
+        id: status,
+        name: jiraStatuses[status],
+        statusCategory: { key: status === '3' ? 'done' : 'new' },
+      },
+      priority: priority && { id: priority, name: 'P' + priority },
+      assignee: assignee.length ? person(assignee[0]) : null,
+      labels: label,
+    };
+    for (const name of fake.hidden) delete fields[name];
+    return { id, key: 'A-1', fields };
+  };
+  fake.read = read;
+  const write = (method, path, body) => {
+    const { issue } = fake;
+    if (gh && method === 'PATCH') {
+      if (body.state) issue.status = body.state;
+      if (body.assignees)
+        issue.assignee = body.assignees.map((login) =>
+          login === 'ada' ? '11' : '12',
+        );
+    } else if (gh && method === 'POST') issue.label.push(...body.labels);
+    else if (gh)
+      issue.label = issue.label.filter(
+        (l) => path !== '/labels/' + encodeURIComponent(l),
+      );
+    else if (method === 'POST') issue.status = String(+body.transition.id - 10);
+    else if (body.update)
+      for (const { add, remove } of body.update.labels)
+        issue.label = add
+          ? [...issue.label, add]
+          : issue.label.filter((l) => l !== remove);
+    else if (body.fields.priority) issue.priority = body.fields.priority.id;
+    else
+      issue.assignee = body.fields.assignee
+        ? [body.fields.assignee.accountId]
+        : [];
+  };
+  const list = (url) => {
+    const { pathname, searchParams } = new URL(url);
+    const page = Number(searchParams.get('page'));
+    if (pathname.endsWith('/assignees'))
+      return page === 1 ? ['11', '12'].map(person) : [];
+    if (pathname.endsWith('/labels'))
+      return fake.repositoryLabels
+        .slice((page - 1) * 100, page * 100)
+        .map((name) => ({ name }));
+    if (pathname.endsWith('/user/assignable/search')) {
+      const wanted = searchParams.get('accountId');
+      return ['ada', 'bo'].filter((id) => !wanted || id === wanted).map(person);
+    }
+    if (pathname.endsWith('/editmeta'))
+      return {
+        fields: fake.hidden.includes('priority')
+          ? {}
+          : {
+              priority: {
+                allowedValues: [1, 2].map((id) => ({ id, name: 'P' + id })),
+              },
+            },
+      };
+    if (pathname.endsWith('/label')) {
+      const startAt = Number(searchParams.get('startAt'));
+      const values = fake.repositoryLabels.slice(startAt, startAt + 1000);
+      const isLast = startAt + values.length >= fake.repositoryLabels.length;
+      return { startAt, isLast, values };
+    }
+    if (pathname.endsWith('/transitions'))
+      return {
+        transitions: ['1', '2', '3'].map((id) => ({
+          id: '1' + id,
+          name: 'Move to ' + jiraStatuses[id],
+          to: {
+            id,
+            name: jiraStatuses[id],
+            statusCategory: { key: id === '3' ? 'done' : 'new' },
+          },
+          fields: id === '3' ? fake.requiredFields : {},
+        })),
+      };
+    throw Error('unexpected request ' + url);
+  };
+  fake.transport = async (url, init) => {
+    assert.equal(init.redirect, 'error');
+    fake.urls.push(url);
+    const method = init.method ?? 'GET';
+    if (method === 'GET') {
+      if (url.split('?')[0] !== issueUrl) {
+        const answer = fake.before.list?.(url);
+        return answer ?? response(list(url));
+      }
+      const answer = fake.before['read' + ++fake.reads]?.();
+      return answer ?? response(read());
+    }
+    assert.ok(url.startsWith(issueUrl));
+    const path = url.slice(issueUrl.length);
+    const body = init.body && JSON.parse(init.body);
+    fake.writes.push([method, path, ...(body ? [body] : [])]);
+    const apply = () => write(method, path, body);
+    const answer = fake.before['write' + fake.writes.length]?.(apply);
+    if (answer) return answer;
+    apply();
+    return gh ? response({}) : new Response(null, { status: 204 });
+  };
+  return fake;
+}
+const lost = () => {
+  throw Error('secret');
+};
+const someoneElses = {
+  status: '2',
+  priority: null,
+  assignee: [],
+  label: ['bug', 'x'],
+};
+const theirs = {
+  ...someoneElses,
+  status: { id: '2', name: 'Doing', done: false },
+};
+const saves = {
+  github: {
+    status: [
+      { original: 'open', value: 'closed' },
+      [['PATCH', '', { state: 'closed' }]],
+      { id: 'closed', name: 'Closed', done: true },
+      { id: 'open', name: 'Open', done: false },
+    ],
+    assignee: [
+      { original: '11', value: '12', login: 'bo' },
+      [['PATCH', '', { assignees: ['bo'] }]],
+      [{ id: '12', name: 'bo' }],
+      [{ id: '11', name: 'ada' }],
+    ],
+    label: [
+      { original: ['ui', 'bug'], value: ['bug', 'a/b', 'docs'] },
+      [
+        ['POST', '/labels', { labels: ['a/b', 'docs'] }],
+        ['DELETE', '/labels/ui'],
+      ],
+      ['bug', 'a/b', 'docs'],
+      ['bug', 'ui'],
+    ],
+  },
+  jira: {
+    status: [
+      { original: '1', value: '3', transition: '13' },
+      [['POST', '/transitions', { transition: { id: '13' } }]],
+      { id: '3', name: 'Done', done: true },
+      { id: '1', name: 'To do', done: false },
+    ],
+    priority: [
+      { original: '1', value: '2' },
+      [['PUT', '', { fields: { priority: { id: '2' } } }]],
+      { id: '2', name: 'P2' },
+      { id: '1', name: 'P1' },
+    ],
+    assignee: [
+      { original: 'ada', value: 'bo' },
+      [['PUT', '', { fields: { assignee: { accountId: 'bo' } } }]],
+      [{ id: 'bo', name: 'Bo' }],
+      [{ id: 'ada', name: 'Ada' }],
+    ],
+    label: [
+      { original: ['ui', 'bug'], value: ['bug', 'new'] },
+      [['PUT', '', { update: { labels: [{ add: 'new' }, { remove: 'ui' }] } }]],
+      ['bug', 'new'],
+      ['bug', 'ui'],
+    ],
+  },
+};
+for (const provider of ['github', 'jira']) {
+  const gh = provider === 'github';
+  const asked = (action, field, more) => ({
+    action,
+    account: gh ? account : jiraAccount,
+    key: gh ? 'owner/repo#1' : 'A-1',
+    id: '42',
+    field,
+    ...more,
+  });
+  const list = (fake, field, more) =>
+    handle(
+      asked('choices', field, { query: '', start: 0, ...more }),
+      fake.transport,
+    );
+  for (const [field, [change, writes, after, before]] of Object.entries(
+    saves[provider],
+  )) {
+    const save = async (fake, more) => {
+      const result = await handle(
+        asked('save', field, { checkOnly: false, ...change, ...more }),
+        fake.transport,
+      );
+      assert.ok(!JSON.stringify(result).includes('secret'));
+      const sent = fake.writes.map((write) => JSON.stringify(write));
+      assert.equal(new Set(sent).size, sent.length, 'nothing is sent twice');
+      return result;
+    };
+    const saved = { ok: true, data: { current: after } };
+    const same = { ok: true, data: { current: before } };
+    const check = (name, run) => test(`${provider} ${field} ${name}`, run);
+    /** The provider as it is when the change was made already. */
+    const changed = async () => {
+      const fake = fakeProvider(gh);
+      await save(fake);
+      const { issue } = fake;
+      return Object.assign(fakeProvider(gh), { issue });
+    };
+
+    check('is written once and read again', async () => {
+      const fake = fakeProvider(gh);
+      assert.deepEqual(await save(fake), saved);
+      assert.deepEqual(fake.writes, writes);
+      assert.equal(fake.reads, 2);
+    });
+    check('that is already right is not written', async () => {
+      const fake = await changed();
+      assert.deepEqual(await save(fake), saved);
+      assert.deepEqual([fake.reads, fake.writes], [1, []]);
+    });
+    // An issue on GitHub that isn't in the first state is in the wanted one.
+    if (!(gh && field === 'status'))
+      check('that changed meanwhile is not written', async () => {
+        const fake = fakeProvider(gh);
+        fake.issue = { ...fake.issue, ...someoneElses };
+        assert.deepEqual(await save(fake), {
+          ok: true,
+          data: { current: theirs[field] },
+        });
+        assert.deepEqual([fake.reads, fake.writes], [1, []]);
+      });
+    check('that stays the same is not written', async () => {
+      const fake = fakeProvider(gh);
+      assert.deepEqual(await save(fake, { value: change.original }), same);
+      assert.deepEqual([fake.reads, fake.writes], [1, []]);
+    });
+    check('is only read by a check', async () => {
+      const [untouched, done] = [fakeProvider(gh), await changed()];
+      assert.deepEqual(await save(untouched, { checkOnly: true }), same);
+      assert.deepEqual(await save(done, { checkOnly: true }), saved);
+      for (const { reads, writes, urls } of [untouched, done])
+        assert.deepEqual([reads, writes, urls.length], [1, [], 1]);
+    });
+    check('is not saved when the provider refuses', async () => {
+      const spent = { 'x-ratelimit-remaining': '0' };
+      const wait = { pause: { wait: null } };
+      for (const [status, error, headers, more] of [
+        [403, 'denied'],
+        [401, 'expired'],
+        [422, 'refused'],
+        [400, 'refused'],
+        [409, 'refused'],
+        [429, 'limited', {}, wait],
+        ...(gh ? [[403, 'limited', spent, wait]] : []),
+      ]) {
+        for (const step of ['read1', 'write1']) {
+          if (step === 'read1' && error === 'refused') continue;
+          const fake = fakeProvider(gh);
+          fake.before[step] = () => response({ secret: 1 }, status, headers);
+          assert.deepEqual(
+            await save(fake),
+            { ok: false, error, ...more },
+            step + status,
+          );
+          assert.deepEqual(fake.writes, step === 'read1' ? [] : [writes[0]]);
+          assert.equal(fake.reads, 1);
+        }
+      }
+    });
+    check('is compared again when the answer was lost', async () => {
+      const large = () => new Response('x'.repeat(9 * 1024 * 1024));
+      for (const answer of [
+        lost,
+        () => response({}, 500),
+        () => response({}, 408),
+        () => new Response('no JSON'),
+        large,
+      ]) {
+        const fake = fakeProvider(gh);
+        fake.before.write1 = answer;
+        assert.deepEqual(await save(fake), same);
+        assert.deepEqual([fake.reads, fake.writes], [2, [writes[0]]]);
+
+        const applied = fakeProvider(gh);
+        applied.before['write' + writes.length] = (apply) => {
+          apply();
+          return answer();
+        };
+        assert.deepEqual(await save(applied), saved);
+        assert.deepEqual([applied.reads, applied.writes], [2, writes]);
+      }
+    });
+    check('is unknown when it can not be read again', async () => {
+      for (const answer of [
+        lost,
+        () => response({}, 401),
+        () => response({}, 403),
+        () => response({}, 500),
+        () => response({ id: 99 }),
+        () => response({ id: 42, key: 'A-1' }),
+      ]) {
+        const fake = fakeProvider(gh);
+        fake.before.read2 = answer;
+        assert.deepEqual(await save(fake), { ok: false, error: 'unknown' });
+        assert.deepEqual(fake.writes, writes);
+      }
+      const paused = fakeProvider(gh);
+      paused.before.read2 = () => response({}, 429, { 'retry-after': '9' });
+      assert.deepEqual(await save(paused), {
+        ok: false,
+        error: 'unknown',
+        pause: { wait: 9000 },
+      });
+    });
+    if (!(gh && field === 'status'))
+      check('shows what someone else saved right after', async () => {
+        const fake = fakeProvider(gh);
+        fake.before.read2 = () => {
+          fake.issue = { ...fake.issue, ...someoneElses };
+        };
+        assert.deepEqual(await save(fake), {
+          ok: true,
+          data: { current: theirs[field] },
+        });
+        assert.deepEqual(fake.writes, writes);
+      });
+    if (gh)
+      check('left out by GitHub without an error is denied', async () => {
+        const fake = fakeProvider(gh);
+        for (const i in writes)
+          fake.before['write' + (+i + 1)] = () => response({});
+        assert.deepEqual(await save(fake), { ok: false, error: 'denied' });
+        assert.deepEqual([fake.reads, fake.writes], [2, writes]);
+      });
+    else
+      check('that Jira accepted without changing is not saved', async () => {
+        const fake = fakeProvider(gh);
+        fake.before.write1 = () => new Response(null, { status: 204 });
+        assert.deepEqual(await save(fake), same);
+      });
+    check('needs the right issue', async () => {
+      for (const id of [99, '42x', null]) {
+        const fake = fakeProvider(gh);
+        fake.issue.id = id;
+        const denied = { ok: false, error: 'denied' };
+        assert.deepEqual(await save(fake), denied);
+        assert.deepEqual(await list(fake, field), denied);
+        assert.deepEqual([fake.writes, fake.urls.length], [[], 2]);
+      }
+      const other = gh
+        ? { html_url: 'https://github.com/owner/other/issues/1' }
+        : { key: 'B-1' };
+      const fake = fakeProvider(gh);
+      fake.before.read1 = () => response({ ...fake.read(), ...other });
+      assert.deepEqual(await save(fake), { ok: false, error: 'denied' });
+      assert.deepEqual(fake.writes, []);
+    });
+    check('is not saved over a value that makes no sense', async () => {
+      const wrong = gh
+        ? {
+            status: ['merged', null],
+            assignee: [null, [{ login: 'ada' }], [{ id: 11 }]],
+            label: [null, 'bug', [{ name: '' }], [{}]],
+          }
+        : {
+            status: [null, {}, { id: '1', name: 'To do' }],
+            priority: [7, { id: 1, name: 'P1' }],
+            assignee: [{}, { accountId: 'a\n' }],
+            label: ['bug', [1], ['x'.repeat(256)]],
+          };
+      for (const value of wrong[field]) {
+        const fake = fakeProvider(gh);
+        const name = { label: 'labels', status: gh ? 'state' : field }[field];
+        const place = name ?? (gh ? 'assignees' : field);
+        const answer = () => {
+          const issue = fake.read();
+          (gh ? issue : issue.fields)[place] = value;
+          return response(issue);
+        };
+        fake.before = { read1: answer, read2: answer };
+        const invalid = { ok: false, error: 'invalid' };
+        assert.deepEqual(await save(fake), invalid, JSON.stringify(value));
+        assert.deepEqual(await list(fake, field), invalid);
+        assert.deepEqual(fake.writes, []);
+      }
+    });
+    check('is refused before any request if it makes no sense', async () => {
+      const long = 'x'.repeat(256);
+      const many = Array.from({ length: 101 }, (_, i) => 'l' + i);
+      const wrong = {
+        status: [
+          { original: null },
+          { value: null },
+          { value: '' },
+          { value: ['3'] },
+          ...(gh
+            ? [{ value: 'merged' }, { original: 'Open' }]
+            : [
+                { value: long },
+                { transition: undefined },
+                { transition: 13 },
+                { transition: '13/../1' },
+              ]),
+        ],
+        priority: [{ original: 1 }, { value: null }, { value: long }],
+        assignee: [
+          { original: 11 },
+          { value: undefined },
+          { value: ['bo'] },
+          { value: 'b\no' },
+          { value: long },
+          ...(gh ? [{ login: undefined }, { login: 'a/b' }] : []),
+        ],
+        label: [
+          { original: null },
+          { value: 'docs' },
+          { value: ['docs', 'docs'] },
+          { value: [''] },
+          { value: [long] },
+          { value: many },
+          { original: many },
+          ...(gh
+            ? [
+                { original: ['.'], value: [] },
+                { original: ['..'], value: [] },
+              ]
+            : [{ value: ['two words'] }]),
+        ],
+      }[field];
+      for (const more of [
+        ...wrong,
+        { checkOnly: undefined },
+        { checkOnly: 'false' },
+        { id: 42 },
+        { id: '../1' },
+        { field: 'milestone' },
+        { field: 'constructor' },
+        { field: undefined },
+        { key: gh ? 'other/repo#1' : 'A-1/../B-1' },
+        { key: gh ? 'owner/other#1' : 'https://other.atlassian.net/A-1' },
+        ...(gh ? [{ field: 'priority', original: null, value: '1' }] : []),
+      ]) {
+        const fake = fakeProvider(gh);
+        assert.deepEqual(
+          await save(fake, more),
+          { ok: false, error: 'invalid' },
+          JSON.stringify(more),
+        );
+        assert.deepEqual(fake.urls, []);
+      }
+    });
+  }
+}
+
+const listOf = (gh, fake, field, more) =>
+  handle(
+    {
+      ...{ action: 'choices', account: gh ? account : jiraAccount },
+      ...{ key: gh ? 'owner/repo#1' : 'A-1', id: '42', field },
+      ...{ query: '', start: 0, ...more },
+    },
+    fake.transport,
+  );
+const saveOf = (gh, fake, more) =>
+  handle(
+    {
+      ...{ action: 'save', account: gh ? account : jiraAccount },
+      ...{ key: gh ? 'owner/repo#1' : 'A-1', id: '42', checkOnly: false },
+      ...more,
+    },
+    fake.transport,
+  );
+test('the choices of a field come with what the issue has now', async () => {
+  const label = (name) => ({ id: name, name });
+  const status = (id, name, done, more = {}) => ({ id, name, done, ...more });
+  const move = (id, name, needsFields = false) => ({
+    transition: { id, name: 'Move to ' + name, needsFields },
+  });
+  for (const [gh, field, choices, next] of [
+    [
+      true,
+      'status',
+      [status('open', 'Open', false), status('closed', 'Closed', true)],
+    ],
+    [
+      true,
+      'assignee',
+      [
+        { id: '11', name: 'ada' },
+        { id: '12', name: 'bo' },
+      ],
+    ],
+    [true, 'label', ['bug', 'ui', 'docs', 'a/b'].map(label)],
+    [
+      false,
+      'status',
+      [
+        status('2', 'Doing', false, move('12', 'Doing')),
+        status('3', 'Done', true, move('13', 'Done', true)),
+      ],
+    ],
+    [
+      false,
+      'priority',
+      [
+        { id: '1', name: 'P1' },
+        { id: '2', name: 'P2' },
+      ],
+    ],
+    [
+      false,
+      'assignee',
+      [
+        { id: 'ada', name: 'Ada' },
+        { id: 'bo', name: 'Bo' },
+      ],
+      100,
+    ],
+    [false, 'label', ['bug', 'ui', 'docs', 'a/b'].map(label)],
+  ]) {
+    const fake = fakeProvider(gh);
+    fake.requiredFields = { resolution: { required: true } };
+    const [, , , current] = saves[gh ? 'github' : 'jira'][field];
+    assert.deepEqual(await listOf(gh, fake, field), {
+      ok: true,
+      data: { current, choices, ...(next ? { next } : {}) },
+    });
+    assert.deepEqual(fake.writes, []);
+  }
+});
+test('long lists are searched and come in parts', async () => {
+  const github = fakeProvider(true);
+  github.repositoryLabels = Array.from({ length: 1001 }, (_, i) => 'L' + i);
+  const ids = ({ data }) => [
+    data.choices.length,
+    data.choices[0]?.id,
+    data.next,
+  ];
+  assert.deepEqual(ids(await listOf(true, github, 'label')), [
+    1000,
+    'L0',
+    1000,
+  ]);
+  assert.deepEqual(ids(await listOf(true, github, 'label', { start: 1000 })), [
+    1,
+    'L1000',
+    undefined,
+  ]);
+  assert.deepEqual(
+    ids(await listOf(true, github, 'label', { query: ' l100 ' })),
+    [2, 'L100', undefined],
+  );
+  assert.deepEqual(
+    ids(await listOf(true, github, 'assignee', { query: 'BO' })),
+    [1, '12', undefined],
+  );
+  const jira = fakeProvider(false);
+  jira.repositoryLabels = Array.from({ length: 7000 }, (_, i) => 'L' + i);
+  const pages = () =>
+    jira.urls.splice(0).filter((u) => u.includes('/label?')).length;
+  assert.deepEqual(ids(await listOf(false, jira, 'label')), [1000, 'L0', 1000]);
+  assert.equal(pages(), 1);
+  assert.deepEqual(
+    ids(await listOf(false, jira, 'label', { query: 'l2500' })),
+    [1, 'L2500', 3000],
+  );
+  assert.equal(pages(), 3);
+  assert.deepEqual(
+    ids(await listOf(false, jira, 'label', { query: 'l6999' })),
+    [0, undefined, 5000],
+  );
+  assert.equal(pages(), 5);
+  assert.deepEqual(
+    ids(await listOf(false, jira, 'label', { query: 'l6999', start: 5000 })),
+    [1, 'L6999', undefined],
+  );
+});
+test('lists that make no sense, are too long or fail are refused', async () => {
+  for (const [gh, field, part, answer, error] of [
+    [true, 'assignee', '/assignees', [{ login: 'ada' }], 'invalid'],
+    [true, 'assignee', '/assignees', {}, 'invalid'],
+    [true, 'label', '/labels', [{ name: 'a\n' }], 'invalid'],
+    [true, 'label', '/labels', {}, 'invalid'],
+    [false, 'status', '/transitions', {}, 'invalid'],
+    [
+      false,
+      'status',
+      '/transitions',
+      { transitions: [{ id: '1', name: 'Go' }] },
+      'invalid',
+    ],
+    [false, 'priority', '/editmeta', {}, 'invalid'],
+    [false, 'priority', '/editmeta', { fields: {} }, 'unavailable'],
+    [
+      false,
+      'priority',
+      '/editmeta',
+      {
+        fields: {
+          priority: {
+            allowedValues: Array.from({ length: 1001 }, (_, id) => ({
+              id,
+              name: 'P',
+            })),
+          },
+        },
+      },
+      'limited',
+    ],
+    [false, 'assignee', '/search', {}, 'invalid'],
+    [false, 'label', '/label', { startAt: 0, isLast: true }, 'invalid'],
+    [false, 'label', '/label', { startAt: 0, values: ['a'] }, 'invalid'],
+    [
+      false,
+      'label',
+      '/label',
+      { startAt: 5, isLast: true, values: [] },
+      'invalid',
+    ],
+    [
+      false,
+      'label',
+      '/label',
+      { startAt: 0, isLast: false, values: [] },
+      'invalid',
+    ],
+    [
+      false,
+      'label',
+      '/label',
+      { startAt: 0, isLast: true, values: [7] },
+      'invalid',
+    ],
+    [
+      false,
+      'label',
+      '/label',
+      { startAt: 0, isLast: true, values: Array(1001).fill('a') },
+      'invalid',
+    ],
+  ]) {
+    const fake = fakeProvider(gh);
+    fake.before.list = (url) =>
+      new URL(url).pathname.endsWith(part) ? response(answer) : undefined;
+    assert.deepEqual(
+      await listOf(gh, fake, field),
+      { ok: false, error },
+      field + JSON.stringify(answer).slice(0, 80),
+    );
+    for (const [status, reason] of [
+      [401, 'expired'],
+      [403, 'denied'],
+      [500, 'offline'],
+    ]) {
+      fake.before.list = () => response({ secret: 1 }, status);
+      assert.deepEqual(await listOf(gh, fake, field), {
+        ok: false,
+        error: reason,
+      });
+    }
+  }
+  for (const [gh, field, more] of [
+    [true, 'label', { query: 7 }],
+    [true, 'label', { query: 'a\n' }],
+    [true, 'label', { query: 'x'.repeat(256) }],
+    [true, 'label', { start: -1 }],
+    [true, 'label', { start: 0.5 }],
+    [true, 'status', { query: 'open' }],
+    [false, 'priority', { start: 100 }],
+    [true, 'priority', {}],
+    [true, 'label', { id: '0' }],
+    [true, 'label', { key: 'other/repo#1' }],
+  ]) {
+    const fake = fakeProvider(gh);
+    assert.deepEqual(await listOf(gh, fake, field, more), {
+      ok: false,
+      error: 'invalid',
+    });
+    assert.deepEqual(fake.urls, []);
+  }
+});
+test('a field that Jira hides for this issue is unavailable', async () => {
+  for (const [field, [change]] of Object.entries(saves.jira)) {
+    const fake = fakeProvider(false);
+    fake.hidden = [field === 'label' ? 'labels' : field];
+    const unavailable = { ok: false, error: 'unavailable' };
+    assert.deepEqual(await listOf(false, fake, field), unavailable);
+    assert.deepEqual(
+      await saveOf(false, fake, { field, ...change }),
+      unavailable,
+    );
+    assert.deepEqual(fake.writes, []);
+  }
+});
+test('a value that the provider does not offer is never sent', async () => {
+  const label = { field: 'label', original: ['bug', 'ui'] };
+  for (const [gh, change, error] of [
+    [true, { ...label, value: ['bug', 'unheard-of'] }, 'unavailable'],
+    [true, { ...label, value: ['bug', 'ui', 'Docs'] }, 'unavailable'],
+    [false, { field: 'assignee', original: 'ada', value: 'cy' }, 'unavailable'],
+    [
+      false,
+      { field: 'status', original: '1', value: '3', transition: '19' },
+      'unavailable',
+    ],
+    [
+      false,
+      { field: 'status', original: '1', value: '3', transition: '12' },
+      'unavailable',
+    ],
+    [
+      false,
+      { field: 'status', original: '1', value: '3', transition: '13' },
+      'needs-fields',
+    ],
+  ]) {
+    const fake = fakeProvider(gh);
+    fake.requiredFields = { resolution: { required: true } };
+    assert.deepEqual(await saveOf(gh, fake, change), { ok: false, error });
+    assert.deepEqual(fake.writes, []);
+    // The list can fail as well. Nothing was written then either.
+    fake.before.list = () => response({}, 500);
+    assert.deepEqual(await saveOf(gh, fake, change), {
+      ok: false,
+      error: 'offline',
+    });
+    assert.deepEqual(fake.writes, []);
+  }
+});
+test('an issue can lose or get its first assignee and priority', async () => {
+  for (const [gh, field, from, change, now] of [
+    [true, 'assignee', ['11'], { original: '11', value: null }, []],
+    [
+      true,
+      'assignee',
+      [],
+      { original: null, value: '11', login: 'ada' },
+      [{ id: '11', name: 'ada' }],
+    ],
+    [false, 'assignee', ['ada'], { original: 'ada', value: null }, []],
+    [
+      false,
+      'assignee',
+      [],
+      { original: null, value: 'ada' },
+      [{ id: 'ada', name: 'Ada' }],
+    ],
+    [
+      false,
+      'priority',
+      null,
+      { original: null, value: '2' },
+      { id: '2', name: 'P2' },
+    ],
+  ]) {
+    const fake = fakeProvider(gh);
+    fake.issue[field] = from;
+    assert.deepEqual(await saveOf(gh, fake, { field, ...change }), {
+      ok: true,
+      data: { current: now },
+    });
+    assert.equal(fake.writes.length, 1);
+  }
+});
+test('several GitHub assignees are reported and left alone', async () => {
+  const both = [
+    { id: '11', name: 'ada' },
+    { id: '12', name: 'bo' },
+  ];
+  for (const change of [
+    { original: '11', value: '12', login: 'bo' },
+    { original: '11', value: null },
+    { original: null, value: '11', login: 'ada' },
+  ]) {
+    const fake = fakeProvider(true);
+    fake.issue.assignee = ['11', '12'];
+    assert.deepEqual(
+      await saveOf(true, fake, { field: 'assignee', ...change }),
+      {
+        ok: true,
+        data: { current: both },
+      },
+    );
+    assert.deepEqual(fake.writes, []);
+    assert.deepEqual((await listOf(true, fake, 'assignee')).data.current, both);
+  }
+});
+test('a GitHub login that now belongs to someone else is not taken for the person', async () => {
+  const fake = fakeProvider(true);
+  const change = {
+    field: 'assignee',
+    original: null,
+    value: '99',
+    login: 'bo',
+  };
+  fake.issue.assignee = [];
+  assert.deepEqual(await saveOf(true, fake, change), {
+    ok: true,
+    data: { current: [{ id: '12', name: 'bo' }] },
+  });
+});
+test('half-saved GitHub labels show what the issue has', async () => {
+  const change = {
+    field: 'label',
+    original: ['bug', 'ui'],
+    value: ['docs'],
+  };
+  const steps = [
+    ['POST', '/labels', { labels: ['docs'] }],
+    ['DELETE', '/labels/bug'],
+    ['DELETE', '/labels/ui'],
+  ];
+  for (const answer of [
+    lost,
+    () => response({}, 403),
+    () => response({}, 404),
+    () => response({}, 422),
+    () => response({}, 500),
+  ])
+    for (const [step, left] of [
+      ['write2', ['bug', 'ui', 'docs']],
+      ['write3', ['ui', 'docs']],
+    ]) {
+      const fake = fakeProvider(true);
+      fake.before[step] = answer;
+      assert.deepEqual(await saveOf(true, fake, change), {
+        ok: true,
+        data: { current: left },
+      });
+      assert.deepEqual(fake.writes, steps.slice(0, step === 'write2' ? 2 : 3));
+      assert.equal(fake.reads, 2);
+    }
+  // A pause also stops the read that would tell.
+  const fake = fakeProvider(true);
+  fake.before.write2 = () => response({}, 429);
+  assert.deepEqual(await saveOf(true, fake, change), {
+    ok: false,
+    error: 'unknown',
+    pause: { wait: null },
+  });
+});
+test('labels that other people change right then survive', async () => {
+  for (const gh of [true, false]) {
+    const fake = fakeProvider(gh);
+    fake.before.write1 = (apply) => {
+      fake.issue.label.push('theirs');
+      apply();
+      return response({});
+    };
+    const change = {
+      field: 'label',
+      original: ['bug', 'ui'],
+      value: ['bug', 'docs'],
+    };
+    const { data } = await saveOf(gh, fake, change);
+    assert.deepEqual(data.current.toSorted(), ['bug', 'docs', 'theirs']);
+    // They don't hide that GitHub left a change out either.
+    const ignored = fakeProvider(gh);
+    ignored.before.write1 = () => {
+      ignored.issue.label.push('theirs');
+      return response({});
+    };
+    const added = { ...change, value: ['bug', 'ui', 'docs'] };
+    assert.deepEqual(
+      await saveOf(gh, ignored, added),
+      gh
+        ? { ok: false, error: 'denied' }
+        : { ok: true, data: { current: ['bug', 'ui', 'theirs'] } },
+    );
+  }
+  // Someone else took the same label away first.
+  const change = { field: 'label', original: ['bug', 'ui'], value: ['bug'] };
+  const fake = fakeProvider(true);
+  fake.before.write1 = (apply) => {
+    apply();
+    return response({}, 404);
+  };
+  assert.deepEqual((await saveOf(true, fake, change)).data.current, ['bug']);
+  const hidden = fakeProvider(true);
+  hidden.before.write1 = () => response({}, 404);
+  assert.deepEqual(await saveOf(true, hidden, change), {
+    ok: false,
+    error: 'denied',
+  });
+});
+test('labels are not saved halfway because of the request limit', async () => {
+  const fake = fakeProvider(true);
+  const original = Array.from({ length: 100 }, (_, i) => 'l' + i);
+  fake.issue.label = [...original];
+  fake.repositoryLabels = Array.from({ length: 2500 }, (_, i) => 'l' + i);
+  const change = { field: 'label', original, value: ['l200'] };
+  assert.deepEqual(await saveOf(true, fake, change), {
+    ok: false,
+    error: 'limited',
+  });
+  assert.deepEqual(fake.writes, []);
+  fake.repositoryLabels.length = 2300;
+  assert.deepEqual((await saveOf(true, fake, change)).data.current, ['l200']);
+  assert.equal(fake.writes.length, 101);
+});
+test('a scoped Jira token saves through its own address', async () => {
+  const cloudId = '01234567-89ab-cdef-0123-456789abcdef';
+  const fake = fakeProvider(false);
+  const urls = [];
+  const [change] = saves.jira.priority;
+  const result = await handle(
+    {
+      ...{ action: 'save', account: { ...jiraAccount, scoped: true } },
+      ...{ key: 'A-1', id: '42', field: 'priority', checkOnly: false },
+      ...change,
+    },
+    async (url, init) => {
+      if (url.endsWith('/_edge/tenant_info')) return response({ cloudId });
+      urls.push(url);
+      return fake.transport(
+        url.replace('api.atlassian.com/ex/jira/' + cloudId, jiraAccount.site),
+        init,
+      );
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(urls.length, 3);
+  assert.ok(
+    urls.every((url) =>
+      url.startsWith(
+        `https://api.atlassian.com/ex/jira/${cloudId}/rest/api/3/issue/A-1`,
+      ),
+    ),
+  );
+});
+
 test('reads an Electron workspace of any size only when started for that', () => {
   const empty = {
     tabs: [],

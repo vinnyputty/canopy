@@ -1,6 +1,6 @@
 use super::*;
 
-fn github(id: &str, owner: &str, temporary: bool) -> Account {
+pub(super) fn github(id: &str, owner: &str, temporary: bool) -> Account {
     Account {
         credentials: Credentials {
             provider: "github".into(),
@@ -15,7 +15,7 @@ fn github(id: &str, owner: &str, temporary: bool) -> Account {
     }
 }
 
-fn jira(id: &str, site: &str) -> Account {
+pub(super) fn jira(id: &str, site: &str) -> Account {
     Account {
         credentials: Credentials {
             provider: "jira".into(),
@@ -202,7 +202,7 @@ fn credentials_validate_tokens_repositories_and_jira_site() {
     assert!(c.validate().is_err());
 }
 
-fn title_issue() -> crate::model::Issue {
+pub(super) fn title_issue() -> crate::model::Issue {
     let mut issue = crate::model::ALL[0].clone();
     issue.key = "owner/repository#1".into();
     issue.identity.native_id = "42".into();
