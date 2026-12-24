@@ -277,13 +277,20 @@ export async function runTask(
     }
   }
 
-  function writes() {
+  function writes(current) {
     const { value, added, removed } = task;
     if (github) {
       if (field === 'status') return [['PATCH', '', { state: value }]];
       if (field === 'assignee')
         return [
-          ['PATCH', '', { assignees: value === null ? [] : [task.login] }],
+          ...(value === null
+            ? []
+            : [['POST', '/assignees', { assignees: [task.login] }]]),
+          ...current.map(({ name }) => [
+            'DELETE',
+            '/assignees',
+            { assignees: [name] },
+          ]),
         ];
       return [
         ...(added.length ? [['POST', '/labels', { labels: added }]] : []),
@@ -327,18 +334,24 @@ export async function runTask(
     const ids = idsOf(current);
     if (task.checkOnly || isSaved(ids) || !isSame(ids, before)) return current;
     await assertOffered();
-    const steps = writes();
+    const steps = writes(current);
     if (!hasRoomFor(steps.length + 1)) fail('limited');
 
     let accepted = 0;
     let isDenied = false;
     try {
       for (const [method, path, body] of steps) {
-        await fetch(url + path, {
+        const answer = await fetch(url + path, {
           method,
           headers: { ...headers, 'Content-Type': 'application/json' },
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
+        // GitHub can leave the new person out. The issue then keeps the one it has.
+        if (path === '/assignees' && method === 'POST') {
+          const people = (await answer.json()).assignees.map(githubPerson);
+          isDenied = !people.some(({ id }) => id === task.value);
+          if (isDenied) break;
+        }
         accepted++;
       }
     } catch ({ status }) {

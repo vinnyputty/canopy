@@ -4,7 +4,7 @@ A focused Electron desktop workspace for Jira and GitHub issue trees, with one r
 
 Canopy targets macOS, Windows, and Linux. Its provider boundary keeps the tree UI independent of Jira and GitHub REST payloads.
 
-On Apple Silicon Macs and x86-64 Linux, you can [build and evaluate Canopy Pilot](native/evaluation.md) alongside Electron. The pilot keeps its own GitHub and Jira accounts and workspaces. Linux stays read-only. On macOS, enabling edits lets you change live titles and summaries. The macOS [offline sample](native/README.md#run-from-the-repository-root) uses bundled issues.
+On Apple Silicon Macs and x86-64 Linux, you can [build and evaluate Canopy Pilot](native/evaluation.md) alongside Electron. The pilot keeps its own GitHub and Jira accounts and workspaces. Once you turn on editing, you can change titles, summaries, status, priority, assignee and labels of real issues. The macOS [offline sample](native/README.md#run-from-the-repository-root) uses bundled issues.
 
 ## Run
 

@@ -42,6 +42,14 @@ pub enum Provider {
     Github,
     Jira,
 }
+impl Provider {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Jira => "Jira",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Connection {
     pub provider: Provider,
@@ -650,8 +658,7 @@ impl Page {
         Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
 
-    #[cfg(all(test, feature = "pilot"))]
-    pub(crate) fn shares_data(&self, other: &Self) -> bool {
+    pub fn shares_data(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
 
@@ -717,6 +724,29 @@ impl Page {
             }
         }
         self.reconcile();
+    }
+
+    /// The same tree with one issue changed, wherever it appears. `None` if it isn't here.
+    pub fn with_issue(
+        &self,
+        identity: &Identity,
+        change: impl Fn(&mut Issue),
+    ) -> Option<Self> {
+        let known = |issue: &Issue| issue.identity == *identity;
+        let mut issues = self.data.issues.values().chain(self.data.previews.values());
+        if !issues.any(known) {
+            return None;
+        }
+        let mut page = self.clone();
+        let data = Arc::make_mut(&mut page.data);
+        if let Some(preview) = data.previews.get_mut(identity) {
+            change(preview);
+        }
+        for issue in data.issues.values_mut().filter(|issue| known(issue)) {
+            change(issue);
+            data.search_text.insert(issue.id, issue.search_text());
+        }
+        Some(page)
     }
 
     pub fn roots(&self) -> &[Id] {

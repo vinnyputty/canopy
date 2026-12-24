@@ -13,7 +13,7 @@ pub(crate) enum Area {
     Help,
     /// The question before a trial starts.
     Trial,
-    /// The card that changes a title or summary, and the questions around it.
+    /// The cards that change an issue, and the questions around it.
     #[cfg_attr(not(test), allow(dead_code))]
     Edit,
     #[cfg_attr(not(feature = "pilot"), allow(dead_code))]
@@ -124,6 +124,13 @@ commands! {
     Follow(Issue, [Tree], ["o"], "Follow", "Follow the selected issue’s link");
     SameStatus(Issue, [Tree], ["s"], "Filter by status", "Filter by the selected issue’s status, or clear that filter");
     Edit(Issue, [Tree], ["e"], "Edit", "Edit a title or summary, or ask to turn editing on");
+    ChangeStatus(Issue, [], [], "Change status…");
+    ChangePriority(Issue, [], [], "Change priority…");
+    ChangeAssignee(Issue, [], [], "Change assignee…");
+    AssignToMe(Issue, [], [], "Assign to me");
+    ChangeLabels(Issue, [], [], "Change labels…");
+    CloseIssue(Issue, [], [], "Close issue");
+    ReopenIssue(Issue, [], [], "Reopen issue");
     ShowTask(Issue, [NextTasks], ["enter"], "Show in Outline", "Show the selected task in Outline");
 
     SwitchTab(Tabs, [Tree], ["secondary-1", "secondary-2", "secondary-3", "secondary-4", "secondary-5", "secondary-6", "secondary-7", "secondary-8", "secondary-9"], "Switch to a tab by its number");

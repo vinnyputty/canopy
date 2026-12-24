@@ -2,10 +2,11 @@
 
 use super::{Account, DENIED, UNAVAILABLE, note, reader, request};
 use crate::{
+    fields::{Change, Choice, Choices, Current, FieldProblem, Priority, Status, Transition},
     live::Check,
-    model::{Facet, Issue, Person, Provider},
+    model::{Facet, Issue, Provider},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::SystemTime};
 
@@ -15,102 +16,6 @@ const MAX_LABELS: usize = 100;
 pub(crate) type ListChoices = fn(&Account, &Issue, Facet, &str, u32) -> Check<Choices>;
 /// Sends a change to the provider, or only checks whether one arrived.
 pub(crate) type SaveField = fn(&Account, &Issue, &Change, bool) -> Result<Current, FieldProblem>;
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Status {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) done: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Priority {
-    pub(crate) id: String,
-    pub(crate) name: String,
-}
-
-/// What the provider says the issue has now.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Current {
-    Status(Status),
-    Priority(Option<Priority>),
-    /// Jira has one at most.
-    Assignees(Vec<Person>),
-    Labels(Vec<String>),
-}
-
-/// The step in a Jira workflow that leads to a status.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Transition {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    /// Jira asks for more than Canopy can fill in, so this one can't be saved.
-    pub(crate) needs_fields: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Choice {
-    /// A label is its own ID. Two Jira transitions can lead to the same status.
-    pub(crate) id: String,
-    pub(crate) name: String,
-    /// Known for every status and nothing else.
-    pub(crate) done: Option<bool>,
-    pub(crate) transition: Option<Transition>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Choices {
-    pub(crate) current: Current,
-    pub(crate) choices: Vec<Choice>,
-    /// Where to go on reading if there may be more.
-    pub(crate) next: Option<u32>,
-}
-
-/// What the person saw, and what they want instead.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Change {
-    Status {
-        original: String,
-        value: String,
-        /// Jira needs it and GitHub has none.
-        transition: Option<String>,
-    },
-    Priority {
-        original: Option<String>,
-        value: String,
-    },
-    /// The name of a GitHub person is their login, which is how GitHub takes a new assignee.
-    Assignee {
-        original: Option<String>,
-        value: Option<Person>,
-    },
-    Labels {
-        original: Vec<String>,
-        value: Vec<String>,
-    },
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum FieldProblem {
-    Invalid,
-    Denied,
-    /// The issue has something else now, perhaps only some of the new labels.
-    Conflict(Current),
-    /// Only GitHub allows that. Saving one would drop the others.
-    SeveralAssignees(Vec<Person>),
-    /// The provider doesn't offer this value, or not for this issue.
-    Unavailable,
-    NeedsFields,
-    /// The provider said no for a reason of its own, such as a rule in a Jira workflow.
-    Refused,
-    /// The issue is as it was. The same change may be sent again.
-    Retry,
-    Unknown,
-}
 
 fn is_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.contains(char::is_control) && value.chars().count() <= 255
@@ -193,23 +98,7 @@ impl Choices {
     }
 }
 
-/// How the value an issue has compares with a change.
-enum Outcome {
-    Saved,
-    Original,
-    Other,
-}
-
 impl Change {
-    pub(crate) fn field(&self) -> Facet {
-        match self {
-            Self::Status { .. } => Facet::Status,
-            Self::Priority { .. } => Facet::Priority,
-            Self::Assignee { .. } => Facet::Assignee,
-            Self::Labels { .. } => Facet::Label,
-        }
-    }
-
     fn makes_sense(&self, provider: Provider) -> bool {
         match self {
             Self::Status {
@@ -237,44 +126,6 @@ impl Change {
                         .is_none_or(|p| is_text(&p.id) && is_text(&p.name))
             }
             Self::Labels { original, value } => are_labels(original) && are_labels(value),
-        }
-    }
-
-    fn outcome(&self, current: &Current) -> Outcome {
-        let (saved, original) = match (self, current) {
-            (
-                Self::Status {
-                    original, value, ..
-                },
-                Current::Status(now),
-            ) => (now.id == *value, now.id == *original),
-            (Self::Priority { original, value }, Current::Priority(now)) => {
-                let now = now.as_ref().map(|p| &p.id);
-                (now == Some(value), now == original.as_ref())
-            }
-            (Self::Assignee { original, value }, Current::Assignees(now)) if now.len() <= 1 => {
-                let now = now.first().map(|p| &p.id);
-                (
-                    now == value.as_ref().map(|p| &p.id),
-                    now == original.as_ref(),
-                )
-            }
-            // Labels that other people add or remove don't matter to whether these ones arrived.
-            (Self::Labels { original, value }, Current::Labels(now)) => (
-                value
-                    .iter()
-                    .all(|l| original.contains(l) || now.contains(l))
-                    && original
-                        .iter()
-                        .all(|l| value.contains(l) || !now.contains(l)),
-                now.len() == original.len() && now.iter().all(|l| original.contains(l)),
-            ),
-            _ => (false, false),
-        };
-        match (saved, original) {
-            (true, _) => Outcome::Saved,
-            (_, true) => Outcome::Original,
-            _ => Outcome::Other,
         }
     }
 
@@ -428,14 +279,7 @@ impl Account {
             .and_then(|data| data.get_mut("current"))
             .and_then(|current| Current::parse(provider, change.field(), current))
             .ok_or(FieldProblem::Unknown)?;
-        match (change.outcome(&current), current) {
-            (Outcome::Saved, current) => Ok(current),
-            (Outcome::Original, _) => Err(FieldProblem::Retry),
-            (Outcome::Other, Current::Assignees(people)) if people.len() > 1 => {
-                Err(FieldProblem::SeveralAssignees(people))
-            }
-            (Outcome::Other, current) => Err(FieldProblem::Conflict(current)),
-        }
+        change.confirm(current)
     }
 }
 

@@ -1,7 +1,7 @@
 //! A window over synthetic accounts and trees, for tests.
 
 use super::{
-    Account, Accounts, Book, Credentials, Event, Placement, Provider, Services, Session,
+    Account, Accounts, Book, Credentials, Edits, Event, Placement, Provider, Services, Session,
     workspace::{Store, Workspace},
 };
 use crate::{
@@ -9,16 +9,18 @@ use crate::{
         edit::Problem,
         position::{Goal, Position},
     },
+    fields::{Change, Choices, Current, FieldProblem},
     handoff,
     instance::Request,
     live::Check,
-    model::Page,
+    model::{Facet, Issue, Page},
     palette,
     profile::{Profile, tests::Home},
     settings::{self, Kept},
 };
 use gpui_kit::{
-    AppContext, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window, WindowAppearance, base::Root, px, size,
+    AppContext, Context, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    WeakEntity, Window, WindowAppearance, base::Root, px, size,
 };
 use serde_json::{Value, json};
 use std::{
@@ -30,12 +32,25 @@ use std::{
 
 pub type Answer = Box<dyn Fn(&Account, &str, &mut Vec<serde_json::Value>) -> Check<()>>;
 
+pub type List = Box<dyn Fn(&Issue, Facet, &str, u32) -> Check<Choices>>;
+pub type Saved = Box<dyn Fn(&Change) -> Result<Current, FieldProblem>>;
+
 thread_local! {
     pub static OPENED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
     pub static WRITTEN: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
     pub static ONLINE: Cell<bool> = const { Cell::new(true) };
     /// Changes what the provider answers when a root is read, or refuses to.
     pub static ANSWER: RefCell<Answer> = RefCell::new(Box::new(|_, _, _| Ok(())));
+    /// What was asked of the lists of choices: the field, the search and where to start.
+    pub static ASKED: RefCell<Vec<(Facet, String, u32)>> = const { RefCell::new(vec![]) };
+    /// The changes to fields that were sent, and whether each was only a check.
+    pub static SENT: RefCell<Vec<(Change, bool)>> = const { RefCell::new(vec![]) };
+    /// What the provider offers for a field.
+    pub static LIST: RefCell<List> =
+        RefCell::new(Box::new(|_, field, _, _| panic!("unexpected list for {field:?}")));
+    /// How saving a field goes.
+    pub static SAVED: RefCell<Saved> =
+        RefCell::new(Box::new(|change| panic!("unexpected {change:?}")));
     static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
     static CLOCK: Cell<SystemTime> = const { Cell::new(SystemTime::UNIX_EPOCH) };
     /// The reader of Canopy Electron's workspaces, for files that already say what it answers.
@@ -130,9 +145,19 @@ pub fn services() -> Services {
         connect,
         online: || ONLINE.get(),
         now,
-        edit: |_, _, _, title, _| {
-            WRITTEN.with_borrow_mut(|written| written.push(title.into()));
-            REPLY.with_borrow(|reply| reply())
+        edits: Edits {
+            title: |_, _, _, title, _| {
+                WRITTEN.with_borrow_mut(|written| written.push(title.into()));
+                REPLY.with_borrow(|reply| reply())
+            },
+            list: |_, issue, field, query, start| {
+                ASKED.with_borrow_mut(|asked| asked.push((field, query.into(), start)));
+                LIST.with_borrow(|list| list(issue, field, query, start))
+            },
+            field: |_, _, change, check_only| {
+                SENT.with_borrow_mut(|sent| sent.push((change.clone(), check_only)));
+                SAVED.with_borrow(|saved| saved(change))
+            },
         },
         workspace: |message| WORKSPACE.with_borrow(|read| read(message)),
     }
@@ -198,7 +223,7 @@ pub fn arrange(
         }
         assert!(desk.show("TEAM-20", &Goal::Issue(key.into()), None, w, cx));
         if ["draft", "save", "slow save"].contains(&state) {
-            desk.allow_live_edits(account("alpha"), s.services.edit);
+            desk.allow_live_edits(account("alpha"), s.services.edits);
             desk.type_title("Half typed", w, cx);
         }
         if state.ends_with("save") {
@@ -316,7 +341,7 @@ impl App {
     }
     pub fn allow_edits(&mut self) {
         self.desk(|desk, _, _| {
-            desk.allow_live_edits(account("alpha"), services().edit);
+            desk.allow_live_edits(account("alpha"), services().edits);
         });
     }
     pub fn update<R>(
@@ -408,6 +433,17 @@ impl App {
     }
     pub fn placement(&mut self) -> Placement {
         self.update(|s, _, _| s.placement.clone().unwrap())
+    }
+    pub fn close_tree(&mut self) -> WeakEntity<crate::desk::Desk> {
+        self.update(|s, _, cx| {
+            cx.notify();
+            s.tree.take().unwrap().downgrade()
+        })
+    }
+    /// One of alpha's trees as this computer would show it offline.
+    pub fn tree_on_disk(&mut self, root: &str) -> Page {
+        let trees = self.update(|s, _, _| s.trees.clone());
+        trees.get(&account("alpha"), root).unwrap().0
     }
     pub fn saved(&self) -> String {
         std::fs::read_to_string(self.profile.workspaces()).unwrap()

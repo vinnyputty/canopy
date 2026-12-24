@@ -707,7 +707,7 @@ test('title scope and input refusals perform no transport', async () => {
 /** A made-up provider with one issue. `answers` replaces what it says to one request. */
 function fakeProvider(gh) {
   const jiraStatuses = { 1: 'To do', 2: 'Doing', 3: 'Done' };
-  const names = { ada: 'Ada', bo: 'Bo', 11: 'ada', 12: 'bo' };
+  const names = { ada: 'Ada', bo: 'Bo', 11: 'ada', 12: 'bo', 13: 'cy' };
   const fake = {
     issue: {
       id: '42',
@@ -759,12 +759,13 @@ function fakeProvider(gh) {
   fake.read = read;
   const write = (method, path, body) => {
     const { issue } = fake;
-    if (gh && method === 'PATCH') {
-      if (body.state) issue.status = body.state;
-      if (body.assignees)
-        issue.assignee = body.assignees.map((login) =>
-          login === 'ada' ? '11' : '12',
-        );
+    if (gh && method === 'PATCH') issue.status = body.state;
+    else if (gh && path === '/assignees') {
+      const ids = body.assignees.map((login) =>
+        login === 'ada' ? '11' : '12',
+      );
+      issue.assignee = issue.assignee.filter((id) => !ids.includes(id));
+      if (method === 'POST') issue.assignee.push(...ids);
     } else if (gh && method === 'POST') issue.label.push(...body.labels);
     else if (gh)
       issue.label = issue.label.filter(
@@ -846,7 +847,7 @@ function fakeProvider(gh) {
     const answer = fake.before['write' + fake.writes.length]?.(apply);
     if (answer) return answer;
     apply();
-    return gh ? response({}) : new Response(null, { status: 204 });
+    return gh ? response(read()) : new Response(null, { status: 204 });
   };
   return fake;
 }
@@ -873,7 +874,10 @@ const saves = {
     ],
     assignee: [
       { original: '11', value: '12', login: 'bo' },
-      [['PATCH', '', { assignees: ['bo'] }]],
+      [
+        ['POST', '/assignees', { assignees: ['bo'] }],
+        ['DELETE', '/assignees', { assignees: ['ada'] }],
+      ],
       [{ id: '12', name: 'bo' }],
       [{ id: '11', name: 'ada' }],
     ],
@@ -1074,9 +1078,12 @@ for (const provider of ['github', 'jira']) {
       check('left out by GitHub without an error is denied', async () => {
         const fake = fakeProvider(gh);
         for (const i in writes)
-          fake.before['write' + (+i + 1)] = () => response({});
+          fake.before['write' + (+i + 1)] = () => response(fake.read());
         assert.deepEqual(await save(fake), { ok: false, error: 'denied' });
-        assert.deepEqual([fake.reads, fake.writes], [2, writes]);
+        assert.deepEqual(
+          [fake.reads, fake.writes],
+          [2, field === 'assignee' ? writes.slice(0, 1) : writes],
+        );
       });
     else
       check('that Jira accepted without changing is not saved', async () => {
@@ -1544,6 +1551,84 @@ test('a GitHub login that now belongs to someone else is not taken for the perso
     ok: true,
     data: { current: [{ id: '12', name: 'bo' }] },
   });
+});
+test('someone who is assigned to a GitHub issue in between stays', async () => {
+  const change = {
+    field: 'assignee',
+    original: '11',
+    value: '12',
+    login: 'bo',
+  };
+  for (const [step, value] of [
+    ['write1', '12'],
+    ['write2', '12'],
+    ['write1', null],
+  ]) {
+    const fake = fakeProvider(true);
+    fake.before[step] = () => void fake.issue.assignee.push('13');
+    const { data } = await saveOf(true, fake, { ...change, value });
+    assert.deepEqual(
+      data.current.map(({ id }) => id).sort(),
+      ['12', '13'].slice(value ? 0 : 1),
+    );
+  }
+});
+test('a half-saved GitHub assignee shows who the issue has', async () => {
+  const change = {
+    field: 'assignee',
+    original: '11',
+    value: '12',
+    login: 'bo',
+  };
+  const both = [
+    { id: '11', name: 'ada' },
+    { id: '12', name: 'bo' },
+  ];
+  for (const answer of [
+    lost,
+    () => response({}, 403),
+    () => response({}, 404),
+    () => response({}, 422),
+    () => response({}, 500),
+    // GitHub accepts it and leaves it out.
+    () => response({}),
+  ]) {
+    const fake = fakeProvider(true);
+    fake.before.write2 = answer;
+    assert.deepEqual(await saveOf(true, fake, change), {
+      ok: true,
+      data: { current: both },
+    });
+    assert.deepEqual([fake.reads, fake.writes.length], [2, 2]);
+  }
+});
+test('a GitHub assignee who can not be removed is denied', async () => {
+  const fake = fakeProvider(true);
+  fake.before.write1 = () => response(fake.read());
+  const change = { field: 'assignee', original: '11', value: null };
+  assert.deepEqual(await saveOf(true, fake, change), {
+    ok: false,
+    error: 'denied',
+  });
+});
+test('a GitHub assignee stays when the new one is left out', async () => {
+  const change = {
+    field: 'assignee',
+    original: '11',
+    value: '12',
+    login: 'bo',
+  };
+  for (const [answer, expected] of [
+    [(fake) => fake.read(), { ok: false, error: 'denied' }],
+    [() => ({}), { ok: true, data: { current: [{ id: '11', name: 'ada' }] } }],
+  ]) {
+    const fake = fakeProvider(true);
+    fake.before.write1 = () => response(answer(fake));
+    assert.deepEqual(await saveOf(true, fake, change), expected);
+    assert.deepEqual(fake.writes, [
+      ['POST', '/assignees', { assignees: ['bo'] }],
+    ]);
+  }
 });
 test('half-saved GitHub labels show what the issue has', async () => {
   const change = {

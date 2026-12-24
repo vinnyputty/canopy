@@ -11,9 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 
-// Nothing on screen asks for these yet.
-#[expect(dead_code)]
-pub(crate) mod fields;
+mod fields;
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
@@ -48,6 +46,22 @@ pub struct Account {
 /// Sends a new title to the provider, or only checks whether one arrived.
 pub(crate) type EditTitle =
     fn(&Account, &crate::model::Issue, &str, &str, bool) -> Result<(), Problem>;
+
+/// How a tree sends what a person changes in an issue.
+#[derive(Clone, Copy)]
+pub(crate) struct Edits {
+    pub(crate) title: EditTitle,
+    pub(crate) list: fields::ListChoices,
+    pub(crate) field: fields::SaveField,
+}
+
+impl Edits {
+    pub(crate) const LIVE: Self = Self {
+        title: Account::edit_title,
+        list: Account::list_choices,
+        field: Account::save_field,
+    };
+}
 
 impl Credentials {
     pub fn scope(&self) -> &str {

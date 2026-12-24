@@ -92,7 +92,7 @@ Back in the account list, press ↑ or ↓ to move between accounts, then Enter 
 
 **Reconnect** checks that the new token belongs to the same provider identity and owner or site before replacing the old token. Use it when access expires. **Disconnect** asks for confirmation and removes that pilot connection, its tabs, its saved views, its pinned and recent roots, and the [issue trees saved on this computer](#issue-trees-saved-on-this-computer). Revoke tokens separately at the provider. Closing the window ends session connections. The [trees saved on this computer](#issue-trees-saved-on-this-computer) stay. A Bazel launch then exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
-On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot excludes credentials from diagnostics, portable backups and [saved issue trees](#issue-trees-saved-on-this-computer). It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts. Linux keeps live issues read-only.
+On macOS the pilot keeps saved identities, repository selections, Jira connection details and tokens together in one macOS Keychain item under `canopy-pilot-account-store-v1.invalid`. An empty lock file in `~/Library/Application Support/Canopy Native/` coordinates changes. If an earlier pilot left a `Canopy Pilot` folder, the app also uses the lock file there, because both versions share that Keychain item. The pilot excludes credentials from diagnostics, portable backups and [saved issue trees](#issue-trees-saved-on-this-computer). It leaves Electron credentials alone. Browser OAuth stays in Electron. Linux uses one item in the default Secret Service collection under `dev.local.canopy-pilot`. If the collection is locked, unlock it and reload accounts.
 
 The [live account check](acceptance.md#live-account-persistence) verified sign-in, Keychain persistence across an ad hoc upgrade, switching and removal on macOS. Release-signed upgrades still need testing. Run `bazel test //:account_reader_test //:jira_read_test` for the simulated provider checks.
 
@@ -181,7 +181,7 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 - Other open tabs update after a minute, then less and less often, down to once an hour. The same applies to every tab while another app is in front.
 - Choose **Refresh** at any time. If the tree is already updating, Refresh uses that update and doesn't start another.
 - An update keeps your selection, folds, search, scroll position, focus, open details and history. If the selected issue is gone from the tree, or your search, filters, **Hide done** or a folded parent now hides it, a message says so. Editing is off until you choose another issue. If the first one comes back before that, the pilot selects it again.
-- Updates wait while you edit a title or summary or while a save is running.
+- Updates wait while you edit an issue, while a list of choices is open and while a save is running.
 
 | What you see                                                                                                 | What it means                                                                                                         | What to do                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -199,13 +199,13 @@ The pilot updates open trees for you. The line at the bottom of the tree shows w
 | `Your GitHub sign-in expired or was revoked. Choose Reconnect to update this tree.`                          | The pilot stopped updating this account.                                                                              | Choose **Reconnect** above the tree.                                                                                                           |
 | `Not saved for offline use.` or `Too large to save for offline use.`                                         | The tree on screen is current, but this computer couldn't keep a copy of it. Offline you'd see an older copy or none. | For the first message, check disk space and the folder's permissions.                                                                          |
 
-Jira trees show `Jira` in place of `GitHub`. You can't edit a tree while it's out of date, while you're offline or signed out, or while the provider asks Canopy to slow down. The bottom of the tree then says `Editing is off until this tree updates`. If you were already typing, your text stays. Saving shows `Change was not sent.` with the reason, and **Retry** sends it once you're back online or the wait is over. If an earlier save is unconfirmed, **Check** can't look for it until then either, and says so. If your sign-in expired, copy your text before you choose **Reconnect**. Every save still checks the current value with the provider first.
+Jira trees show `Jira` in place of `GitHub`. You can't edit a tree while it's out of date, while you're offline or signed out, or while the provider asks Canopy to slow down. The bottom of the tree then says `Editing is off until this tree updates`. If you were already editing, your text or choice stays. Saving shows `Change was not sent.` with the reason, and **Retry** sends it once you're back online or the wait is over. If an earlier save is unconfirmed, **Check** can't look for it until then either, and says so. If your sign-in expired, copy your text before you choose **Reconnect**. Every save still checks the current value with the provider first.
 
 Trees that you open with a command, such as `bazel run //native:pilot -- github OWNER/REPOSITORY ISSUE`, update only when you choose **Refresh**.
 
 ### Issue trees saved on this computer
 
-After each successful read the pilot saves the tree, so that it's there the next time you open it, even offline. A title or summary you save is in the saved tree right away. **Next tasks** saves the trees it reads too, except one whose links it couldn't read in full.
+After each successful read the pilot saves the tree, so that it's there the next time you open it, even offline. Whatever you change in an issue is in the saved tree right away. **Next tasks** saves the trees it reads too, except one whose links it couldn't read in full.
 
 **What is saved.** Each issue's key, provider ID, title, status, priority, assignee, labels, parent and linked issues, plus the provider's IDs for the status, priority and assignee, the account the tree belongs to and when the tree was read. Descriptions, comments, tokens and unfinished edits are never saved. Until a saved tree updates, the details say that its descriptions and comments aren't saved.
 
@@ -234,7 +234,7 @@ Add `--canopy-open` to go straight to an issue or saved view, whether or not the
 bazel run //native:pilot -- --canopy-open 'canopy://handoff/view?view=triage'
 ```
 
-See [opening an issue or saved view in the pilot](../docs/work-handoff.md#use-canopy-pilot) for the full format. If you're editing a title or summary, or start to while the issue is loading, the pilot waits for you to finish. It gives up 60 seconds after you ran the command and says it couldn't open it.
+See [opening an issue or saved view in the pilot](../docs/work-handoff.md#use-canopy-pilot) for the full format. If you're editing an issue, or start to while the issue is loading, the pilot waits for you to finish. It gives up 60 seconds after you ran the command and says it couldn't open it.
 
 | What you see                                                                                                                              | What happened                                                                                                                                                                       | Exit code |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
@@ -265,14 +265,14 @@ Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl+Q on 
 | `Your tabs aren't saved`        | **Keep open**, **Quit without saving**, and **Try again** if that could help      |
 | `Quitting`                      | None. The pilot is saving issue trees on this computer and quits within 3 seconds |
 
-`Quit without this change?` appears when a title or summary can't be saved, or when an earlier save couldn't be confirmed. Choose **Keep editing**, then **Check**, to see what the provider has.
+`Quit without this change?` appears when a change can't be saved right now, or when an earlier save couldn't be confirmed. Choose **Keep editing**, then **Check**, to see what the provider has.
 
 `Your tabs aren't saved` gives the reason, which stays on screen if you keep the pilot open. **Try again** is missing when the workspace file changed after the pilot read it, because the pilot won't overwrite those changes. You can quit without saving, or keep the pilot open and note which issues you had open.
 
-Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished title or summary without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. An account that you were still connecting is not saved, however you quit. When something is lost or unconfirmed, it says so in the terminal:
+Stopping the pilot with Ctrl-C or `kill` leaves no time to ask. The pilot saves your tabs and drops an unfinished change to an issue without sending it. If a save is already on its way, the pilot waits up to 10 seconds for it and never sends it twice. It then takes up to 3 seconds to finish saving issue trees on this computer. An account that you were still connecting is not saved, however you quit. When something is lost or unconfirmed, it says so in the terminal:
 
 ```text
-Canopy Pilot was told to quit. Your unsaved title or summary was lost.
+Canopy Pilot was told to quit. Your unsaved change to an issue was lost.
 Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.
 Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.
 Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.
@@ -366,13 +366,29 @@ For example:
 Canopy Pilot did not start. CANOPY_USER_DATA needs a full path that starts with /. It is set to "trial".
 ```
 
-## Edit a live title or summary
+## Edit a live issue
 
-Live editing requires a saved account on macOS.
+Live editing requires a saved account. It works the same on macOS and Linux.
 
-**Save changes the issue on GitHub or Jira.** Use a saved account with permission to edit that issue. Choose **Enable edits** on a tree issue, check the account and scope, then choose **Enable** or **Cancel**. Press E or choose **Edit**. Compare the original with the new title or summary before choosing **Save**. Spaces at the start and end are removed when you save. Enter submits the form. Escape cancels. Returning to Accounts or quitting turns off editing.
+**Your changes go to the issue on GitHub or Jira.** Use a saved account with permission to edit that issue. Choose **Enable edits** on a tree issue, check the account and scope, then choose **Enable** or **Cancel**. Press E or choose **Edit**. Compare the original with the new title or summary before choosing **Save**. Spaces at the start and end are removed when you save. Enter submits the form. Escape cancels. Returning to Accounts or quitting turns off editing.
 
-If access is denied, use **Reconnect** with a token that can edit the issue. If the provider value changed, the pilot keeps your draft and shows the current value. **Check** reads the issue again after an uncertain save. **Retry** submits again after checking the original value. See [editing and recovery](editing.md) for the limits of conflict detection.
+The details of an issue you can edit show its status, assignee and labels, and in Jira its priority. Each has a **Change** button. The same changes are in [Commands](#keyboard-and-history):
+
+| Command             | Where           | What it does                                                                 |
+| ------------------- | --------------- | ---------------------------------------------------------------------------- |
+| **Change status**   | GitHub and Jira | Lists the statuses the issue can have now and saves the one you choose.      |
+| **Change priority** | Jira            | Lists the priorities the issue can have and saves the one you choose.        |
+| **Change assignee** | GitHub and Jira | Finds people who can have the issue and saves the one you choose, or nobody. |
+| **Assign to me**    | GitHub and Jira | Saves the connected account as the assignee. Not there if only you have it.  |
+| **Change labels**   | GitHub and Jira | Marks labels. **Save** sends them all together.                              |
+| **Close issue**     | GitHub          | Closes the issue with GitHub's default reason, completed.                    |
+| **Reopen issue**    | GitHub          | Opens the issue again.                                                       |
+
+Type to search the list. Down moves from the search field into it, and Enter chooses a row. In labels, Space marks a row too. Escape closes the list without saving and puts the focus back where it was. People and labels are searched at the provider once you pause typing. **Show more** reads the next ones.
+
+The list first reads what the issue has now, and your change starts from that. If the tree shows something older, the list says `Changed since this tree was read.` If Jira offers the same status in two ways, each row also has the name Jira gives that way. Some Jira statuses need more information, such as a resolution. You can see them in the list but have to choose them in Jira. A GitHub issue with several assignees can only be reassigned on GitHub.
+
+If access is denied, use **Reconnect** with a token that can edit the issue. If the provider value changed, the pilot shows the current value. It keeps a title, summary or labels you were working on, and loads the other lists again. **Check** reads the issue again after an uncertain save. **Retry** submits again after checking the original value. See [editing and recovery](editing.md) for the limits of conflict detection.
 
 ## Open a live tree
 
@@ -461,11 +477,11 @@ Electron supports [GitHub.com fine-grained tokens](../docs/github.md) for one ac
 
 Like [Electron’s Jira reader](../docs/jira.md), the trial follows parent relationships across pages in the order Jira returns and shows links one level deep. “Children unavailable” marks a branch whose child list could not be read. A successful empty result has no warning. The trial reads both directions of blocker links and displays supported document text without opening links or loading media. It ignores late responses after cancellation or a newer refresh. The fixture covers two projects and assumes ranked results. Electron’s fallback sort when Rank is missing and reconciliation after writes remain outside this trial.
 
-## Try a title or summary change
+## Try a change
 
 1. Connect to **GitHub trial** or **Jira trial**. Both start read-only. Select a regular issue in Outline or Graph. If you’re on a linked row, follow it to its owning tree first.
 2. Choose **Enable trial edits** or press E. **Cancel** leaves the trial read-only. **Enable** allows edits until you disconnect.
-3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change and removes spaces at the start and end. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value.
+3. Choose **Edit** or press E again. Change the GitHub **Title** or Jira **Summary**. Enter or **Save** confirms the change and removes spaces at the start and end. Look for “Saved in this trial”. Refresh and revisit the issue to check the new value. Open the details and choose **Change** to try [the other fields](#edit-a-live-issue).
 4. Escape or **Cancel** closes the field if saving would change nothing, such as when you only added spaces at the start or end. Otherwise, **Keep editing** or Escape returns to your draft. **Discard** or Enter drops it.
 5. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
 

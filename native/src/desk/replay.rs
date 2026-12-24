@@ -398,7 +398,7 @@ pub fn run() {
     click!(737., 634.);
     assert!(update!(|s: &mut Desk, _, _| matches!(
         s.editor,
-        Some(edit::Editor::Permission)
+        Some(edit::Editor::Permission(None))
     )));
     ctx.capture_screenshot(handle.into())
         .unwrap()

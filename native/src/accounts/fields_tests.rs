@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     accounts::{EXPIRED, LIMITED, OFFLINE, tests as shared},
-    model::{Connection, Project},
+    model::{Connection, Person, Project},
 };
 
 fn github() -> (Account, Issue) {

@@ -4,6 +4,7 @@ mod filter_timing;
 pub(crate) mod focus_list;
 #[cfg(feature = "pilot")]
 pub(crate) mod freshness;
+mod fields;
 mod help;
 mod offers;
 mod narrowing;
@@ -164,6 +165,18 @@ fn graph_rows(rows: &[Row]) -> (HashMap<Id, f32>, f32) {
 fn text(t: impl Into<SharedString>, c: u32, s: f32) -> Div {
     div().text_color(rgb(c)).text_size(u(s)).child(t.into())
 }
+/// Where the row that was at `top` is after `page` took in `fresh`.
+fn keep_place(page: &mut Page, fresh: &Page, top: ListOffset) -> ListOffset {
+    match page.refresh_keeping(fresh, top.item_ix) {
+        Some((item_ix, true)) => ListOffset { item_ix, ..top },
+        Some((item_ix, false)) => ListOffset {
+            item_ix,
+            offset_in_item: px(0.),
+        },
+        None => ListOffset::default(),
+    }
+}
+
 impl Desk {
     #[cfg(any(not(any(feature = "review", feature = "pilot")), feature = "capture"))]
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -301,6 +314,49 @@ impl Desk {
                 self.list.scroll_to(t)
             }
         }
+    }
+    /// Replaces the data of every view for which `renewed` has newer data. Selection, folds, search,
+    /// scroll, focus, open details and history stay as they are.
+    fn renew(&mut self, renewed: impl Fn(&Page) -> Option<Page>, cx: &mut Context<Self>) {
+        for view in self
+            .history
+            .iter_mut()
+            .chain(&mut self.forward)
+            .chain(self.saved.values_mut())
+        {
+            let Some(fresh) = renewed(&view.page) else {
+                continue;
+            };
+            let opened = view.page.opened.is_some();
+            view.top = keep_place(&mut view.page, &fresh, view.top);
+            if opened && view.page.opened.is_none() {
+                view.body = Point::default();
+            }
+        }
+        if let Some(fresh) = renewed(&self.page) {
+            if let Some(tasks) = &mut self.tasks {
+                tasks.reload(&self.page, &fresh);
+            }
+            let opened = self.page.opened.is_some();
+            let selected = self.page.selected;
+            let before = self.graph.then(|| graph_rows(&self.rows).0);
+            let top = keep_place(&mut self.page, &fresh, self.list.logical_scroll_top());
+            if opened && self.page.opened.is_none() {
+                self.scroll_body(Point::default());
+            } else if let Some(offset) = self.body_waits {
+                self.scroll_body(offset);
+            }
+            self.refresh(Some(top));
+            if let Some(before) = before {
+                let after = graph_rows(&self.rows).0;
+                if let (Some(old), Some(new)) = (before.get(&selected), after.get(&selected)) {
+                    let mut pan = self.pan.offset();
+                    pan.y = (pan.y + px((old - new) * self.look.scale())).min(px(0.));
+                    self.pan.set_offset(pan);
+                }
+            }
+        }
+        cx.notify();
     }
     fn reveal_selection(&self) {
         if let Some(ix) = self
@@ -745,9 +801,14 @@ impl Desk {
                     .min_w_0(),
             )
         }
-        meta = meta.child(text(i.who.clone(), l.accent, 12.).font_weight(FontWeight::SEMIBOLD));
-        if let Some(priority) = &i.priority {
-            meta = meta.child(text(format!("Priority: {priority}"), l.soft, 12.));
+        let editable = self.page.selected == n && self.editable();
+        if editable {
+            meta = meta.children(self.field_buttons(&i, cx));
+        } else {
+            meta = meta.child(text(i.who.clone(), l.accent, 12.).font_weight(FontWeight::SEMIBOLD));
+            if let Some(priority) = &i.priority {
+                meta = meta.child(text(format!("Priority: {priority}"), l.soft, 12.));
+            }
         }
         if self.trial.is_live() && self.page.destination(n) != Ok(n) {
             meta = meta.child(self.btn("jump", "Follow", DeskAction::Jump(n), l.link, cx));
@@ -788,7 +849,7 @@ impl Desk {
             }
             Description::Text(t) | Description::Rich(t) => (t, Role::Paragraph),
         };
-        if !i.labels.is_empty() {
+        if !i.labels.is_empty() && !editable {
             description.push_str(&format!("\nLabels: {}", i.labels.join(", ")));
         }
         for comment in i.comments {
@@ -1150,7 +1211,7 @@ impl Render for Desk {
         use DeskAction::*;
         crate::over::hold(&self.focus, w, cx);
         if self.editor.is_some() {
-            return self.editor_panel(cx).into_any_element();
+            return self.editor_panel(w, cx);
         }
         if self.help {
             return self.help_panel(cx).into_any_element();

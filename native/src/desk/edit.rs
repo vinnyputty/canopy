@@ -1,9 +1,13 @@
 use super::*;
+use crate::fields::Current;
+use fields::{Ask, Pick};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Open,
+    /// Opens the card for a field other than the title.
+    Pick(Ask),
     Enable,
     Save,
     Cancel,
@@ -16,21 +20,23 @@ pub(super) enum Action {
 pub(super) struct Store {
     pub(super) enabled: bool,
     #[cfg(feature = "pilot")]
-    account: Option<(crate::accounts::Account, crate::accounts::EditTitle)>,
+    account: Option<(crate::accounts::Account, crate::accounts::Edits)>,
     busy: bool,
-    /// How many saves have ended, whether or not they worked.
+    /// Grows when a save ends, whether or not it worked, and when a tree takes over a value.
     #[cfg(feature = "pilot")]
     ended: u64,
     pub(super) titles: BTreeMap<Identity, String>,
+    /// Every field that was changed in the sample.
+    pub(super) fields: BTreeMap<(Identity, Facet), Current>,
     #[cfg(test)]
-    fault: Fault,
+    pub(super) fault: Fault,
     #[cfg(test)]
-    writes: usize,
+    pub(super) writes: usize,
 }
 
 #[cfg(test)]
 #[derive(Default, Clone, Copy)]
-enum Fault {
+pub(super) enum Fault {
     #[default]
     None,
     Denied,
@@ -38,6 +44,7 @@ enum Fault {
     TimeoutAfter,
     Concurrent,
     Unreadable,
+    Unlisted,
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,6 +73,24 @@ impl Store {
     /// Whether a save is on its way.
     pub(super) fn is_busy(&self) -> bool {
         self.busy
+    }
+    #[cfg(feature = "pilot")]
+    pub(super) fn live(&self) -> Option<(crate::accounts::Account, crate::accounts::Edits)> {
+        self.account.clone()
+    }
+    #[cfg(feature = "pilot")]
+    pub(super) fn begin(&mut self) {
+        self.busy = true;
+    }
+    #[cfg(feature = "pilot")]
+    pub(super) fn end(&mut self) {
+        self.busy = false;
+        self.mark_changed();
+    }
+    /// Makes the trees on screen newer than every read that has begun.
+    #[cfg(feature = "pilot")]
+    pub(super) fn mark_changed(&mut self) {
+        self.ended += 1;
     }
     fn read<'a>(&'a self, issue: &'a Issue) -> &'a str {
         self.titles
@@ -153,7 +178,7 @@ fn is_changed(draft: &str, original: &str) -> bool {
     submission(draft, original) != original
 }
 
-/// Text that was typed but not saved.
+/// Something that was typed or chosen but not saved.
 #[cfg(feature = "pilot")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Draft {
@@ -164,7 +189,9 @@ pub(crate) enum Draft {
 }
 
 pub(super) enum Editor {
-    Permission,
+    /// Asks to turn editing on, for the title unless something else was asked for.
+    Permission(Option<Ask>),
+    Pick(Box<Pick>),
     Field {
         identity: Identity,
         original: String,
@@ -180,10 +207,10 @@ impl Desk {
     pub(crate) fn allow_live_edits(
         &mut self,
         account: crate::accounts::Account,
-        edit: crate::accounts::EditTitle,
+        edits: crate::accounts::Edits,
     ) {
         if !account.temporary {
-            self.trial.edits.account = Some((account, edit));
+            self.trial.edits.account = Some((account, edits));
         }
     }
     #[cfg(feature = "pilot")]
@@ -205,7 +232,7 @@ impl Desk {
         self.edit_action(Action::Cancel, w, cx);
         self.edit_action(Action::Discard, w, cx);
     }
-    #[cfg(all(test, feature = "pilot"))]
+    #[cfg(test)]
     pub(crate) fn hold_saving(&mut self, saving: bool) {
         self.trial.edits.busy = saving;
     }
@@ -220,6 +247,9 @@ impl Desk {
     }
     #[cfg(feature = "pilot")]
     pub(crate) fn draft(&self, cx: &App) -> Option<Draft> {
+        if let Some(Editor::Pick(pick)) = &self.editor {
+            return pick.has_draft().then(|| self.kind_of_draft(pick.is_unconfirmed()));
+        }
         let Some(Editor::Field {
             input,
             original,
@@ -229,18 +259,24 @@ impl Desk {
         else {
             return None;
         };
-        is_changed(&input.read(cx).value(), original).then(|| {
-            if matches!(problem, Some(Problem::Unknown)) {
-                Draft::Unconfirmed
-            } else if self.editable() {
-                Draft::Savable
-            } else {
-                Draft::Unsavable
-            }
-        })
+        is_changed(&input.read(cx).value(), original)
+            .then(|| self.kind_of_draft(matches!(problem, Some(Problem::Unknown))))
+    }
+    #[cfg(feature = "pilot")]
+    fn kind_of_draft(&self, unconfirmed: bool) -> Draft {
+        if unconfirmed {
+            Draft::Unconfirmed
+        } else if self.editable() {
+            Draft::Savable
+        } else {
+            Draft::Unsavable
+        }
     }
     #[cfg(feature = "pilot")]
     pub(crate) fn save_failed(&self) -> bool {
+        if let Some(Editor::Pick(pick)) = &self.editor {
+            return pick.has_failed();
+        }
         matches!(
             self.editor,
             Some(Editor::Field {
@@ -254,11 +290,15 @@ impl Desk {
         if let Some(Editor::Field { discard, .. }) = &mut self.editor {
             *discard = false;
         }
+        if let Some(Editor::Pick(pick)) = &mut self.editor {
+            pick.discard = false;
+        }
         self.edit_action(Action::Save, w, cx);
     }
     #[cfg(feature = "pilot")]
     pub(crate) fn take_focus(&self, w: &mut Window, cx: &mut Context<Self>) {
         match &self.editor {
+            Some(Editor::Pick(_)) => self.focus_pick(w, cx),
             Some(Editor::Field {
                 input,
                 discard: false,
@@ -285,8 +325,7 @@ impl Desk {
         result: Result<(), Problem>,
         cx: &mut Context<Self>,
     ) {
-        self.trial.edits.busy = false;
-        self.trial.edits.ended += 1;
+        self.trial.edits.end();
         match result {
             Ok(()) => {
                 let titles = BTreeMap::from([(identity, value)]);
@@ -316,23 +355,23 @@ impl Desk {
         if self.trial.edits.busy {
             return false;
         }
-        let Some(Editor::Field {
-            input,
-            original,
-            discard,
-            close_after_discard,
-            ..
-        }) = &mut self.editor
-        else {
-            return true;
+        let (discard, close_after_discard) = match &mut self.editor {
+            Some(Editor::Pick(pick)) if pick.has_draft() => {
+                (&mut pick.discard, &mut pick.close_after_discard)
+            }
+            Some(Editor::Field {
+                input,
+                original,
+                discard,
+                close_after_discard,
+                ..
+            }) if is_changed(&input.read(cx).value(), original) => (discard, close_after_discard),
+            _ => return true,
         };
-        if !is_changed(&input.read(cx).value(), original) {
-            return true;
-        }
-        settings::close(w, cx);
-        crate::palette::close(w, cx);
         *discard = true;
         *close_after_discard = true;
+        settings::close(w, cx);
+        crate::palette::close(w, cx);
         self.focus.focus(w, cx);
         cx.notify();
         false
@@ -340,7 +379,7 @@ impl Desk {
 
     /// Why the provider can't be asked to change this tree right now.
     #[cfg(feature = "pilot")]
-    fn held(&self) -> Option<&'static str> {
+    pub(super) fn held(&self) -> Option<&'static str> {
         let freshness = self.trial.freshness.get(&self.page.root)?;
         freshness.problem.filter(|_| self.live_edit_account() && freshness.old)
     }
@@ -361,11 +400,22 @@ impl Desk {
         if self.trial.edits.busy {
             return;
         }
+        if matches!(self.editor, Some(Editor::Pick(_))) {
+            return self.pick_action(action, w, cx);
+        }
         let eligible = self.editable();
         #[cfg(feature = "pilot")]
         let held = self.held();
         let issue = self.page.issue(self.page.selected);
         match action {
+            Pick(ask) if eligible && self.editor.is_none() => {
+                if self.trial.edits.enabled {
+                    self.open_pick(ask, w, cx);
+                } else {
+                    self.editor = Some(Editor::Permission(Some(ask)));
+                    self.focus.focus(w, cx);
+                }
+            }
             Open if eligible && self.editor.is_none() => {
                 if self.trial.edits.enabled {
                     let input =
@@ -383,19 +433,21 @@ impl Desk {
                         close_after_discard: false,
                     });
                 } else {
-                    self.editor = Some(Editor::Permission);
+                    self.editor = Some(Editor::Permission(None));
                     self.focus.focus(w, cx);
                 }
             }
-            Enable if eligible && matches!(self.editor, Some(Editor::Permission)) => {
+            Enable if eligible && matches!(self.editor, Some(Editor::Permission(_))) => {
                 self.trial.edits.enabled = true;
-                self.editor = None;
+                if let Some(Editor::Permission(Some(ask))) = self.editor.take() {
+                    return self.open_pick(ask, w, cx);
+                }
                 self.notice = Some("Edits enabled for this session. Press E to edit.");
                 self.focus.focus(w, cx);
             }
             Cancel | Keep | Discard => {
                 match &mut self.editor {
-                    Some(Editor::Permission) if matches!(action, Cancel) => {}
+                    Some(Editor::Permission(_)) if matches!(action, Cancel) => {}
                     Some(Editor::Field {
                         original,
                         input,
@@ -459,7 +511,7 @@ impl Desk {
                 }
                 #[cfg(feature = "pilot")]
                 if eligible && issue.identity == *identity {
-                    if let Some((account, edit)) = self.trial.edits.account.clone() {
+                    if let Some((account, edits)) = self.trial.edits.live() {
                         if value.trim().is_empty() || value.contains(['\n', '\r']) {
                             *problem = Some(Problem::Invalid);
                             cx.notify();
@@ -468,10 +520,11 @@ impl Desk {
                         let identity = identity.clone();
                         let original = original.clone();
                         let check_only = matches!(action, Check);
-                        self.trial.edits.busy = true;
+                        self.trial.edits.begin();
                         self.focus.focus(w, cx);
                         let read = cx.background_spawn(async move {
-                            let result = edit(&account, &issue, &original, &value, check_only);
+                            let result =
+                                (edits.title)(&account, &issue, &original, &value, check_only);
                             (identity, value, result)
                         });
                         cx.spawn_in(w, async move |this, cx| {
@@ -527,27 +580,55 @@ impl Desk {
     }
 
     /// What the card on screen offers. Enter gives the first answer and Escape the second.
-    pub(super) fn answers(&self) -> Option<[(&'static str, Action); 2]> {
+    pub(super) fn answers(
+        &self,
+    ) -> Option<(Option<(&'static str, Action)>, (&'static str, Action))> {
         use self::Action::*;
         let cancel = (Command::OtherAnswer.name(), Cancel);
         Some(match self.editor.as_ref()? {
-            Editor::Permission => [("Enable", Enable), cancel],
-            Editor::Field { discard: true, .. } => [("Discard", Discard), ("Keep editing", Keep)],
-            Editor::Field { problem, .. } => [
-                match problem {
+            Editor::Permission(_) => (Some(("Enable", Enable)), cancel),
+            Editor::Pick(pick) => self.pick_answers(pick),
+            Editor::Field { discard: true, .. } => {
+                (Some(("Discard", Discard)), ("Keep editing", Keep))
+            }
+            Editor::Field { problem, .. } => (
+                Some(match problem {
                     Some(Problem::Unknown) => ("Check", Check),
                     Some(problem) if problem.can_retry() => ("Retry", Save),
                     _ => (Command::MainAnswer.name(), Save),
-                },
+                }),
                 cancel,
-            ],
+            ),
         })
     }
 
-    pub(super) fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What to say while nobody knows whether a save arrived.
+    pub(super) fn unconfirmed(&self, provider: Provider) -> String {
+        #[cfg(feature = "pilot")]
+        if let Some(reason) = self.held() {
+            let provider = provider.name();
+            return format!(
+                "Save unconfirmed, and Canopy can't check it right now. {reason} Try Check again later, or look at the issue in {provider}."
+            );
+        }
+        let _ = provider;
+        "Save unconfirmed. Check before retrying.".into()
+    }
+
+    /// Where this issue is saved.
+    pub(super) fn edit_place(&self) -> &'static str {
+        if self.live_edit_account() { "Live account" } else { "Offline trial" }
+    }
+
+    pub(super) fn editor_panel(&self, w: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(Editor::Pick(pick)) = &self.editor {
+            return self.pick_panel(pick, w, cx);
+        }
         let l = look(cx);
         use DeskAction::Edit;
-        let [primary, secondary] = self.answers().unwrap();
+        let Some((Some(primary), secondary)) = self.answers() else {
+            return div().into_any_element();
+        };
         let issue = self.page.issue(self.page.selected);
         let field = if issue.identity.project.connection.provider == Provider::Jira {
             "Summary"
@@ -565,13 +646,14 @@ impl Desk {
             .bg(rgb(l.panel));
         let mut buttons = bar().justify_end();
         let heading = match self.editor.as_ref().unwrap() {
-            Editor::Permission => {
+            Editor::Pick(_) => unreachable!(),
+            Editor::Permission(_) => {
                 let prompt = if self.live_edit_account() {
                     #[cfg(feature = "pilot")]
                     {
                         let (account, _) = self.trial.edits.account.as_ref().unwrap();
                         format!(
-                            "Enable editing for {} in {}? Save updates the issue on the provider. Returning to Accounts or closing the window turns editing off.",
+                            "Enable editing for {} in {}? Your changes update the issue on the provider. Returning to Accounts or closing the window turns editing off.",
                             account.label,
                             if account.credentials.provider == "github" {
                                 account.credentials.repositories.join(", ")
@@ -585,7 +667,7 @@ impl Desk {
                         String::new()
                     }
                 } else {
-                    "Only the current trial changes. Disconnecting clears edits to titles and summaries.".to_owned()
+                    "Only the current trial changes. Disconnecting clears your edits.".to_owned()
                 };
                 panel = panel.child(
                     text(prompt.clone(), l.soft, 14.)
@@ -656,16 +738,9 @@ impl Desk {
                         #[cfg(feature = "pilot")]
                         Problem::Held(reason) => format!("Change was not sent. {reason}"),
                         Problem::Retry => "Change was not saved. You can retry.".into(),
-                        #[cfg(feature = "pilot")]
-                        Problem::Unknown if self.held().is_some() => format!(
-                            "Save unconfirmed, and Canopy can't check it right now. {} Try Check again later, or look at the issue in {}.",
-                            self.held().unwrap_or_default(),
-                            match issue.identity.project.connection.provider {
-                                Provider::Jira => "Jira",
-                                Provider::Github => "GitHub",
-                            },
-                        ),
-                        Problem::Unknown => "Save unconfirmed. Check before retrying.".into(),
+                        Problem::Unknown => {
+                            self.unconfirmed(issue.identity.project.connection.provider)
+                        }
                     };
                     panel = panel.child(
                         text(message.clone(), l.warning, 13.)
@@ -674,15 +749,7 @@ impl Desk {
                             .aria_label(message),
                     );
                 }
-                format!(
-                    "{}   ·   {}",
-                    issue.key,
-                    if self.live_edit_account() {
-                        "Live account"
-                    } else {
-                        "Offline trial"
-                    }
-                )
+                format!("{}   ·   {}", issue.key, self.edit_place())
             }
         };
         buttons = buttons
@@ -691,6 +758,26 @@ impl Desk {
                 self.btn("primary", primary.0, Edit(primary.1), l.accent, cx)
                     .bg(rgb(l.hover)),
             );
+        self.edit_card(heading, panel.child(buttons), cx)
+            .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                if e.is_held {
+                    return;
+                }
+                let action = match e.keystroke.key.as_str() {
+                    "escape" => secondary.1,
+                    "enter" => primary.1,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                w.prevent_default();
+                s.edit_action(action, w, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The card that fills the window while something is being changed.
+    pub(super) fn edit_card(&self, heading: String, panel: Div, cx: &App) -> Stateful<Div> {
+        let l = look(cx);
         div()
             .id("edit-panel")
             .overflow_y_scroll()
@@ -706,19 +793,6 @@ impl Desk {
             .text_size(u(14.))
             .line_height(u(21.))
             .p(u(18.))
-            .capture_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
-                if e.is_held {
-                    return;
-                }
-                let action = match e.keystroke.key.as_str() {
-                    "escape" => secondary.1,
-                    "enter" => primary.1,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                w.prevent_default();
-                s.edit_action(action, w, cx);
-            }))
             // Centered by its margins, so that a card taller than the window starts at the top.
             .child(
                 div()
@@ -731,7 +805,7 @@ impl Desk {
                             .mb(u(14.))
                             .child(text(heading, l.ink, 18.).font_weight(FontWeight::SEMIBOLD)),
                     )
-                    .child(panel.child(buttons)),
+                    .child(panel),
             )
     }
 }
@@ -784,13 +858,13 @@ mod tests {
                     temporary: true,
                     limit: Default::default(),
                 };
-                s.allow_live_edits(account.clone(), crate::accounts::Account::edit_title);
+                s.allow_live_edits(account.clone(), crate::accounts::Edits::LIVE);
                 s.edit_action(Action::Open, w, cx);
                 assert!(s.editor.is_none());
                 account.temporary = false;
-                s.allow_live_edits(account, crate::accounts::Account::edit_title);
+                s.allow_live_edits(account, crate::accounts::Edits::LIVE);
                 s.edit_action(Action::Open, w, cx);
-                assert!(matches!(s.editor, Some(Editor::Permission)));
+                assert!(matches!(s.editor, Some(Editor::Permission(None))));
                 s.edit_action(Action::Enable, w, cx);
                 s.edit_action(Action::Open, w, cx);
                 let Some(Editor::Field {
