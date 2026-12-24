@@ -1,7 +1,7 @@
 use crate::desk::edit::Problem;
 use crate::{
     account_roots, account_store,
-    limits::{Limit, wait_message},
+    limits::{Limit, Reads, wait_message},
     live::{self, Check},
     model::{Connection, Page, Provider},
     pilot::{Reader, Session, Stop},
@@ -10,7 +10,7 @@ use crate::{
 pub(crate) use crate::live::{DENIED, GONE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 mod fields;
 pub(crate) mod text;
@@ -154,6 +154,17 @@ fn request(
         return Ok(response["data"].take());
     }
     Err(reason(&response))
+}
+
+/// Waits until `count` more reads stay within what GitHub allows this account, whoever else reads.
+fn room(limit: &Limit, stop: &Stop, count: usize) -> Check<Reads> {
+    loop {
+        match limit.reads(count, Instant::now()) {
+            Ok(reads) => return Ok(reads),
+            Err(_) if limit.until(SystemTime::now()).is_some() => return Err(LIMITED),
+            Err(wait) => stop.wait(wait)?,
+        }
+    }
 }
 
 fn reason(response: &Value) -> &'static str {
@@ -418,7 +429,8 @@ impl Account {
         let c = self.credentials.clone();
         let limit = self.limit.clone();
         let identity = self.connection().account;
-        let mut worker = Worker::new(reader, self.stop.clone());
+        let stop = self.stop.clone();
+        let mut worker = Worker::new(reader, stop.clone());
         let connected = if c.provider == "github" {
             let (repo, n) = account_roots::github(&c.repositories, input)?;
             let repo = live::intern_name(&repo);
@@ -446,6 +458,7 @@ impl Account {
                         n,
                         &repositories,
                         &mut |paths: &[String]| {
+                            let _reads = room(&limit, &stop, paths.len())?;
                             answers(request(
                                 &limit,
                                 SystemTime::now,

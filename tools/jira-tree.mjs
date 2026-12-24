@@ -68,6 +68,7 @@ export async function readJira(
   } = {},
 ) {
   let step = 'expected jira SITE.atlassian.net ISSUE-123 [--scoped]';
+  let temporary = false;
   try {
     if (
       provider !== 'jira' ||
@@ -97,7 +98,7 @@ export async function readJira(
       // Which issues Jira listed under which parent, and the parents whose list ended.
       const listed = [];
       const finished = new Set();
-      let trouble = false;
+      let refused = false;
       const reader = new JiraProvider(async (path, init = {}) => {
         step = phase + ' refused unexpected Jira request';
         if (path === '/rest/api/3/permissions/check')
@@ -139,17 +140,18 @@ export async function readJira(
           endpoint = url.pathname + url.search;
         }
         step = phase + ' Jira GET';
-        const temporary = (status) => ![400, 403, 404, 410].includes(status);
         let response;
         try {
           response = await fetch(base + endpoint, { ...options, headers });
         } catch (error) {
-          trouble ||= temporary(error?.status);
+          refused ||= ['denied', 'gone'].includes(error?.reason);
           throw error;
         }
         if (!response.ok) {
           step += ' HTTP ' + response.status;
-          trouble ||= temporary(response.status);
+          refused ||=
+            [403, 404, 410].includes(response.status) &&
+            !response.headers.get('retry-after');
           if (
             response.status === 400 &&
             /field ['"]?rank['"]? does not exist|unknown field ['"]?rank/i.test(
@@ -159,10 +161,7 @@ export async function readJira(
             throw Error('Unknown field Rank');
           throw Error();
         }
-        const data = await response.json().catch((error) => {
-          trouble = true;
-          throw error;
-        });
+        const data = await response.json();
         if (descriptions) {
           for (const raw of path === '/rest/api/3/search/jql'
             ? (data.issues ?? [])
@@ -198,7 +197,12 @@ export async function readJira(
         allowPartial: partial,
         signal: options.signal,
       });
-      if (tree.incomplete && trouble) throw Error();
+      // Anything else can be different the next time, and would take issues away until then.
+      temporary =
+        Boolean(tree.incomplete) &&
+        !refused &&
+        !/^Tree (?:issue|request) budget/.test(tree.incomplete.reason);
+      if (temporary) throw Error();
       step = phase + ' incomplete Jira tree';
       if (
         tree.rootKey !== key ||
@@ -335,7 +339,7 @@ export async function readJira(
     }
     return snapshots;
   } catch {
-    throw Error(step);
+    throw Object.assign(Error(step), { temporary });
   }
 }
 

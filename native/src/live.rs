@@ -43,20 +43,24 @@ pub(crate) fn get(path: &str) -> Check<Value> {
         .output()
         .map_err(|_| "cannot start GitHub CLI")?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(
-            if stderr.contains("rate limit") || stderr.contains("HTTP 429") {
-                "GitHub rate limit"
-            } else if stderr.contains("HTTP 401") {
-                "GitHub login expired"
-            } else if stderr.contains("HTTP 403") || stderr.contains("HTTP 404") {
-                REFUSED
-            } else {
-                "GitHub request failed; check gh login and network"
-            },
-        );
+        return Err(failure(&String::from_utf8_lossy(&out.stderr)));
     }
     serde_json::from_slice(&out.stdout).map_err(|_| "invalid GitHub response")
+}
+
+/// What `gh` said went wrong.
+fn failure(said: &str) -> &'static str {
+    let has = |parts: &[&str]| parts.iter().any(|part| said.contains(part));
+    if has(&["rate limit", "secondary", "abuse", "HTTP 429"]) {
+        "GitHub rate limit"
+    } else if has(&["HTTP 401"]) {
+        "GitHub login expired"
+    } else if has(&["(HTTP 403)", "HTTP 404", "HTTP 410"]) {
+        // Without GitHub's own words, `gh` leaves out the brackets, and a 403 can mean anything.
+        REFUSED
+    } else {
+        "GitHub request failed; check gh login and network"
+    }
 }
 
 pub(crate) fn github_for(
@@ -328,7 +332,7 @@ pub(crate) fn github_selected_tree(
             }
             let node = &mut nodes[ix];
             node.gaps.children = !whole;
-            node.gaps.comments = !comments.ended;
+            node.gaps.comments = !comments.whole();
             node.comments = comments.items;
             for (list, label) in [(blocked_by, "Blocked by"), (blocking, "Blocks")] {
                 if !list.whole() {

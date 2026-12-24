@@ -401,3 +401,27 @@ fn each_address_has_an_answer_of_its_own() {
     );
     assert!(answers(json!({"data": []})).is_err());
 }
+
+#[test]
+fn every_reader_of_an_account_waits_for_the_same_minute() {
+    let account = github("one", "owner", false);
+    let copy = account.clone();
+    drop(account.limit.reads(850, Instant::now()));
+    // A followed link or Next tasks has a reader of its own.
+    let read = std::thread::spawn(move || {
+        let session = copy.connect("owner/repository#1").unwrap().0;
+        session.read().err()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!read.is_finished());
+    let begun = Instant::now();
+    account.stop.end();
+    assert_eq!(read.join().unwrap(), Some("This read was stopped."));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+
+    let stop = Stop::default();
+    assert!(room(&Limit::default(), &stop, 60).is_ok());
+    // Nobody waits for room while the provider wants no reads at all.
+    account.limit.refused(SystemTime::now(), None);
+    assert_eq!(room(&account.limit, &stop, 60).err(), Some(LIMITED));
+}

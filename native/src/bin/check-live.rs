@@ -16,10 +16,13 @@ fn check(
 ) -> Check<(usize, usize)> {
     verify(|| {
         let page = github_tree("github-cli", repo, number, &mut get, false)?;
-        match page.completeness() {
-            model::Completeness::Complete => Ok(page),
-            _ => Err("some issues can't be read"),
+        if page.completeness() != model::Completeness::Complete {
+            return Err("some issues can't be read");
         }
+        if page.rows().iter().any(|row| page.issue(row.id).facts.gaps.comments) {
+            return Err("some comments can't be read");
+        }
+        Ok(page)
     })
 }
 
@@ -201,6 +204,26 @@ mod live_tests {
         })
         .unwrap();
         assert_ne!(partial.completeness(), crate::model::Completeness::Complete);
+    }
+
+    #[test]
+    fn missing_comments_fail_the_check() {
+        fn comments(count: usize) -> Check<Value> {
+            Ok(Value::Array(vec![json!({"body": "text"}); count]))
+        }
+        let run = |answer: fn(u64) -> Check<Value>| {
+            let mut root = issue(1);
+            root["comments"] = json!(150);
+            check("demo/project", 1, |path| match path.rsplit_once("page=") {
+                Some((_, page)) => answer(page.parse().unwrap()),
+                None => Ok(root.clone()),
+            })
+        };
+        assert_eq!(run(|page| comments(if page == 1 { 100 } else { 50 })), Ok((1, 150)));
+        let missing = Err("some comments can't be read");
+        assert_eq!(run(|page| comments(if page == 1 { 100 } else { 49 })), missing);
+        assert_eq!(run(|_| Err(DENIED)), missing);
+        assert_eq!(run(|_| Err("offline")), Err("offline"));
     }
 
     #[test]

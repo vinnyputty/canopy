@@ -21,25 +21,11 @@ const AT_ONCE = 6;
 /** How long one try of a read may take before it counts as failed, and the pause before the next. */
 const LONGEST_TRY = 30_000;
 const BEFORE_RETRY = 500;
-/** GitHub makes an account wait that reads more than 900 times a minute. */
-const MOST_READS = 850;
-const COUNTED_FOR = 60_000;
 /** Both providers count requests by the hour at most. */
 const LONGEST_WAIT_UNTIL = 60 * 60 * 1000;
 
 /** What one process remembers between reads, so an unchanged tree costs little to read again. */
 export class Memory {
-  /** When the last reads started, by a clock that is never moved back. */
-  reads = [];
-  /** Waits until one more read stays within what GitHub allows. */
-  async room(signal, most = MOST_READS, within = COUNTED_FOR) {
-    while (this.reads.length >= most) {
-      const left = this.reads.at(-most) + within - performance.now();
-      if (left <= 0) break;
-      await sleep(left, undefined, { signal });
-    }
-    this.reads = [...this.reads.slice(1 - most), performance.now()];
-  }
   forget() {
     this.bytes = 0;
     this.pages = new Map();
@@ -62,9 +48,13 @@ export class Memory {
   }
 }
 
-/** Whether a provider asked for a pause, and for how many milliseconds if it said. */
+/**
+ * The `pause` a provider asked for, with how many milliseconds if it said. An answer is `unclear` if
+ * it can't be told from a refusal.
+ */
 async function requestedPause(provider, response, now) {
   const { status, headers } = response;
+  if (status !== 429 && status !== 403) return {};
   // Times are compared with the provider's clock, because this computer's may be wrong.
   const theirs = Date.parse(headers.get('date'));
   const from = Number.isFinite(theirs) ? theirs : now;
@@ -77,15 +67,18 @@ async function requestedPause(provider, response, now) {
       : /^\s*\d/.test(retryAfter)
         ? named - from
         : until(named);
-  if (provider === 'jira') return status === 429 ? { wait: asked } : undefined;
-  const spent = headers.get('x-ratelimit-remaining') === '0';
-  if (status !== 429 && status !== 403) return undefined;
-  if (status === 403 && !spent) {
+  const spent =
+    provider === 'github' && headers.get('x-ratelimit-remaining') === '0';
+  if (status === 403 && !spent && retryAfter === null) {
+    if (provider === 'jira') return {};
     const body = await response.json().catch(() => null);
-    if (!/rate limit/i.test(String(body?.message ?? ''))) return undefined;
+    if (typeof body?.message !== 'string') return { unclear: true };
+    if (!/rate limit|secondary|abuse/i.test(body.message)) return {};
   }
   const reset = Number(headers.get('x-ratelimit-reset')) * 1000;
-  return { wait: asked ?? (spent && reset > from ? until(reset) : null) };
+  return {
+    pause: { wait: asked ?? (spent && reset > from ? until(reset) : null) },
+  };
 }
 
 export async function handle(
@@ -123,7 +116,6 @@ export async function handle(
     const fetch = async (url, init = {}) => {
       if (!reads) return attempt(url, init, signal);
       const once = async () => {
-        if (action === 'github') await memory.room(halted);
         const limits = [halted, AbortSignal.timeout(LONGEST_TRY)];
         if (action === 'jira') limits.push(signal);
         return attempt(url, init, AbortSignal.any(limits));
@@ -133,7 +125,9 @@ export async function handle(
       } catch (error) {
         const again =
           error.reason === 'offline' &&
-          (error.status === undefined || error.status >= 500) &&
+          (error.status === undefined ||
+            error.status === 403 ||
+            error.status >= 500) &&
           !halted.aborted &&
           !(action === 'jira' && signal.aborted);
         if (!again) throw error;
@@ -166,7 +160,11 @@ export async function handle(
           status: 200,
           json: async () => JSON.parse(known.body),
         };
-      const asked = await requestedPause(a.provider, response, now());
+      const { pause: asked, unclear } = await requestedPause(
+        a.provider,
+        response,
+        now(),
+      );
       pause ??= asked;
       if (
         !response.ok &&
@@ -178,7 +176,7 @@ export async function handle(
             ? 'expired'
             : root && [301, 302, 307, 308, 404, 410].includes(response.status)
               ? 'gone'
-              : [403, 404, 410].includes(response.status)
+              : !unclear && [403, 404, 410].includes(response.status)
                 ? 'denied'
                 : action !== 'title' &&
                     init.method &&
@@ -468,7 +466,10 @@ export async function handle(
             priorities: memory.priorities,
             now,
           },
-        );
+        ).catch((error) => {
+          if (error.temporary && failure === 'invalid') failure = 'offline';
+          throw error;
+        });
         data = result[0];
       }
     }

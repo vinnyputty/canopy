@@ -5,7 +5,8 @@ use crate::{
 use std::{
     io::{self, BufRead, BufReader, IsTerminal, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
+    time::Duration,
 };
 
 #[derive(Clone)]
@@ -57,7 +58,7 @@ impl Drop for Reader {
 
 /// Ends reads that nobody waits for, from any thread and for good.
 #[derive(Clone, Default)]
-pub struct Stop(Arc<Mutex<Stopping>>);
+pub struct Stop(Arc<(Mutex<Stopping>, Condvar)>);
 
 #[derive(Default)]
 struct Stopping {
@@ -65,26 +66,36 @@ struct Stopping {
     readers: Vec<Weak<Input>>,
 }
 
+const STOPPED: &str = "This read was stopped.";
+
 impl Stop {
     pub fn end(&self) {
         let readers = {
-            let mut state = locked(&self.0);
+            let mut state = locked(&self.0.0);
             state.over = true;
             std::mem::take(&mut state.readers)
         };
+        self.0.1.notify_all();
         for input in readers.iter().filter_map(Weak::upgrade) {
             drop(locked(&input).take());
         }
     }
     #[cfg(test)]
     pub(crate) fn is_over(&self) -> bool {
-        locked(&self.0).over
+        locked(&self.0.0).over
+    }
+    /// Waits before the next read. Fails at once when `end` is called.
+    pub(crate) fn wait(&self, time: Duration) -> Check<()> {
+        let (state, over) = &*self.0;
+        let waited = over.wait_timeout_while(locked(state), time, |state| !state.over);
+        let (state, _) = waited.unwrap_or_else(|broken| broken.into_inner());
+        if state.over { Err(STOPPED) } else { Ok(()) }
     }
     /// Lets `end` reach this reader too. Fails if that has happened.
     pub(crate) fn watch(&self, reader: &Reader) -> Check<()> {
-        let mut state = locked(&self.0);
+        let mut state = locked(&self.0.0);
         if state.over {
-            return Err("This read was stopped.");
+            return Err(STOPPED);
         }
         let input = Arc::downgrade(&reader.input);
         state.readers.retain(|known| known.strong_count() > 0);

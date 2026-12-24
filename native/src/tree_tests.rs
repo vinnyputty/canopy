@@ -11,6 +11,8 @@ struct Hub {
     /// Overrides how many children an issue says it has. `None` leaves the count out.
     counts: BTreeMap<u64, Option<u64>>,
     comments: BTreeMap<u64, u64>,
+    /// Overrides how many comments an issue says it has.
+    comment_counts: BTreeMap<u64, u64>,
     blocked: BTreeMap<u64, u64>,
     elsewhere: BTreeMap<u64, &'static str>,
     titles: BTreeMap<u64, &'static str>,
@@ -40,7 +42,8 @@ impl Hub {
         json!({
             "id": 1000 + n, "number": n, "title": title, "state": "open",
             "html_url": format!("https://github.com/{repo}/issues/{n}"), "body": "text",
-            "assignees": [], "labels": [], "comments": self.comments.get(&n).unwrap_or(&0),
+            "assignees": [], "labels": [],
+            "comments": self.comment_counts.get(&n).or(self.comments.get(&n)).unwrap_or(&0),
             "sub_issues_summary": {"total": self.counts.get(&n).unwrap_or(&Some(own))},
             "issue_dependencies_summary":
                 {"total_blocked_by": self.blocked.get(&n).unwrap_or(&0), "total_blocking": 0},
@@ -172,6 +175,41 @@ fn refused_comments_are_marked_and_leave_the_tree_whole() {
     let page = hub.load().unwrap();
     assert_eq!(marks(&page), [(1, "Some comments unavailable")]);
     assert_eq!((page.issue(1001).comments.len(), hub.asked("comments")), (1000, 10));
+}
+
+#[test]
+fn comments_that_the_issue_counts_but_nobody_lists_are_marked() {
+    for (listed, counted, mark) in [
+        (30, 31, Some("Some comments unavailable")),
+        (150, 250, Some("Some comments unavailable")),
+        (0, 1, Some("Comments unavailable")),
+        (30, 30, None),
+    ] {
+        let mut hub = Hub::default();
+        hub.comments.insert(1, listed);
+        hub.comment_counts.insert(1, counted);
+        let page = hub.load().unwrap();
+        assert_eq!(page.issue(1001).comments.len(), listed as usize);
+        assert_eq!(page.gap(1001), mark, "{listed} of {counted}");
+        assert!(whole(&page));
+    }
+}
+
+#[test]
+fn only_a_refusal_in_the_words_of_github_is_final() {
+    for (said, reason) in [
+        ("gh: Not Found (HTTP 404)", REFUSED),
+        ("gh: This issue was deleted (HTTP 410)", REFUSED),
+        ("gh: Resource not accessible by personal access token (HTTP 403)", REFUSED),
+        ("gh: You have exceeded a secondary rate limit. (HTTP 403)", "GitHub rate limit"),
+        ("gh: You have triggered an abuse detection mechanism. (HTTP 403)", "GitHub rate limit"),
+        ("gh: HTTP 429", "GitHub rate limit"),
+        ("gh: Bad credentials (HTTP 401)", "GitHub login expired"),
+        ("gh: HTTP 403", "GitHub request failed; check gh login and network"),
+        ("gh: HTTP 502", "GitHub request failed; check gh login and network"),
+    ] {
+        assert_eq!(failure(said), reason, "{said}");
+    }
 }
 
 #[test]

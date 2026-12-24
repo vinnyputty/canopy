@@ -491,7 +491,7 @@ While part of the tree is missing, **Next tasks** says that its list is incomple
 
 Trouble that may pass never removes issues. If the connection drops, the provider has an error or asks Canopy to slow down, or your sign-in expires, the pilot keeps the last good tree and tries again later. If you lose access to a part for good, the next update removes that part and marks the issue above it.
 
-The pilot reads six GitHub lists at a time, and at most 850 a minute, because GitHub makes an account wait after 900. A first read of 1,000 issues can take a minute or more if most of them have comments. Later updates are lighter on the hourly limit, because GitHub doesn't count unchanged answers.
+With a saved account, the pilot reads six GitHub lists at a time. It reads at most 850 lists a minute for all trees and links of the account together, because GitHub makes an account wait after 900. A tree you open directly with `bazel run //native:pilot -- github` is read one list at a time. A first read of 1,000 issues can take a minute or more if most of them have comments. Later updates are lighter on the hourly limit, because GitHub doesn't count unchanged answers.
 
 ## Check live GitHub access
 
@@ -503,7 +503,7 @@ bazel run //native:check-live -- github vinnyputty/canopy 159
 
 Replace the repository and issue number to test another root. The command reads the root, same-repository sub-issues and available comments twice. It searches by issue key and checks that the native model refreshes the selected issue, its contents and the ordered hierarchy. It keeps responses in memory and skips dependency links, edits and the Electron profile. It requires the locked Rust dependencies to be available locally.
 
-Success prints a count such as `Live read passed: 18 issues, 0 comments, 2 reads` and exits 0. A failed read or inconsistent result prints `Live read failed` with a reason and exits nonzero. Check the login, repository and issue number. If someone changed the hierarchy during the check, rerun it. The check rejects cross-repository children, duplicate issues, trees over 100 issues and collections that need more than ten pages.
+Success prints a count such as `Live read passed: 18 issues, 0 comments, 2 reads` and exits 0. A failed read or inconsistent result prints `Live read failed` with a reason and exits nonzero. Check the login, repository and issue number. If someone changed the hierarchy during the check, rerun it. The check fails if any part of the tree is missing. That includes trees over 1,000 issues, sub-issues in another repository, an issue that appears twice, and sub-issues or comments that GitHub refuses. It also fails if an issue has more than 1,000 comments, or if GitHub lists fewer or more sub-issues or comments than it counts.
 
 ## Check live Jira access
 
@@ -529,7 +529,7 @@ A successful leaf check prints `Live read passed: 1 issue, 2 reads` and exits 0.
 
 1. Choose **GitHub trial** at the bottom of the window. **Cancel** leaves the sample open. **Connect** starts a separate session as the simulated account `trial-user`. No token is needed.
 2. In `team/relay#419`, read the labels and comment. Follow **Blocked by** to `team/storage#514`, then go Back. Search for `checksum` to see both paths, including the child from another repository.
-3. **Refresh** replays the [bundled responses](fixtures/github.json). If a refresh fails or returns incomplete data, the previous tree stays visible and a message appears at the bottom. The tests simulate unavailable issues, rate limits and expired access.
+3. **Refresh** replays the [bundled responses](fixtures/github.json). If a refresh fails, the previous tree stays visible and a message appears at the bottom. The tests simulate unavailable issues, rate limits and expired access.
 4. **Disconnect** restores the sample’s tabs, history, search, open details and scroll position. Quit the sample and open Electron as usual to return to your saved workspace.
 
 The trial keeps a simulated authorization in memory. It has no token entry, credential files, keychain calls or workspace exports. Tests simulate denied keychain access and a missing Linux Secret Service. They do not verify OS storage or live permissions.

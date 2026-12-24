@@ -3,19 +3,33 @@
 use crate::live::intern_name;
 use std::{
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 const SHORTEST: Duration = Duration::from_secs(30);
 const LONGEST: Duration = Duration::from_secs(15 * 60);
+/// GitHub makes an account wait that reads more than 900 times a minute.
+const MOST_READS: usize = 850;
+const COUNTED_FOR: Duration = Duration::from_secs(60);
+/// When to look again if every counted read is still under way.
+const SOON: Duration = Duration::from_secs(1);
 
 struct Pause {
     since: SystemTime,
     lasts: Duration,
 }
 
+/// Reads that are asked for together.
+struct Batch {
+    id: u64,
+    count: usize,
+    ended: Option<Instant>,
+}
+
 #[derive(Default)]
 struct State {
+    batches: Vec<Batch>,
+    last_batch: u64,
     pause: Option<Pause>,
     failures: u32,
     signed_out: bool,
@@ -73,11 +87,41 @@ impl Limit {
             state.failures = 0;
         }
     }
+    /// Counts `count` more reads by this account, or says how long to wait before asking again.
+    pub fn reads(&self, count: usize, now: Instant) -> Result<Reads, Duration> {
+        let mut state = self.state();
+        let age = |ended: Instant| now.saturating_duration_since(ended);
+        state.batches.retain(|batch| batch.ended.is_none_or(|ended| age(ended) < COUNTED_FOR));
+        let counted: usize = state.batches.iter().map(|batch| batch.count).sum();
+        if counted > 0 && counted + count > MOST_READS {
+            let first = state.batches.iter().filter_map(|batch| batch.ended).min();
+            return Err(first.map_or(SOON, |ended| COUNTED_FOR - age(ended)));
+        }
+        state.last_batch += 1;
+        let id = state.last_batch;
+        state.batches.push(Batch { id, count, ended: None });
+        Ok(Reads { limit: self.clone(), id })
+    }
     pub fn sign_in_expired(&self) {
         self.state().signed_out = true;
     }
     pub fn signed_out(&self) -> bool {
         self.state().signed_out
+    }
+}
+
+/// Reads that are under way. They count until a minute after this is dropped.
+pub struct Reads {
+    limit: Limit,
+    id: u64,
+}
+
+impl Drop for Reads {
+    fn drop(&mut self) {
+        let mut state = self.limit.state();
+        if let Some(batch) = state.batches.iter_mut().find(|batch| batch.id == self.id) {
+            batch.ended = Some(Instant::now());
+        }
     }
 }
 
@@ -189,6 +233,26 @@ mod tests {
         assert!(other.until(at(0)).is_none() && !other.signed_out());
         limit.answered(at(1));
         assert!(!limit.signed_out());
+    }
+
+    #[test]
+    fn reads_count_for_everyone_until_a_minute_after_they_end() {
+        let (limit, other) = (Limit::default(), Limit::default());
+        let begun = Instant::now();
+        let after = |seconds| begun + Duration::from_secs(seconds);
+        let open = limit.reads(800, begun).ok().unwrap();
+        let copy = limit.clone();
+        assert!(copy.reads(50, begun).is_ok());
+        assert!(other.reads(850, begun).is_ok());
+        // One that is still under way counts, however long it takes.
+        assert_eq!(limit.reads(51, after(120)).err(), Some(SOON));
+        drop(open);
+        let ended = Instant::now();
+        let left = copy.reads(51, ended).err().unwrap();
+        assert!(left > Duration::from_secs(50) && left <= COUNTED_FOR, "{left:?}");
+        assert!(copy.reads(51, ended + left).is_ok());
+        // More than all that is allowed still gets its turn.
+        assert!(Limit::default().reads(MOST_READS + 1, begun).is_ok());
     }
 
     #[test]
