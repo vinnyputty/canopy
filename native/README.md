@@ -463,7 +463,35 @@ These controls also work when you open a tree from Accounts. The pilot shows one
 - Choose **Refresh** or press ⌘R (Ctrl+R on Linux) with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Choose **Retry** to try again.
 - Close the window to end the session. Trees you opened from a saved account stay [on this computer](#issue-trees-saved-on-this-computer). The launcher removes the temporary app and exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
-The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and importing a workspace. Run `bazel test //:jira_read_test` for synthetic Jira responses.
+The readers use GET requests and the [limits of large trees](#large-trees-and-parts-that-cant-be-read). GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and importing a workspace. Run `bazel test //:jira_read_test` for synthetic Jira responses.
+
+### Large trees and parts that can't be read
+
+If part of a tree can't be read, the pilot opens the rest and marks what is missing. This is the same for trees you open from Accounts.
+
+| What                                        | GitHub                                                                                                 | Jira                                                                                                                                             |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Issues in one tree                          | The first 1,000, level by level.                                                                       | The first 1,000, level by level. A tree that needs more than 64 requests to list its issues also stops early.                                    |
+| Sub-issues you aren't allowed to read       | The issue above them is marked. All other issues open.                                                 | The pilot stops there. It marks the issues whose children it hadn't read yet.                                                                    |
+| Sub-issue in a repository you didn't select | Its row shows what GitHub lists under the issue above it. The pilot asks GitHub nothing more about it. | Doesn't apply.                                                                                                                                   |
+| Comments                                    | Up to 1,000 for each issue.                                                                            | Up to 1,000 for each issue. One update makes at most 128 requests, so in a tree of more than about 120 issues some comments are filled in later. |
+| Linked issues in each direction             | Up to 1,000 for each issue. The rest are marked as unavailable.                                        | All that Jira lists on the issue.                                                                                                                |
+
+| What you see                                                          | What it means                                                                                                                                                                                                   |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `This tree has more than 1,000 issues. Canopy shows the first 1,000.` | Open a smaller part of the tree to see the rest.                                                                                                                                                                |
+| `Some issues or links are unavailable`                                | At least one row has a mark, or a linked issue couldn't be read.                                                                                                                                                |
+| `Children unavailable` or `Some children unavailable` before a title  | This account can't read the issue's sub-issues, the list changed while it was read, an issue in it is already shown elsewhere, or the tree reached 1,000 issues. The issue may have more children than you see. |
+| `Comments unavailable` or `Some comments unavailable` before a title  | GitHub refused the comments, or there are more than 1,000. The rest of the tree isn't affected.                                                                                                                 |
+| `Repository not selected` before a title                              | To read more about the issue, choose **Reconnect** and add its repository.                                                                                                                                      |
+
+You can [edit](#edit-a-live-issue) the issues in such a tree, marked or not. The marks stay after a save. The one exception is an issue marked `Repository not selected`. It has no buttons to edit it, and Commands says `This issue’s repository isn’t selected for this account.` A draft you had for it stays on this computer until you add the repository.
+
+While part of the tree is missing, **Next tasks** says that its list is incomplete. Missing comments alone don't cause that. The copy for offline use keeps the marks.
+
+Trouble that may pass never removes issues. If the connection drops, the provider has an error or asks Canopy to slow down, or your sign-in expires, the pilot keeps the last good tree and tries again later. If you lose access to a part for good, the next update removes that part and marks the issue above it.
+
+The pilot reads six GitHub lists at a time, and at most 850 a minute, because GitHub makes an account wait after 900. A first read of 1,000 issues can take a minute or more if most of them have comments. Later updates are lighter on the hourly limit, because GitHub doesn't count unchanged answers.
 
 ## Check live GitHub access
 
@@ -526,7 +554,7 @@ Like [Electron’s Jira reader](../docs/jira.md), the trial follows parent relat
 5. Choose **Add comment** or **Edit description** in the details, or in Commands. [Writing](#write-a-comment-or-change-a-description) works as in a live issue, but drafts stay in memory and go when you disconnect or quit.
 6. **Disconnect** clears the trial permission and changes, then restores the original sample. Quitting also discards edits. The app never writes to GitHub or Jira.
 
-The local sample, linked rows and incomplete or stale trees have no edit control. Refresh a stale trial or reconnect after access expires. The [editing and authoring decisions](editing.md) cover simulated errors, safe retries and work that stays on the provider website.
+The local sample, linked rows and stale trees have no edit control. Refresh a stale trial or reconnect after access expires. The [editing and authoring decisions](editing.md) cover simulated errors, safe retries and work that stays on the provider website.
 
 ## Rehearse profile recovery
 

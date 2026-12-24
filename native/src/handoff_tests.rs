@@ -95,6 +95,7 @@ fn accounts_have_the_same_id_as_in_electron() {
         label: "Octo".into(),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
     };
     // Computed with Electron's `createHash('sha256')` over the same text.
     assert_eq!(

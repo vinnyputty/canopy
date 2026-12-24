@@ -16,6 +16,7 @@ pub(crate) fn account(name: &str) -> Account {
         label: "Sam".into(),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
     }
 }
 

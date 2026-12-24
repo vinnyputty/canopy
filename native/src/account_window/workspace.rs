@@ -494,12 +494,19 @@ pub(super) struct Opened {
 pub(super) struct Source {
     services: Services,
     trees: SavedTrees,
+    stop: Stop,
 }
 
 impl Source {
+    fn stoppable(&self, a: &Account) -> Account {
+        Account {
+            stop: self.stop.clone(),
+            ..a.clone()
+        }
+    }
     pub(super) fn read(&self, a: &Account, root: &str) -> Check<Opened> {
         let turn = Turn::next();
-        let (session, provider, page) = (self.services.open)(a, root)?;
+        let (session, provider, page) = (self.services.open)(&self.stoppable(a), root)?;
         Ok(Opened {
             page,
             saved: None,
@@ -559,7 +566,7 @@ fn tasks(roots: Vec<Roots>, source: &Source, now: SystemTime) -> Found {
             let page = match source.read(&a, &root) {
                 Ok(opened) => {
                     if let Some(permit) = &permit
-                        && opened.page.completeness() == crate::model::Completeness::Complete
+                        && !opened.page.lacks_links()
                     {
                         let _ = source.trees.put(permit, &opened.page, opened.turn, now, true);
                     }
@@ -675,7 +682,7 @@ pub(super) fn load(
     let root = first.opened.page.issue(first.opened.page.root).key;
     let (session, provider) = match &first.opened.session {
         Some(used) => used.clone(),
-        None => (source.services.connect)(&a, &root)?,
+        None => (source.services.connect)(&source.stoppable(&a), &root)?,
     };
     let mut shown = BTreeSet::from([first.opened.page.root]);
     let mut tabs = vec![(first_ix, first)];
@@ -809,6 +816,7 @@ impl Accounts {
         Source {
             services: self.services,
             trees: self.trees.clone(),
+            stop: self.stop.clone(),
         }
     }
 
@@ -856,7 +864,7 @@ impl Accounts {
         let active = loaded.tabs[loaded.active].opened.page.clone();
         let root = active.issue(active.root).key;
         // Following a link must not wait for a refresh, so it has a session of its own.
-        let session = (self.services.connect)(&account, &root)
+        let session = (self.services.connect)(&self.source().stoppable(&account), &root)
             .map_or_else(|_| loaded.session.clone(), |(session, _)| session);
         let opened: Vec<_> = loaded
             .tabs

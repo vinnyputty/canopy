@@ -12,6 +12,7 @@ pub(super) fn github(id: &str, owner: &str, temporary: bool) -> Account {
         label: format!("Synthetic {id}"),
         temporary,
         limit: Default::default(),
+        stop: Default::default(),
     }
 }
 
@@ -28,6 +29,7 @@ pub(super) fn jira(id: &str, site: &str) -> Account {
         label: "Synthetic Jira".into(),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
     }
 }
 
@@ -271,7 +273,7 @@ fn title_guards_refuse_before_transport() {
             Err(Problem::Invalid)
         );
     }
-    for kind in 0..5 {
+    for kind in 0..6 {
         let mut account = account.clone();
         let mut issue = issue.clone();
         match kind {
@@ -279,6 +281,10 @@ fn title_guards_refuse_before_transport() {
             1 => account.credentials.token.clear(),
             2 => issue.identity.project.connection.account = "owner:other",
             3 => issue.identity.project.name = "owner/other",
+            4 => {
+                issue.key = "owner/other#1".into();
+                issue.identity.project.name = "owner/other";
+            }
             _ => issue.identity.project.connection.provider = Provider::Jira,
         }
         assert_eq!(
@@ -357,9 +363,41 @@ fn a_reader_that_stopped_is_started_again() {
     let mut worker = Worker::new(|| {
         let script = "read -r line; printf '{\"pid\":%s}\\n' $$";
         Reader::launch("/bin/sh", &["-c".into(), script.into()])
-    });
+    }, Stop::default());
     let first = worker.exchange(&json!({})).unwrap();
     assert!(worker.exchange(&json!({})).is_err());
     let second = worker.exchange(&json!({})).unwrap();
     assert!(first["pid"].is_u64() && first != second);
+}
+
+#[test]
+fn stopping_ends_the_read_that_is_under_way_and_starts_no_other() {
+    // Answers only once its input is closed.
+    let start = || {
+        let script = "read -r line; echo asked >&2; read -r more; echo '{\"ok\":false}'";
+        Reader::launch("/bin/sh", &["-c".into(), script.into()])
+    };
+    let stop = Stop::default();
+    let mut worker = Worker::new(start, stop.clone());
+    let begun = std::time::Instant::now();
+    let read = std::thread::spawn(move || (worker.exchange(&json!({})), worker));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!read.is_finished());
+    stop.end();
+    let (answer, mut worker) = read.join().unwrap();
+    assert_eq!(answer, Ok(json!({"ok": false})));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    assert_eq!(worker.exchange(&json!({})), Err("This read was stopped."));
+    let mut late = Worker::new(start, stop);
+    assert_eq!(late.exchange(&json!({})), Err("This read was stopped."));
+}
+
+#[test]
+fn each_address_has_an_answer_of_its_own() {
+    let data = json!([{"data": [1]}, {"error": "denied"}, {"data": null}, {"error": "offline"}]);
+    assert_eq!(
+        answers(data).unwrap(),
+        [Ok(json!([1])), Err(DENIED), Ok(Value::Null), Err(OFFLINE)]
+    );
+    assert!(answers(json!({"data": []})).is_err());
 }

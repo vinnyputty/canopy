@@ -225,6 +225,8 @@ impl Desk {
             );
         let warning = if let Some(reason) = self.trial.stale {
             Some(format!("Showing previous results. {reason}"))
+        } else if self.page.has_more() {
+            Some(format!("Incomplete results. {MORE}"))
         } else if partial {
             Some("Incomplete results. Some issues or blockers are unavailable.".into())
         } else if count > 0 && tasks.cursor.is_none() {

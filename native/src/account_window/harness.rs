@@ -82,6 +82,7 @@ pub fn account(name: &str) -> Account {
         label: format!("Offline {name}"),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
         credentials: Credentials {
             provider: "jira".into(),
             site: format!("{name}.atlassian.net"),

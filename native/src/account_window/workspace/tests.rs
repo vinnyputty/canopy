@@ -11,6 +11,7 @@ fn account(id: &str) -> Account {
         label: format!("Offline {id}"),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
         credentials: Credentials {
             provider: "github".into(),
             repositories: vec![format!("{id}/repo")],
@@ -308,6 +309,7 @@ fn unavailable_roots_survive_partial_resume_and_do_not_hide_available_tasks() {
             open,
             ..super::Services::default()
         },
+        stop: Default::default(),
         trees: super::SavedTrees::new(&Profile::unused()),
     };
     let any = |_: &Page| true;

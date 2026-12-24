@@ -49,6 +49,8 @@ async function priorityOrder(reader, issues, known, now) {
   return order;
 }
 
+export const MOST_ISSUES = 1000;
+
 /** How long the requests for one answer may take together, in milliseconds. */
 export const LONGEST_REQUEST = 60_000;
 
@@ -59,6 +61,7 @@ export async function readJira(
   {
     single = false,
     descriptions = false,
+    partial = false,
     known = new Map(),
     priorities = new Map(),
     now = Date.now,
@@ -91,6 +94,10 @@ export async function readJira(
       const bodies = new Map();
       const rawLinks = new Map();
       const labels = new Map();
+      // Which issues Jira listed under which parent, and the parents whose list ended.
+      const listed = [];
+      const finished = new Set();
+      let trouble = false;
       const reader = new JiraProvider(async (path, init = {}) => {
         step = phase + ' refused unexpected Jira request';
         if (path === '/rest/api/3/permissions/check')
@@ -132,9 +139,17 @@ export async function readJira(
           endpoint = url.pathname + url.search;
         }
         step = phase + ' Jira GET';
-        const response = await fetch(base + endpoint, { ...options, headers });
+        const temporary = (status) => ![400, 403, 404, 410].includes(status);
+        let response;
+        try {
+          response = await fetch(base + endpoint, { ...options, headers });
+        } catch (error) {
+          trouble ||= temporary(error?.status);
+          throw error;
+        }
         if (!response.ok) {
           step += ' HTTP ' + response.status;
+          trouble ||= temporary(response.status);
           if (
             response.status === 400 &&
             /field ['"]?rank['"]? does not exist|unknown field ['"]?rank/i.test(
@@ -144,7 +159,10 @@ export async function readJira(
             throw Error('Unknown field Rank');
           throw Error();
         }
-        const data = await response.json();
+        const data = await response.json().catch((error) => {
+          trouble = true;
+          throw error;
+        });
         if (descriptions) {
           for (const raw of path === '/rest/api/3/search/jql'
             ? (data.issues ?? [])
@@ -163,19 +181,37 @@ export async function readJira(
           !data.nextPageToken
         )
           throw Error();
+        const [, parents] =
+          /^parent in \((.*?)\)/.exec(JSON.parse(init.body ?? '{}').jql) ?? [];
+        if (parents) {
+          for (const raw of data.issues ?? [])
+            listed.push([raw.key, raw.fields?.parent?.key]);
+          if (!data.nextPageToken)
+            for (const parent of parents.split(', '))
+              finished.add(JSON.parse(parent));
+        }
         return data;
       });
       const tree = await reader.tree(key, {
-        maxIssues: 1000,
+        maxIssues: MOST_ISSUES,
         maxCalls: 64,
+        allowPartial: partial,
         signal: options.signal,
       });
+      if (tree.incomplete && trouble) throw Error();
       step = phase + ' incomplete Jira tree';
       if (
         tree.rootKey !== key ||
-        tree.warnings.some((w) => !w.startsWith('Rank ordering is unavailable'))
+        (!partial &&
+          tree.warnings.some(
+            (w) => !w.startsWith('Rank ordering is unavailable'),
+          ))
       )
         throw Error();
+      const parentOf = new Map(tree.issues.map((i) => [i.key, i.parentKey]));
+      for (const [child, parent] of listed)
+        if (parent && parentOf.get(child) !== parent) finished.delete(parent);
+      const cut = tree.incomplete?.reason.startsWith('Tree issue budget');
       const comments = new Map();
       const order = descriptions
         ? await priorityOrder(reader, tree.issues, priorities, now())
@@ -255,6 +291,12 @@ export async function readJira(
           done: issue.status.category === 'done',
           who: issue.assignee?.name ?? 'Unassigned',
           priority: issue.priority?.name,
+          ...(partial
+            ? {
+                childrenIncomplete: !finished.has(issue.key),
+                more: i === 0 && Boolean(cut),
+              }
+            : {}),
           ...(descriptions
             ? {
                 whoId: issue.assignee?.id ?? null,

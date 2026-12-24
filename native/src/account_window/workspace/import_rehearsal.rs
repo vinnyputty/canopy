@@ -42,6 +42,7 @@ fn owners(file: &electron::Workspace) -> (Vec<Account>, Vec<String>) {
                 label: known.map_or(format!("Account {number}"), |known| known.name.clone()),
                 temporary: false,
                 limit: Default::default(),
+                stop: Default::default(),
             };
             (account, id.to_owned())
         })

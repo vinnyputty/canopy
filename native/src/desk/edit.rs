@@ -5,6 +5,9 @@ use fields::{Ask, Pick};
 use std::collections::BTreeMap;
 use writing::Writing;
 
+pub(super) const NOT_HERE: &str = "The selected issue can’t be edited here.";
+pub(super) const OUTSIDE: &str = "This issue’s repository isn’t selected for this account.";
+
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Open,
@@ -455,21 +458,23 @@ impl Desk {
             || (self.live_edit_account()
                 && !self.trial.is_old(self.page.root)
                 && self.trial.pending.is_none()))
-            && self.is_whole()
+            && self.refusal().is_none()
     }
     /// Whether something can be written about the selected issue, even if it can't be sent now.
     pub(super) fn writable(&self) -> bool {
         (self.trial.connected() && !self.trial.review || self.live_edit_account())
-            && self.is_whole()
+            && self.refusal().is_none()
     }
-    /// Whether the selected issue is one of the tree's own, and nothing is missing.
-    fn is_whole(&self) -> bool {
-        self.page.lost().is_none()
-            && self.page.completeness() == Completeness::Complete
-            && self
-                .rows
-                .iter()
-                .any(|r| r.id == self.page.selected && r.relation.is_none())
+    /// Why the selected issue itself can't be edited, however current the tree is. What is missing
+    /// from the tree is no reason: each save compares with what the provider has.
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        let n = self.page.selected;
+        let own = self.rows.iter().any(|row| row.id == n && row.relation.is_none());
+        if !own || self.page.lost().is_some() {
+            return Some(NOT_HERE);
+        }
+        let outside = self.page.issue(n).facts.gaps.not_selected;
+        outside.then_some(OUTSIDE)
     }
     pub(super) fn edit_action(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         use self::Action::*;
@@ -920,6 +925,10 @@ impl Desk {
     }
 }
 
+#[cfg(all(test, feature = "pilot"))]
+#[path = "partial_tests.rs"]
+mod partial_tests;
+
 #[cfg(test)]
 mod tests {
     use super::{Action, Desk, DeskAction, Editor, Fault, Problem, Store};
@@ -971,6 +980,7 @@ mod tests {
                     label: "Offline".into(),
                     temporary: true,
                     limit: Default::default(),
+                    stop: Default::default(),
                 };
                 s.allow_live_edits(account.clone(), Edits::LIVE, drafts.clone(), cx);
                 s.edit_action(Action::Open, w, cx);

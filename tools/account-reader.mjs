@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseTask, runTask } from './issue-fields.mjs';
 import { TEXT_ACTIONS, parseText, runText } from './issue-text.mjs';
@@ -14,11 +15,31 @@ import {
 const ISSUE_ACTIONS = ['title', 'choices', 'save', ...TEXT_ACTIONS];
 const MAX_CALLS = 128;
 const MAX_KNOWN_BYTES = 32 * 1024 * 1024;
+/** How many parts of a GitHub tree one request may name, and how many are read at a time. */
+const MAX_PATHS = 100;
+const AT_ONCE = 6;
+/** How long one try of a read may take before it counts as failed, and the pause before the next. */
+const LONGEST_TRY = 30_000;
+const BEFORE_RETRY = 500;
+/** GitHub makes an account wait that reads more than 900 times a minute. */
+const MOST_READS = 850;
+const COUNTED_FOR = 60_000;
 /** Both providers count requests by the hour at most. */
 const LONGEST_WAIT_UNTIL = 60 * 60 * 1000;
 
 /** What one process remembers between reads, so an unchanged tree costs little to read again. */
 export class Memory {
+  /** When the last reads started, by a clock that is never moved back. */
+  reads = [];
+  /** Waits until one more read stays within what GitHub allows. */
+  async room(signal, most = MOST_READS, within = COUNTED_FOR) {
+    while (this.reads.length >= most) {
+      const left = this.reads.at(-most) + within - performance.now();
+      if (left <= 0) break;
+      await sleep(left, undefined, { signal });
+    }
+    this.reads = [...this.reads.slice(1 - most), performance.now()];
+  }
   forget() {
     this.bytes = 0;
     this.pages = new Map();
@@ -72,12 +93,13 @@ export async function handle(
   transport = globalThis.fetch,
   memory = new Memory(),
   now = Date.now,
+  stop = new AbortController().signal,
 ) {
   let failure = 'invalid';
   let pause;
   const reply = (result) => (pause ? { ...result, pause } : result);
   try {
-    const { action, account: a, path, key } = request;
+    const { action, account: a, path, paths, key } = request;
     if (
       !a ||
       !['github', 'jira'].includes(a.provider) ||
@@ -90,17 +112,46 @@ export async function handle(
     memory.serve(a);
     let signal = AbortSignal.timeout(LONGEST_REQUEST);
     let calls = 0;
+    const reads = action === 'github' || action === 'jira';
+    const halt = new AbortController();
+    const halted = AbortSignal.any([stop, halt.signal]);
+    // Several reads can be under way, so each error says why it happened.
+    const failed = (reason, status) => {
+      failure = reason;
+      return Object.assign(Error(), { reason, status });
+    };
     const fetch = async (url, init = {}) => {
-      if (pause || ++calls > MAX_CALLS) {
-        failure = 'limited';
-        throw Error();
+      if (!reads) return attempt(url, init, signal);
+      const once = async () => {
+        if (action === 'github') await memory.room(halted);
+        const limits = [halted, AbortSignal.timeout(LONGEST_TRY)];
+        if (action === 'jira') limits.push(signal);
+        return attempt(url, init, AbortSignal.any(limits));
+      };
+      try {
+        return await once();
+      } catch (error) {
+        const again =
+          error.reason === 'offline' &&
+          (error.status === undefined || error.status >= 500) &&
+          !halted.aborted &&
+          !(action === 'jira' && signal.aborted);
+        if (!again) throw error;
+        await sleep(BEFORE_RETRY, undefined, { signal: halted });
+        return once();
       }
+    };
+    const attempt = async (url, init, signal) => {
+      if (pause || (!paths && ++calls > MAX_CALLS)) throw failed('limited');
       failure = 'offline';
       // GitHub doesn't count an unchanged answer against the account's limit.
       const known = action === 'github' ? memory.pages.get(url) : undefined;
       // GitHub answers with a redirect if the issue was moved. It isn't followed, so the token only
       // goes to the address that was asked.
       const root = action === 'github' && /\/issues\/\d+$/.test(url);
+      const unreachable = () => {
+        throw failed('offline');
+      };
       const response = await transport(url, {
         ...init,
         ...(known
@@ -108,19 +159,20 @@ export async function handle(
           : {}),
         redirect: root ? 'manual' : 'error',
         signal,
-      });
+      }).catch(unreachable);
       if (known && response.status === 304)
         return {
           ok: true,
           status: 200,
           json: async () => JSON.parse(known.body),
         };
-      pause = await requestedPause(a.provider, response, now());
+      const asked = await requestedPause(a.provider, response, now());
+      pause ??= asked;
       if (
         !response.ok &&
         !(a.provider === 'jira' && action === 'jira' && response.status === 400)
       ) {
-        failure = pause
+        const reason = asked
           ? 'limited'
           : response.status === 401
             ? 'expired'
@@ -133,14 +185,13 @@ export async function handle(
                     [400, 409, 422].includes(response.status)
                   ? 'refused'
                   : 'offline';
-        throw Object.assign(Error(), { status: response.status });
+        throw failed(reason, response.status);
       }
       failure = 'invalid';
-      const body = await response.text();
-      if (Buffer.byteLength(body) > 8 * 1024 * 1024) {
-        failure = 'limited';
-        throw Error();
-      }
+      const body = await (reads
+        ? response.text().catch(unreachable)
+        : response.text());
+      if (Buffer.byteLength(body) > 8 * 1024 * 1024) throw failed('limited');
       const data = response.status === 204 ? null : JSON.parse(body);
       const etag = response.headers.get('etag');
       if (action === 'github' && etag) memory.keep(url, etag, body);
@@ -251,6 +302,40 @@ export async function handle(
             },
           })
         ).json();
+      /** Reads several addresses at once. One that is refused for good leaves the others alone. */
+      const readAll = async (wanted) => {
+        const answers = [];
+        let next = 0;
+        let fatal;
+        const read = async (path) => {
+          try {
+            return { data: await get(path) };
+          } catch ({ reason = 'invalid' }) {
+            if (reason === 'denied' || reason === 'gone')
+              return { error: reason };
+            // The answer was too long to take in. It would be the next time as well.
+            if (reason === 'limited' && !pause) return { error: 'denied' };
+            // The app keeps the links it had.
+            if (
+              path.includes('/dependencies/') &&
+              ['offline', 'invalid'].includes(reason)
+            )
+              return { error: 'offline' };
+            fatal ??= reason;
+            halt.abort();
+          }
+        };
+        const lane = async () => {
+          while (!halted.aborted && next < wanted.length) {
+            const i = next++;
+            answers[i] = await read(wanted[i]);
+          }
+        };
+        await Promise.all(Array.from({ length: AT_ONCE }, lane));
+        if (stop.aborted) fatal ??= 'offline';
+        if (fatal) throw failed(fatal);
+        return answers;
+      };
       if (ISSUE_ACTIONS.includes(action)) {
         const match =
           typeof key === 'string' &&
@@ -295,19 +380,23 @@ export async function handle(
         }
         data = { id: String(user.id), label: user.login };
       } else {
-        if (typeof path !== 'string') throw Error();
-        const match =
-          /^\/repos\/([^/]+\/[^/]+)\/issues\/[1-9]\d*(?:\/(?:comments|sub_issues|dependencies\/(?:blocked_by|blocking))\?per_page=100&page=([1-9]|10))?$/.exec(
-            path,
-          );
-        if (
-          !match ||
-          !a.repositories.some(
-            (repo) => repo.toLowerCase() === match[1].toLowerCase(),
+        const wanted = paths ?? [path];
+        if (!Array.isArray(wanted) || wanted.length > MAX_PATHS) throw Error();
+        for (const path of wanted) {
+          const match =
+            typeof path === 'string' &&
+            /^\/repos\/([^/]+\/[^/]+)\/issues\/[1-9]\d*(?:\/(?:comments|sub_issues|dependencies\/(?:blocked_by|blocking))\?per_page=100&page=([1-9]|10))?$/.exec(
+              path,
+            );
+          if (
+            !match ||
+            !a.repositories.some(
+              (repo) => repo.toLowerCase() === match[1].toLowerCase(),
+            )
           )
-        )
-          throw Error();
-        data = await get(path);
+            throw Error();
+        }
+        data = paths ? await readAll(wanted) : await get(path);
       }
     } else {
       if (
@@ -374,6 +463,7 @@ export async function handle(
           {
             single: true,
             descriptions: true,
+            partial: true,
             known: memory.comments,
             priorities: memory.priorities,
             now,
@@ -401,10 +491,11 @@ if (
     : import.meta.bundled
       ? await import('../src/shared/native-import.ts')
       : createRequire(import.meta.url)('../src/shared/native-import.ts');
-  for await (const line of createInterface({
-    input: process.stdin,
-    crlfDelay: Infinity,
-  })) {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  // The app closes the input when nobody waits for the answer. Changes are still finished.
+  const stop = new AbortController();
+  lines.on('close', () => stop.abort());
+  for await (const line of lines) {
     let result;
     try {
       result =
@@ -412,7 +503,13 @@ if (
           ? { ok: false, error: 'limited' }
           : workspace
             ? readForNative(JSON.parse(line).contents)
-            : await handle(JSON.parse(line), globalThis.fetch, memory);
+            : await handle(
+                JSON.parse(line),
+                globalThis.fetch,
+                memory,
+                Date.now,
+                stop.signal,
+              );
     } catch {
       result = { ok: false, error: 'invalid' };
     }

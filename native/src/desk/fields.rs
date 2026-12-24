@@ -334,7 +334,7 @@ impl Desk {
         Plan::to(DeskAction::Edit(action))
             .unless(!self.rows.iter().any(|row| row.id == n), offers::NO_ISSUE)
             .unless(old, "Editing is off until this tree updates.")
-            .unless(!self.editable(), "The selected issue can’t be edited here.")
+            .unless(!self.editable(), self.refusal().unwrap_or(edit::NOT_HERE))
     }
 
     /// The same for the commands that change one field. `None` if this issue doesn't have it.

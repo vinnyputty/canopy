@@ -1540,3 +1540,95 @@ fn a_late_answer_for_next_tasks_does_not_undo_a_saved_title(cx: &mut TestAppCont
     assert!(seen.get());
     assert_eq!(saved_title(&mut app, "alpha", "TEAM-10").unwrap(), "Half typed");
 }
+
+/// TEAM-12 was under TEAM-11 until this account lost its access to that list.
+fn lose_access() {
+    answer(|_, root, rows| {
+        if root == "TEAM-10" {
+            rows.remove(2);
+            rows[1]["childrenIncomplete"] = json!(true);
+        }
+        Ok(())
+    });
+}
+
+#[gpui_kit::test]
+fn a_branch_that_was_refused_goes_and_is_marked(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.press("r end");
+    app.ask();
+    let selected = |app: &mut App| {
+        app.desk(|desk, _, _| {
+            let page = desk.tree("TEAM-10").unwrap();
+            (page.selected, page.lost())
+        })
+    };
+    assert_eq!(selected(&mut app), (12, None));
+    lose_access();
+    app.ask();
+    let shown = app.shown();
+    assert!(shown.contains("TEAM-11 Children unavailable · Lantern"));
+    // The same as for an issue that was deleted.
+    let (now, lost) = selected(&mut app);
+    assert_eq!(now, 10);
+    assert!(lost.unwrap().contains("TEAM-12"));
+    app.press("home");
+    assert!(app.shown().contains("Some issues or links are unavailable"));
+    // The copy on this computer says the same.
+    let mark = |page: &crate::model::Page| page.gap(11);
+    assert_eq!(mark(&app.tree_on_disk("TEAM-10")), Some("Children unavailable"));
+    app.go_back();
+    fail(OFFLINE);
+    assert!(app.resume().contains("TEAM-11 Children unavailable · Lantern"));
+    answer(|_, _, _| Ok(()));
+    app.ask();
+    app.shown();
+    assert_eq!(app.desk(|desk, _, _| mark(desk.tree("TEAM-10").unwrap())), None);
+}
+
+#[gpui_kit::test]
+fn trouble_that_may_pass_changes_neither_the_tree_nor_its_copy(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    lose_access();
+    app.ask();
+    app.shown();
+    let files = |app: &App| {
+        let accounts = std::fs::read_dir(app.profile.trees()).unwrap().flatten();
+        let files = accounts.flat_map(|account| std::fs::read_dir(account.path()).unwrap().flatten());
+        let all = files.map(|file| (file.path(), std::fs::read(file.path()).unwrap()));
+        all.collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let (before, saved) = (app.desk(|desk, _, _| desk.tree("TEAM-10").unwrap().clone()), files(&app));
+    assert!(!saved.is_empty());
+    for reason in [OFFLINE, EXPIRED, "Read limit reached. Try again later."] {
+        fail(reason);
+        app.ask();
+        assert!(app.shown().contains("Refresh failed."), "{reason}");
+        assert!(app.desk(|desk, _, _| desk.tree("TEAM-10").unwrap().shares_data(&before)));
+        assert_eq!(files(&app), saved);
+    }
+}
+
+#[gpui_kit::test]
+fn leaving_a_tree_ends_its_reads_and_the_next_one_has_its_own(cx: &mut TestAppContext) {
+    thread_local!(static STOPS: std::cell::RefCell<Vec<crate::pilot::Stop>> = const { std::cell::RefCell::new(vec![]) });
+    let mut app = App::with_tree(cx);
+    answer(|account, _, _| {
+        STOPS.with_borrow_mut(|stops| stops.push(account.stop.clone()));
+        Ok(())
+    });
+    let mut ends = |leave: Action| {
+        app.go_back();
+        app.act(Action::Select(0));
+        app.resume();
+        app.ask();
+        app.shown();
+        let stops = STOPS.take();
+        assert!(!stops.is_empty() && stops.iter().all(|stop| !stop.is_over()));
+        app.act(leave);
+        assert!(stops.iter().all(|stop| stop.is_over()));
+    };
+    ends(Action::Cancel);
+    ends(Action::Remove(0));
+    ends(Action::Reconnect(0));
+}

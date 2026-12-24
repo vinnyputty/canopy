@@ -801,7 +801,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{Desk, base, px, size};
-    use crate::model::{ALL, Completeness, Description, Page};
+    use crate::desk::MORE;
+    use crate::model::{ALL, Completeness, Description, Gaps, Page};
     use gpui_kit::{AppContext, TestAppContext, VisualTestContext};
     use serde_json::Value;
 
@@ -1621,6 +1622,28 @@ mod tests {
             node(&state, role, label);
             node(&state, "TreeItem", "#417 Children unavailable");
             node(&state, "Status", "Some issues are unavailable");
+            visual.update(|_, cx| {
+                desk.update(cx, |s, cx| {
+                    let gap = |comments, not_selected| Gaps {
+                        comments,
+                        not_selected,
+                        ..Gaps::default()
+                    };
+                    let gaps = [(417, gap(true, false)), (419, gap(false, true))];
+                    s.page = s.page.clone().with_gaps(&gaps.into(), true);
+                    s.refresh(None);
+                    cx.notify();
+                })
+            });
+            let state = tree(&mut visual);
+            node(&state, "TreeItem", "#417 Children and comments unavailable");
+            node(&state, "TreeItem", "#419 Repository not selected");
+            node(&state, "Status", MORE);
+            assert!(state.to_string().contains("because its repository isn’t selected"));
+            visual.simulate_keystrokes("n");
+            let tasks = tree(&mut visual);
+            node(&tasks, "Status", &format!("Incomplete results. {MORE}"));
+            visual.simulate_keystrokes("escape");
         }
     }
 }

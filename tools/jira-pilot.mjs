@@ -27,6 +27,7 @@ export async function runJiraPilot(args, input, output, fetcher = fetch) {
           {
             single: true,
             descriptions: true,
+            partial: true,
           },
         );
       } catch {}

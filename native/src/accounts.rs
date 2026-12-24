@@ -4,9 +4,10 @@ use crate::{
     limits::{Limit, wait_message},
     live::{self, Check},
     model::{Connection, Page, Provider},
-    pilot::{Reader, Session},
+    pilot::{Reader, Session, Stop},
     profile::Profile,
 };
+pub(crate) use crate::live::{DENIED, GONE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
@@ -16,8 +17,6 @@ pub(crate) mod text;
 
 pub const EXPIRED: &str = "Access expired. Reconnect this account.";
 pub const OFFLINE: &str = "Provider unavailable. Check your network and retry.";
-pub const DENIED: &str = "Access denied. Check the selected repositories or Jira permissions.";
-pub const GONE: &str = "The issue was deleted or moved, or this account can't see it.";
 pub const LIMITED: &str = "Read limit reached. Try again later.";
 pub const UNAVAILABLE: &str = "This can't be changed on this issue.";
 /// The account added a comment that may be the one a check looks for.
@@ -45,6 +44,9 @@ pub struct Account {
     pub temporary: bool,
     #[serde(skip)]
     pub limit: Limit,
+    /// Ends the reads of trees. Changes are always finished.
+    #[serde(skip)]
+    pub stop: Stop,
 }
 
 /// Sends a new title to the provider, or only checks whether one arrived.
@@ -151,7 +153,11 @@ fn request(
     if response["ok"] == true {
         return Ok(response["data"].take());
     }
-    Err(match response["error"].as_str() {
+    Err(reason(&response))
+}
+
+fn reason(response: &Value) -> &'static str {
+    match response["error"].as_str() {
         Some("expired") => EXPIRED,
         Some("denied") => DENIED,
         Some("gone") => GONE,
@@ -160,7 +166,17 @@ fn request(
         Some("unavailable") => UNAVAILABLE,
         Some("another") => ANOTHER,
         _ => DETAILS,
-    })
+    }
+}
+
+/// What each GitHub address of one request brought.
+fn answers(mut data: Value) -> Check<Vec<Check<Value>>> {
+    let answers = data.as_array_mut().ok_or("Invalid provider response")?;
+    let each = answers.iter_mut().map(|answer| match answer.get_mut("data") {
+        Some(data) => Ok(data.take()),
+        None => Err(reason(answer)),
+    });
+    Ok(each.collect())
 }
 
 /// Why a check couldn't say anything, if the reader said so.
@@ -178,13 +194,15 @@ fn unanswered(error: Option<&str>) -> Option<&'static str> {
 /// The provider reader, started when it is first needed and again after it stops.
 struct Worker {
     start: fn() -> Check<Reader>,
+    stop: Stop,
     running: Option<Reader>,
 }
 
 impl Worker {
-    fn new(start: fn() -> Check<Reader>) -> Self {
+    fn new(start: fn() -> Check<Reader>, stop: Stop) -> Self {
         Self {
             start,
+            stop,
             running: None,
         }
     }
@@ -193,6 +211,7 @@ impl Worker {
             Some(reader) => reader,
             None => (self.start)()?,
         };
+        self.stop.watch(&reader)?;
         let response = reader.exchange(message)?;
         self.running = Some(reader);
         Ok(response)
@@ -291,6 +310,7 @@ impl Account {
             label: field("label")?,
             temporary: false,
             limit,
+            stop: Stop::default(),
         })
     }
     pub(crate) fn edit_title(
@@ -398,7 +418,7 @@ impl Account {
         let c = self.credentials.clone();
         let limit = self.limit.clone();
         let identity = self.connection().account;
-        let mut worker = Worker::new(reader);
+        let mut worker = Worker::new(reader, self.stop.clone());
         let connected = if c.provider == "github" {
             let (repo, n) = account_roots::github(&c.repositories, input)?;
             let repo = live::intern_name(&repo);
@@ -425,13 +445,13 @@ impl Account {
                         repo,
                         n,
                         &repositories,
-                        &mut |path| {
-                            request(
+                        &mut |paths: &[String]| {
+                            answers(request(
                                 &limit,
                                 SystemTime::now,
-                                &json!({"action":"github","account":c,"path":path}),
+                                &json!({"action":"github","account":c,"paths":paths}),
                                 |message| worker.exchange(message),
-                            )
+                            )?)
                         },
                         true,
                     )

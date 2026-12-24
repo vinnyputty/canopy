@@ -18,6 +18,19 @@ pub struct Facts {
     pub priority_id: Option<String>,
     /// Counts up from the most urgent priority of the site.
     pub priority_rank: Option<u32>,
+    pub gaps: Gaps,
+}
+
+/// What could not be read about an issue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gaps {
+    /// Some or all of its children. The issue says so itself in `children_unknown`.
+    #[serde(skip)]
+    pub children: bool,
+    pub comments: bool,
+    /// Its repository isn't selected, so nothing was asked about it.
+    pub not_selected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

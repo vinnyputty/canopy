@@ -203,6 +203,7 @@ fn a_change_is_sent_with_what_the_person_saw_and_judged_by_what_comes_back() {
                 };
                 let account = Account {
                     limit: Default::default(),
+                    stop: Default::default(),
                     ..account.clone()
                 };
                 let refused = account.save_field_with(issue, &case.change, check_only, |_| {
@@ -387,7 +388,7 @@ fn nothing_is_asked_about_issues_of_another_account() {
             original: vec![],
             value: labels(&["bug"]),
         };
-        for kind in 0..7 {
+        for kind in 0..8 {
             let mut account = account.clone();
             let mut issue = issue.clone();
             match kind {
@@ -397,6 +398,10 @@ fn nothing_is_asked_about_issues_of_another_account() {
                 3 => issue.identity.project.name = "owner/other",
                 4 => issue.key = "other/repository#1".into(),
                 5 => issue.key = "ABC-x".into(),
+                6 => {
+                    issue.key = "owner/other#1".into();
+                    issue.identity.project.name = "owner/other";
+                }
                 _ => {
                     issue.identity.project.connection.provider = match provider {
                         Provider::Github => Provider::Jira,

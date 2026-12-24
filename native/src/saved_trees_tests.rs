@@ -1,5 +1,7 @@
 use super::*;
-use crate::{accounts::Credentials, live::jira_for, profile::tests::Home};
+use crate::{
+    accounts::Credentials, live::jira_for, model::Gaps, profile::tests::Home,
+};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
@@ -16,6 +18,7 @@ fn account(name: &str) -> Account {
         label: "Sam".into(),
         temporary: false,
         limit: Default::default(),
+        stop: Default::default(),
     }
 }
 
@@ -362,4 +365,28 @@ fn what_filters_need_is_saved_and_older_files_open_without_it() {
         forget(file)
     });
     assert_eq!(facts(&disk), Facts::default());
+}
+
+#[test]
+fn a_partial_tree_keeps_its_marks() {
+    let disk = Disk::new();
+    let permit = disk.trees.permit(&disk.account).unwrap();
+    let gap = |children, comments, not_selected| Gaps { children, comments, not_selected };
+    let gaps = [
+        (2, gap(true, false, false)),
+        (3, gap(false, true, false)),
+        (4, gap(false, false, true)),
+    ];
+    let page = page(&disk.account, "KEY-1", "Harbor").with_gaps(&gaps.into(), true);
+    let marks = |page: &Page| [1, 2, 3, 4].map(|id| page.gap(id));
+    let expected = marks(&page);
+    assert_eq!(expected.iter().flatten().count(), 3);
+    disk.trees.put(&permit, &page, Turn::next(), at(0), true).unwrap();
+    let (saved, _) = disk.get("KEY-1").unwrap();
+    assert!(saved.has_more() && saved.completeness() != Completeness::Complete);
+    // The text of comments isn't saved, so nobody can tell whether some of them were read.
+    let without_text = expected.map(|mark| mark.map(|mark| mark.replace("Some comments", "Comments")));
+    assert_eq!(marks(&saved).map(|mark| mark.map(str::to_owned)), without_text);
+    disk.put("KEY-1").unwrap();
+    assert!(!disk.get("KEY-1").unwrap().0.has_more());
 }
