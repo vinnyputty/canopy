@@ -11,7 +11,7 @@ use crate::{
     desk::position::Position,
     model::{Choice, Facet, SortBy},
     profile::Lock,
-    settings::{Theme, change, reload},
+    settings::{Spacing, Theme, change, reload},
 };
 use gpui_kit::{App as Cx, TestAppContext};
 use std::{os::unix::fs::{MetadataExt, PermissionsExt}, time::Duration};
@@ -389,38 +389,94 @@ fn accounts_shows_what_was_saved_while_it_loaded(cx: &mut TestAppContext) {
     assert_eq!(tabs, 3);
 }
 
-#[gpui_kit::test]
-fn an_import_that_stopped_half_way_ends_only_with_the_window_watching(cx: &mut TestAppContext) {
-    let mut app = App::new(cx);
-    leave(&app, &theirs());
-    let profile = app.profile.clone();
-    go(&mut app, Do::Look);
-    go(&mut app, Do::Import);
-    let [record, settings] = [profile.import(), profile.settings()].map(|path| std::fs::read(path).unwrap());
-    go(&mut app, Do::AskUndo);
-    go(&mut app, Do::Undo);
-    app.open_tabs();
-    app.wait(SETTLED);
-    // As if another copy of the app had died after it replaced the settings.
-    let mut record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+/// What an import leaves behind while it runs: its record, and the settings it brings.
+fn traces(app: &mut App) -> [Vec<u8>; 2] {
+    leave(app, &theirs());
+    go(app, Do::Look);
+    go(app, Do::Import);
+    let left = [app.profile.import(), app.profile.settings()];
+    let left = left.map(|path| std::fs::read(path).unwrap());
+    go(app, Do::AskUndo);
+    go(app, Do::Undo);
+    left
+}
+
+/// As if another copy of the app had died after it replaced the settings. Gives back the record.
+fn stop_half_way(app: &mut App, [record, settings]: &[Vec<u8>; 2]) -> Vec<u8> {
+    let mut record: serde_json::Value = serde_json::from_slice(record).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&app.saved()).unwrap();
     let name = account("alpha").name();
     record["accounts"][&name]["before"] = saved["accounts"][&name].clone();
     let record = serde_json::to_vec(&record).unwrap();
-    std::fs::write(profile.next_import(), &record).unwrap();
-    std::fs::write(profile.settings(), &settings).unwrap();
+    std::fs::write(app.profile.next_import(), &record).unwrap();
+    std::fs::write(app.profile.settings(), settings).unwrap();
+    let profile = app.profile.clone();
     app.v.update(|_, cx| reload(&profile, cx));
+    assert_eq!(look_now(app).theme, Theme::Dark);
+    record
+}
+
+/// The import is taken back, and the window shows and keeps the settings from before it.
+fn is_taken_back(app: &mut App) {
+    let profile = app.profile.clone();
+    assert!(!profile.next_import().exists() && !profile.settings().exists());
+    assert_eq!(look_now(app).theme, Theme::System);
+    app.v.update(|_, cx| change(cx, |c| c.spacing = Spacing::Compact));
+    assert!(!std::fs::read_to_string(profile.settings()).unwrap().contains("theme"));
+}
+
+#[gpui_kit::test]
+fn an_import_that_stopped_half_way_ends_only_with_the_window_watching(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let profile = app.profile.clone();
+    let traces = traces(&mut app);
+    app.open_tabs();
+    app.wait(SETTLED);
+    let record = stop_half_way(&mut app, &traces);
     let before = app.saved();
     app.press("d");
     app.wait(SETTLED * 3);
     assert_eq!((app.saved(), app.problem()), (before, ""));
     assert_eq!(std::fs::read(profile.next_import()).unwrap(), record);
-    assert_eq!(std::fs::read(profile.settings()).unwrap(), settings);
+    assert_eq!(std::fs::read(profile.settings()).unwrap(), traces[1]);
     assert_eq!(look_now(&mut app).theme, Theme::Dark);
 
     app.act(Action::Cancel);
     assert_eq!(app.problem(), "");
     assert!(app.on_disk().tabs[0].arrangement.hide_done);
-    assert!(!profile.next_import().exists() && !profile.settings().exists());
-    assert_eq!(look_now(&mut app).theme, Theme::System);
+    is_taken_back(&mut app);
+}
+
+#[gpui_kit::test]
+fn opening_tabs_or_disconnecting_can_end_an_import_too(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let traces = traces(&mut app);
+    stop_half_way(&mut app, &traces);
+    app.open_tabs();
+    assert_eq!(app.problem(), "");
+    is_taken_back(&mut app);
+
+    app.act(Action::Cancel);
+    std::fs::remove_file(app.profile.settings()).unwrap();
+    stop_half_way(&mut app, &traces);
+    app.act(Action::Remove(0));
+    app.act(Action::Confirm(0));
+    app.shown();
+    assert_eq!(app.problem(), "");
+    is_taken_back(&mut app);
+}
+
+#[gpui_kit::test]
+fn an_import_that_cannot_be_read_holds_up_no_save(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.wait(SETTLED);
+    let path = app.profile.next_import();
+    for record in ["damaged", r#"{"version":99}"#] {
+        std::fs::write(&path, record).unwrap();
+        let before = app.on_disk().tabs[0].arrangement.hide_done;
+        app.press("d");
+        app.wait(SETTLED * 3);
+        assert_ne!(app.on_disk().tabs[0].arrangement.hide_done, before, "{record}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), record);
+    }
 }

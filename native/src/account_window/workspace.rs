@@ -417,10 +417,6 @@ impl Store {
         }
         self.locked()
     }
-    /// Whether an import or an undo is still open.
-    fn is_changing(&self) -> bool {
-        self.profile.next_import().symlink_metadata().is_ok()
-    }
     /// Replaces the workspace file in one step. The caller holds the lock.
     fn write(&self, bytes: &[u8]) -> Check<()> {
         self.profile
@@ -748,7 +744,7 @@ impl Workspace {
 }
 
 impl Accounts {
-    pub(super) fn checkpoint(&mut self, cx: &App) -> Check<()> {
+    pub(super) fn checkpoint(&mut self, cx: &mut App) -> Check<()> {
         let (Some(i), Some(tree)) = (self.selected, self.tree.as_ref()) else {
             return Ok(());
         };
@@ -758,7 +754,9 @@ impl Accounts {
         }
         let shown = self.shown(tree.read(cx));
         let before = self.store.latest(a);
-        self.store.put(a, Some(shown.over(before)))
+        let result = self.store.put(a, Some(shown.over(before)));
+        self.restyle(cx);
+        result
     }
 
     fn shown(&self, tree: &Desk) -> Shown {

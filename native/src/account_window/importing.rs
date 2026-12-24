@@ -101,19 +101,18 @@ impl Accounts {
     /// Reads the saved workspaces again, and what can be imported or undone.
     pub(super) fn refresh_store(&mut self, cx: &mut Context<Self>) -> Check<()> {
         let result = self.store.refresh();
-        self.restyle(cx);
-        self.look_for_import();
+        self.look_for_import(cx);
         result
     }
 
     /// Shows the settings that an import or its end left in the profile.
-    pub(super) fn restyle(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restyle(&mut self, cx: &mut App) {
         if self.store.take_restyled() {
             settings::reload(&self.profile, cx);
         }
     }
 
-    pub(super) fn look_for_import(&mut self) {
+    pub(super) fn look_for_import(&mut self, cx: &mut Context<Self>) {
         let usual = self.profile.electron().map(electron::usual);
         self.importing.found = usual.is_some_and(|path| there(&path));
         self.store.claim();
@@ -124,6 +123,7 @@ impl Accounts {
         } else {
             Ok(None)
         };
+        self.restyle(cx);
     }
 
     /// Keeps what is on screen true when Settings changes beside it.
@@ -240,7 +240,7 @@ impl Accounts {
         self.screen = Screen::List;
         self.importing.choosing = false;
         self.importing.show(Step::Missing);
-        self.look_for_import();
+        self.look_for_import(cx);
         self.importing.opener.focus(w, cx);
     }
 

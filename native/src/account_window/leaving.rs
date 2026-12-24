@@ -190,7 +190,7 @@ impl Accounts {
         }
     }
 
-    fn last_save(&mut self, cx: &App) {
+    fn last_save(&mut self, cx: &mut App) {
         if !self.leaves()
             && let Err(e) = self.checkpoint(cx)
         {

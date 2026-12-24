@@ -322,7 +322,7 @@ impl Accounts {
                     s.problem = also(s.problem, e);
                 }
             }
-            s.look_for_import();
+            s.look_for_import(cx);
         });
     }
     fn run<T: Send + 'static>(
@@ -492,7 +492,7 @@ impl Accounts {
                 if let Some(e) = trees_left {
                     s.problem = also(s.problem.or(Some("The account was disconnected.")), e);
                 }
-                s.look_for_import();
+                s.look_for_import(cx);
                 s.select(index, w, cx)
             },
         );
