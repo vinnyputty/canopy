@@ -1,6 +1,10 @@
 #[cfg(test)]
 pub(crate) mod harness;
 mod leaving;
+#[cfg(test)]
+mod holding_tests;
+#[cfg(test)]
+mod look_tests;
 mod opening;
 #[cfg(test)]
 mod refresh_timing;
@@ -12,11 +16,13 @@ use crate::{
     desk::Desk,
     handoff::Queue,
     live::Check,
+    look::{Look, look, u},
     model::{Page, Provider},
     pilot::Session,
     placement::Placement,
     profile::Profile,
     saved_trees::{Permit, SavedTrees, Turn},
+    settings,
 };
 use gpui_kit::{
     component::input::{Input, InputState},
@@ -75,6 +81,8 @@ enum Action {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Services {
+    /// Reads the tree that the command line describes.
+    pub(crate) tree: fn() -> Check<Tree>,
     pub(crate) load: fn(&Profile) -> Check<Book>,
     pub(crate) save: fn(Book, &Profile) -> Check<Book>,
     pub(crate) verify: fn(Credentials) -> Check<Account>,
@@ -90,6 +98,7 @@ pub(crate) struct Services {
 impl Default for Services {
     fn default() -> Self {
         Self {
+            tree: crate::pilot::connect,
             load: Book::load,
             save: Book::save,
             verify: Account::verify,
@@ -633,20 +642,13 @@ const STORE: &str = if cfg!(target_os = "linux") {
 
 const DISCONNECT: &str = "This removes the pilot connection, saved tabs and views, pinned and recent roots, and the issue trees saved on this computer. The provider token stays valid.";
 
-const BG: u32 = 0x141c22;
-const PANEL: u32 = 0x1b262e;
-const EDGE: u32 = 0x30414b;
-const INK: u32 = 0xe6eef1;
-const MUTED: u32 = 0xa1b5c1;
-const TEAL: u32 = 0x80ddcd;
-const WARN: u32 = 0xffac79;
 fn row() -> Div {
-    div().flex().items_center().gap(px(9.)).flex_wrap()
+    div().flex().items_center().gap(u(9.)).flex_wrap()
 }
-fn label(value: impl Into<SharedString>) -> Div {
+fn label(l: Look, value: impl Into<SharedString>) -> Div {
     div()
-        .text_color(rgb(MUTED))
-        .text_size(px(13.))
+        .text_color(rgb(l.soft))
+        .text_size(u(13.))
         .child(value.into())
 }
 fn button(
@@ -655,6 +657,7 @@ fn button(
     a: Action,
     cx: &mut Context<Accounts>,
 ) -> Stateful<Div> {
+    let l = look(cx);
     let name = name.into();
     let primary = matches!(
         a,
@@ -664,24 +667,26 @@ fn button(
         .id(id)
         .role(Role::Button)
         .aria_label(name.clone())
-        .rounded(px(6.))
-        .px(px(12.))
-        .py(px(7.))
+        .rounded(u(6.))
+        .px(u(12.))
+        .py(u(6.))
         .cursor_pointer()
-        .bg(rgb(if primary { TEAL } else { EDGE }))
+        .bg(rgb(if primary { l.fill } else { l.panel }))
         .text_color(rgb(if primary {
-            BG
+            l.on_fill
         } else if matches!(
             a,
             Action::Remove(_)
                 | Action::Confirm(_)
                 | Action::Leave(Choice::Discard | Choice::SkipSaving)
         ) {
-            WARN
+            l.warning
         } else {
-            INK
+            l.ink
         }))
-        .hover(move |d| d.bg(rgb(if primary { 0xa1efdc } else { 0x3d5460 })))
+        .border_1()
+        .border_color(rgb(if primary { l.fill } else { l.outline }))
+        .hover(move |d| d.bg(rgb(if primary { l.accent } else { l.hover })))
         .child(name)
         .on_click(cx.listener(move |s, _, w, cx| s.act(a, w, cx)))
 }
@@ -698,17 +703,23 @@ fn account_label(a: &Account) -> String {
         c.scope()
     )
 }
-fn field(name: &'static str, state: &Entity<InputState>) -> Div {
+fn field(l: Look, name: &'static str, state: &Entity<InputState>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(5.))
-        .child(label(name))
-        .child(Input::new(state).aria_label(name))
+        .gap(u(5.))
+        .child(label(l, name))
+        .child(Input::new(state).aria_label(name).bg(rgb(l.bg)))
 }
 impl Render for Accounts {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use self::Action::*;
+        let l = look(cx);
+        let home = match &self.tree {
+            Some(tree) if self.leaving.is_none() => tree.focus_handle(cx),
+            _ => self.focus.clone(),
+        };
+        settings::hold(&home, w, cx);
         if let Some(leaving) = self.leaving {
             return self.leaving_panel(leaving, cx).into_any_element();
         }
@@ -716,16 +727,16 @@ impl Render for Accounts {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(px(14.))
-            .bg(rgb(BG))
-            .text_color(rgb(INK));
+            .text_size(u(14.))
+            .bg(rgb(l.bg))
+            .text_color(rgb(l.ink));
         if let Some(tree) = &self.tree {
             if let Some(i) = self.selected {
                 panel = panel.child(
                     row()
-                        .bg(rgb(PANEL))
-                        .px(px(14.))
-                        .py(px(6.))
+                        .bg(rgb(l.panel))
+                        .px(u(14.))
+                        .py(u(5.))
                         .child(button("accounts", "‹ Accounts", Cancel, cx))
                         .when(self.unsaved, |d| {
                             d.child(button(
@@ -736,7 +747,7 @@ impl Render for Accounts {
                             ))
                         })
                         .child(
-                            label(account_label(&self.book.entries[i]))
+                            label(l, account_label(&self.book.entries[i]))
                                 .min_w_0()
                                 .flex_1()
                                 .truncate(),
@@ -750,28 +761,36 @@ impl Render for Accounts {
             }
             if let Some(message) = self.problem {
                 panel = panel.child(
-                    label(message)
+                    label(l, message)
                         .id("workspace-status")
                         .role(Role::Status)
                         .aria_label(message)
-                        .text_color(rgb(WARN)),
+                        .px(u(14.))
+                        .text_color(rgb(l.warning)),
                 )
             }
             if self.opening() {
                 panel = panel.child(
-                    label(opening::OPENING)
+                    label(l, opening::OPENING)
                         .id("command-status")
                         .role(Role::Status)
-                        .aria_label(opening::OPENING),
+                        .aria_label(opening::OPENING)
+                        .px(u(14.)),
                 )
             }
             if self.naming {
                 panel = panel.child(
                     row()
+                        .px(u(14.))
+                        .py(u(4.))
                         .child(
                             div()
-                                .w(px(250.))
-                                .child(Input::new(&self.view_name).aria_label("View name")),
+                                .w(u(250.))
+                                .child(
+                                    Input::new(&self.view_name)
+                                        .aria_label("View name")
+                                        .bg(rgb(l.bg)),
+                                ),
                         )
                         .child(button("save-name", "Save", SaveView, cx))
                         .child(button("cancel-name", "Cancel", CancelView, cx)),
@@ -793,22 +812,27 @@ impl Render for Accounts {
         };
         let mut content = div()
             .w_full()
-            .max_w(px(670.))
+            .max_w(u(670.))
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .p(px(24.))
-            .child(label("CANOPY PILOT").text_color(rgb(TEAL)))
+            .gap(u(14.))
+            .p(u(24.))
+            .child(
+                row()
+                    .justify_between()
+                    .child(label(l, "CANOPY PILOT").text_color(rgb(l.accent)))
+                    .child(settings::button(false)),
+            )
             .child(
                 div()
-                    .text_size(px(25.))
+                    .text_size(u(25.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(heading),
             );
         if let Some(error) = self.problem {
             content = content.child(
-                label(error)
-                    .text_color(rgb(WARN))
+                label(l, error)
+                    .text_color(rgb(l.warning))
                     .id("error")
                     .role(Role::Alert)
                     .aria_label(error),
@@ -825,7 +849,7 @@ impl Render for Accounts {
             };
             content = content
                 .child(
-                    label(status)
+                    label(l, status)
                         .id("progress")
                         .role(Role::Status)
                         .aria_label(status),
@@ -841,7 +865,7 @@ impl Render for Accounts {
                     if !self.writable {
                         content = content.child(
                             row()
-                                .child(label(format!(
+                                .child(label(l, format!(
                                     "{STORE} unavailable. New connections will last until you quit."
                                 )))
                                 .child(button("retry", "Retry", Retry, cx)),
@@ -856,13 +880,13 @@ impl Render for Accounts {
                             }),
                     );
                     if self.book.entries.is_empty() {
-                        content=content.child(label("Connect an account to open a read-only issue tree. Your Electron connections stay separate."));
+                        content=content.child(label(l, "Connect an account to open a read-only issue tree. Your Electron connections stay separate."));
                     }
                     let bounds = self.account_rows.clone();
                     let mut rows = div()
                         .flex()
                         .flex_col()
-                        .gap(px(14.))
+                        .gap(u(l.gap() + 6.))
                         .on_children_prepainted(move |rows, _, _| *bounds.borrow_mut() = rows);
                     for (i, a) in self.book.entries.iter().enumerate() {
                         let selected = self.selected == Some(i);
@@ -876,17 +900,17 @@ impl Render for Accounts {
                                 .when(selected, |d| d.aria_active_descendant())
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
-                                .px(px(14.))
-                                .py(px(12.))
-                                .rounded(px(6.))
+                                .gap(u(8.))
+                                .px(u(14.))
+                                .py(u(l.gap() + 4.))
+                                .rounded(u(6.))
                                 .border_1()
-                                .border_color(rgb(if selected { TEAL } else { EDGE }))
-                                .bg(rgb(PANEL))
+                                .border_color(rgb(if selected { l.accent } else { l.outline }))
+                                .bg(rgb(l.panel))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |s, _, w, cx| s.act(Select(i), w, cx)))
                                 .child(div().flex_1().min_w_0().truncate().child(text))
-                                .child(label(if a.temporary { "Session only" } else { STORE })),
+                                .child(label(l, if a.temporary { "Session only" } else { STORE })),
                         )
                     }
                     if !self.book.entries.is_empty() {
@@ -904,9 +928,9 @@ impl Render for Accounts {
                         };
                         content = content
                             .child(self.saved_controls(a, cx))
-                            .child(field("Issue key or URL", &self.root))
+                            .child(field(l, "Issue key or URL", &self.root))
                             .child(
-                                label(hint.clone())
+                                label(l, hint.clone())
                                     .id("issue-hint")
                                     .role(Role::Label)
                                     .aria_label(hint),
@@ -920,21 +944,21 @@ impl Render for Accounts {
                     }
                 }
                 Screen::SaveFailed => {
-                    content=content.child(label("No saved connection was changed. Reload to check the current accounts."))
+                    content=content.child(label(l, "No saved connection was changed. Reload to check the current accounts."))
                     .child(row().when(self.fallback.is_some(),|d|d.child(button("temporary","Use for this session",Temporary,cx)))
                     .child(button("retry","Reload accounts",Retry,cx)).child(button("cancel","Cancel",Cancel,cx)));
                 }
                 Screen::Confirm(i) => {
-                    content=content.child(label(account_label(&self.book.entries[i])))
-                  .child(label(DISCONNECT).id("disconnect-scope").role(Role::Label).aria_label(DISCONNECT))
+                    content=content.child(label(l, account_label(&self.book.entries[i])))
+                  .child(label(l, DISCONNECT).id("disconnect-scope").role(Role::Label).aria_label(DISCONNECT))
                   .child(row().child(button("confirm","Disconnect",Confirm(i),cx)).child(button("cancel","Cancel",Cancel,cx)));
                 }
                 Screen::Form { jira, replace } => {
                     if jira {
                         content = content
-                            .child(field("Jira Cloud site", &self.scope))
-                            .child(field("Atlassian email", &self.email))
-                            .child(row().child(label("Token type")).child(button(
+                            .child(field(l, "Jira Cloud site", &self.scope))
+                            .child(field(l, "Atlassian email", &self.email))
+                            .child(row().child(label(l, "Token type")).child(button(
                                 "type",
                                 if self.scoped {
                                     "Scoped  ·  switch to classic"
@@ -945,12 +969,12 @@ impl Render for Accounts {
                                 cx,
                             )))
                     } else {
-                        content=content.child(field("Repositories under one owner",&self.scope))
-                        .child(label("Separate repositories with commas. Use a fine-grained token with read access to issues in each repository."));
+                        content=content.child(field(l, "Repositories under one owner",&self.scope))
+                        .child(label(l, "Separate repositories with commas. Use a fine-grained token with read access to issues in each repository."));
                     }
                     let temporary = replace.is_some_and(|i| self.book.entries[i].temporary);
-                    content=content.child(field(if jira{"API token"}else{"Fine-grained token"},&self.token))
-                    .child(label(if temporary||!self.writable{"This connection lasts until you quit."}else{"Connect verifies read access and saves the token in your system credential store."}))
+                    content=content.child(field(l, if jira{"API token"}else{"Fine-grained token"},&self.token))
+                    .child(label(l, if temporary||!self.writable{"This connection lasts until you quit."}else{"Connect verifies read access and saves the token in your system credential store."}))
                     .child(row().when(self.writable&&!temporary,|d|d.child(button("connect",if replace.is_some(){"Reconnect"}else{"Connect"},Connect,cx)))
                         .when(replace.is_none()||temporary,|d|d.child(button("temporary","Use for this session",Temporary,cx)))
                         .child(button("cancel","Cancel",Cancel,cx)));

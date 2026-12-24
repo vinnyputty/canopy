@@ -5,6 +5,7 @@ use super::open;
 use crate::{
     account_window::{Accounts, harness},
     desk::edit::Problem,
+    settings::{self, Palette, Settings},
 };
 use gpui_kit::{Context, Window};
 use std::{ffi::OsString, io::Write, process::ExitCode, time::Duration};
@@ -14,6 +15,10 @@ const FINDS: &str = "TEAM-22";
 /// Puts the new window in the state the parent test asked for, then says so.
 pub fn opened(w: &mut Window, cx: &mut Context<Accounts>) {
     let state = std::env::var("CANOPY_TEST_STATE").unwrap_or_default();
+    if state == "choose" {
+        println!("app: ready with {:?}", cx.global::<Settings>().choices.palette);
+        return settings::change(cx, |choices| choices.palette = Palette::Forest);
+    }
     cx.spawn_in(w, async move |this, cx| {
         let mut ready = false;
         while !ready {
@@ -83,16 +88,25 @@ fn the_app() {
 mod headless {
     use super::super::{Profile, handoff};
     use super::{FINDS, harness};
-    use crate::{instance, profile::tests::Home};
+    use crate::{
+        instance::{self, Answer, Launch},
+        profile::tests::Home,
+    };
     use std::{
         io::{BufRead, BufReader, Read},
-        os::unix::process::{CommandExt, ExitStatusExt},
+        os::unix::{
+            net::{UnixListener, UnixStream},
+            process::{CommandExt, ExitStatusExt},
+        },
         process::{Child, Command, Stdio},
         time::{Duration, Instant},
     };
 
     /// Longer than any wait the app allows itself.
     const LONGEST: Duration = Duration::from_secs(25);
+
+    /// No message bus is there, unless a test listens.
+    const BUS: &str = "bus";
 
     struct App(Child);
 
@@ -121,7 +135,10 @@ mod headless {
             .env_remove("WAYLAND_DISPLAY")
             .env("HOME", home.path())
             .env("XDG_RUNTIME_DIR", home.path())
-            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", home.path().join(BUS).display()),
+            )
             .env("CANOPY_USER_DATA", profile.isolated_name().unwrap())
             .env("CANOPY_TEST_STATE", state)
             .env(
@@ -162,13 +179,18 @@ mod headless {
             arguments: &[&str],
         ) -> Self {
             let mut app = start(profile, home, state, limits, arguments);
-            let mut output = BufReader::new(app.0.stdout.as_mut().unwrap());
+            app.wait();
+            app
+        }
+        /// Returns what the app says once it is ready.
+        fn wait(&mut self) -> String {
+            let mut output = BufReader::new(self.0.stdout.as_mut().unwrap());
             let mut line = String::new();
             while !line.contains("app: ready") {
                 line.clear();
                 if output.read_line(&mut line).unwrap() == 0 {
                     let mut errors = String::new();
-                    app.0
+                    self.0
                         .stderr
                         .take()
                         .unwrap()
@@ -177,7 +199,7 @@ mod headless {
                     panic!("the app ended before it was ready: {errors}");
                 }
             }
-            app
+            line
         }
         /// Signals the one process this value started and has not yet waited for.
         fn signal(&mut self, signal: libc::c_int) {
@@ -426,6 +448,57 @@ mod headless {
         let ended = App::ready(&profile, &home, "loading", &[]).stopped(libc::SIGTERM);
         assert_eq!((ended.code, ended.errors.as_str()), (Some(0), ""));
         assert_eq!(saved(&profile), before);
+    }
+
+    /// Starts the app on a desktop that never says whether it is light or dark. The app waits for
+    /// that before it opens its window, and for as long as the stream is kept.
+    fn windowless(profile: &Profile, home: &Home, state: &str) -> (App, UnixStream) {
+        let bus = UnixListener::bind(home.path().join(BUS)).unwrap();
+        let app = start(profile, home, state, "true", &[]);
+        (app, bus.accept().unwrap().0)
+    }
+
+    #[test]
+    fn a_launch_can_be_stopped_before_its_window_opens() {
+        let home = Home::new();
+        let profile = profile(&home);
+        let before = saved(&profile);
+        let (app, _bus) = windowless(&profile, &home, "");
+        let ended = app.stopped(libc::SIGTERM);
+        assert_eq!((ended.code, ended.errors.as_str()), (Some(0), ""));
+        assert_eq!(saved(&profile), before);
+    }
+
+    #[test]
+    fn a_second_launch_reaches_an_app_without_a_window_yet() {
+        let home = Home::new();
+        let profile = profile(&home);
+        let (mut app, _bus) = windowless(&profile, &home, "command");
+        let command = [handoff::SWITCH.into(), harness::issue("alpha", "TEAM-10", "TEAM-12")];
+        let launch = instance::launch(&profile, &command, instance::PATIENCE);
+        assert!(matches!(launch, Ok(Launch::Running(Answer::Shown))));
+        app.wait();
+        assert_eq!(app.stopped(libc::SIGTERM).code, Some(0));
+        assert!(saved(&profile).contains("TEAM-12"));
+    }
+
+    #[test]
+    fn only_the_workspace_saves_a_new_look() {
+        let home = Home::new();
+        let profile = profile(&home);
+        let ocean = r#"{"palette":"ocean"}"#;
+        std::fs::write(profile.settings(), ocean).unwrap();
+        let look = || std::fs::read_to_string(profile.settings()).unwrap();
+        for (arguments, kept) in [
+            (&["helper", "a tree"][..], ocean),
+            (&[], r#"{"palette":"forest"}"#),
+        ] {
+            let mut app = start(&profile, &home, "choose", "true", arguments);
+            assert!(app.wait().contains("with Ocean"));
+            // It says so just before it changes the look.
+            std::thread::sleep(Duration::from_secs(1));
+            assert_eq!(look(), kept);
+        }
     }
 
     #[test]

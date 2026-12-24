@@ -133,6 +133,30 @@ Choose **Roots** above a tree, or press B.
 
 Pinned and recent roots also appear under the account in Accounts. If a root can't be opened, the pilot says why and keeps it in the list.
 
+### Change the theme and text size
+
+Choose **Settings** on Accounts or above a tree (the gear in a narrow window), or press ⌘, (Ctrl+, on Linux). Settings opens over what you were doing, and Escape or **Done** takes you back to it.
+
+| Setting     | Choices                  | What it changes                                                                  |
+| ----------- | ------------------------ | -------------------------------------------------------------------------------- |
+| Theme       | System, Light or Dark    | System follows your computer, and switches when it does.                         |
+| Palette     | Default, Ocean or Forest | The colors. Each palette has a light and a dark version.                         |
+| Text size   | Small, Medium or Large   | The size of everything in the window. Issue titles are 11, 13 or 15 pixels.      |
+| Row spacing | Compact or Comfortable   | The space between rows in trees, Next tasks and Accounts. The graph is the same. |
+
+A change shows at once, in every tree, saved view and list, and is saved at once. **Reset appearance** goes back to System and Default. **Reset reading** goes back to Medium and Comfortable. Your tabs, selection, scroll position, open menu and unfinished edit stay as they are.
+
+Press Tab to go to the next setting, the arrow keys to choose, and Escape to close.
+
+The settings apply to the whole app, whichever account you use. Each [profile](#use-a-separate-profile) has its own. The pilot keeps them in `settings-v1.json` beside the workspace file:
+
+- If the file is damaged, the pilot starts with the usual look and leaves your tabs, views and accounts alone. The next change you make replaces the file. If only one value makes no sense, only that setting goes back to its usual value.
+- If a change can't be saved, Settings says so and the change lasts until you quit. Choose something again to retry.
+- An earlier version of the pilot ignores the file, so your settings are still there when you come back to this one.
+- A tree you [open from the command line](#open-a-live-tree) uses your settings. What you change in that window lasts until you close it.
+
+On Linux, System asks the desktop whether it's light or dark. If the desktop doesn't answer, the pilot starts in light colors. Choose Light or Dark if that's wrong.
+
 ### How trees stay current
 
 The pilot updates open trees for you. The line at the bottom of the tree shows when it last updated.
@@ -440,6 +464,7 @@ Press `/` to search by key, title, status or person. Search shows the paths to m
 | Confirm or cancel setup                        | Enter, Escape                 |
 | Open the Jira trial or disconnect              | ⌘Shift+J                      |
 | Refresh the current tree                       | ⌘R                            |
+| Open Settings                                  | ⌘, or Ctrl+, on Linux         |
 
 Following #514 opens its details in Storage and reuses that tab if it’s open. Back and Forward restore the query, folds, selection, open description, view and scroll position. They can reopen a closed tab. Canopy keeps the last tab open. If a destination is missing or fails to load, the message appears at the bottom and the current view stays put.
 

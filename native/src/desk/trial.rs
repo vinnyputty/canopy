@@ -476,8 +476,9 @@ impl Desk {
         notice: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let l = look(cx);
         use DeskAction::*;
-        let bar = bar().flex_none().h(px(33.)).px(px(14.)).bg(rgb(PANEL));
+        let bar = bar().flex_none().min_h(u(33.)).py(u(3.)).px(u(14.)).bg(rgb(l.panel));
         if self.trial.confirming {
             let prompt = if self.trial.jira {
                 "Connect to Relay and Storage? Simulated Jira reads only."
@@ -488,14 +489,15 @@ impl Desk {
             };
             return bar
                 .child(
-                    text(prompt, INK, 12.)
+                    text(prompt, l.ink, 12.)
                         .id("confirm")
                         .role(Role::Status)
-                        .aria_label(prompt),
+                        .aria_label(prompt)
+                        .flex_1()
+                        .min_w_0(),
                 )
-                .child(div().flex_1())
-                .child(self.btn("cancel", "Cancel", CancelTrial, SOFT, cx))
-                .child(self.btn("connect", "Connect", Connect, TEAL, cx));
+                .child(self.btn("cancel", "Cancel", CancelTrial, l.soft, cx))
+                .child(self.btn("connect", "Connect", Connect, l.accent, cx));
         }
         let waits = self.live_edit_account() && self.trial.is_old(self.page.root);
         let message = notice.unwrap_or(if self.trial.is_live() && waits {
@@ -531,16 +533,15 @@ impl Desk {
             .child(
                 text(
                     message.to_owned(),
-                    if notice.is_some() { 0xffac79 } else { SOFT },
+                    if notice.is_some() { l.warning } else { l.soft },
                     12.,
                 )
                 .id("notice")
                 .role(Role::Status)
                 .aria_label(message.to_owned())
-                .min_w_0()
-                .truncate(),
-            )
-            .child(div().flex_1());
+                .flex_1()
+                .min_w_0(),
+            );
         #[cfg(feature = "pilot")]
         let bar = bar.children(self.freshness_age());
         if self.trial.connected() {
@@ -557,17 +558,17 @@ impl Desk {
                         }
                     },
                     Edit(edit::Action::Open),
-                    TEAL,
+                    l.accent,
                     cx,
                 ))
             })
-            .child(self.btn("refresh", self.refresh_label(), Refresh, TEAL, cx))
+            .child(self.btn("refresh", self.refresh_label(), Refresh, l.accent, cx))
             .when(!self.trial.review, |bar| {
-                bar.child(self.btn("disconnect", "Disconnect", Disconnect, SOFT, cx))
+                bar.child(self.btn("disconnect", "Disconnect", Disconnect, l.soft, cx))
             })
         } else {
-            bar.child(self.btn("jira", "Jira trial", JiraSetup, TEAL, cx))
-                .child(self.btn("github", "GitHub trial", TrialSetup, TEAL, cx))
+            bar.child(self.btn("jira", "Jira trial", JiraSetup, l.accent, cx))
+                .child(self.btn("github", "GitHub trial", TrialSetup, l.accent, cx))
         }
     }
 }

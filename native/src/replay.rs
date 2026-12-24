@@ -20,6 +20,9 @@ mod jira;
 mod limits;
 #[cfg(feature = "pilot")]
 mod live;
+mod look;
+#[cfg(all(test, feature = "pilot"))]
+mod painted;
 pub mod model;
 #[cfg(feature = "pilot")]
 mod network;
@@ -33,6 +36,7 @@ mod profile;
 mod refresh;
 #[cfg(feature = "pilot")]
 mod saved_trees;
+mod settings;
 #[cfg(feature = "pilot")]
 mod system;
 #[cfg(all(target_os = "linux", feature = "pilot"))]

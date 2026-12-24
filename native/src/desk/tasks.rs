@@ -1,9 +1,10 @@
 use super::*;
+use crate::settings::Spacing;
 
 pub(super) struct Tasks {
     pub(super) ids: Vec<Id>,
     pub(super) cursor: Option<usize>,
-    list: ListState,
+    pub(super) list: ListState,
     focus: FocusHandle,
 }
 
@@ -38,6 +39,9 @@ impl Tasks {
             .splice_focusable(ix..ix + 1, [Some(self.focus.clone())]);
         self.list.scroll_to(top);
     }
+    pub(super) fn remeasure(&self) {
+        self.list.remeasure();
+    }
     pub(super) fn reload(&mut self, old: &Page, fresh: &Page) {
         let selected = self.cursor.map(|ix| self.ids[ix]);
         let mut current = fresh.clone();
@@ -58,6 +62,7 @@ impl Tasks {
 
 impl Desk {
     fn task_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let l = look(cx);
         let tasks = self.tasks.as_ref().unwrap();
         let id = tasks.ids[ix];
         let active = tasks.cursor == Some(ix);
@@ -86,9 +91,9 @@ impl Desk {
             issue.key, issue.title, path, issue.status, owner, evidence
         );
         let accent = if evidence.starts_with("Blocked by") {
-            0xffac79
+            l.warning
         } else {
-            SOFT
+            l.soft
         };
         let line = bar().w_full();
         #[cfg(test)]
@@ -108,46 +113,50 @@ impl Desk {
             .flex()
             .flex_col()
             .justify_center()
-            .h(px(78.))
-            .px(px(18.))
+            .h(u(match l.spacing {
+                Spacing::Compact => 66.,
+                Spacing::Comfortable => 78.,
+            }))
+            .px(u(18.))
             .border_l_2()
-            .border_color(rgb(if active { TEAL } else { BG }))
-            .bg(rgb(if active { 0x264448 } else { BG }))
-            .hover(|d| d.bg(rgb(0x243740)))
+            .border_color(rgb(if active { l.accent } else { l.bg }))
+            .bg(rgb(if active { l.selected } else { l.bg }))
+            .hover(|d| d.bg(rgb(l.hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |s, _, w, cx| s.do_it(DeskAction::RevealTask(id), w, cx)))
-            .child(text(path, SOFT, 12.).truncate())
+            .child(text(path, l.soft, 12.).truncate())
             .child(
                 line.child(
-                    text(issue.key, TEAL, 13.)
-                        .w(px(if self.trial.connected() { 160. } else { 52. }))
-                        .mr(px(8.))
+                    text(issue.key, l.accent, 13.)
+                        .w(u(if self.trial.connected() { 160. } else { 52. }))
+                        .mr(u(8.))
                         .flex_none()
                         .truncate(),
                 )
                 .child(
-                    text(issue.title, INK, 15.)
+                    text(issue.title, l.ink, l.title() + 2.)
                         .font_weight(FontWeight::SEMIBOLD)
                         .flex_1()
                         .min_w_0()
                         .truncate(),
                 )
                 .child(
-                    text(issue.status.clone(), color(&issue.status), 13.)
-                        .w(px(88.))
+                    text(issue.status.clone(), l.status(&issue.status), 13.)
+                        .w(u(88.))
                         .flex_none()
                         .truncate(),
                 ),
             )
             .child(
                 bar()
-                    .child(text(owner, SOFT, 12.).truncate())
-                    .child(text("·", SOFT, 12.))
+                    .child(text(owner, l.soft, 12.).truncate())
+                    .child(text("·", l.soft, 12.))
                     .child(text(evidence, accent, 12.).truncate()),
             )
             .into_any_element()
     }
     pub(super) fn task_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = look(cx);
         use DeskAction::*;
         let tasks = self.tasks.as_ref().unwrap();
         let root = self.page.issue(self.page.root);
@@ -161,10 +170,10 @@ impl Desk {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(rgb(INK))
-            .text_size(px(13.))
-            .line_height(px(20.))
-            .bg(rgb(BG))
+            .text_color(rgb(l.ink))
+            .text_size(u(13.))
+            .line_height(u(20.))
+            .bg(rgb(l.bg))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let key = e.keystroke.key.as_str();
                 let m = e.keystroke.modifiers;
@@ -200,15 +209,15 @@ impl Desk {
             }))
             .child(
                 bar()
-                    .h(px(54.))
-                    .px(px(18.))
+                    .min_h(u(54.))
+                    .px(u(18.))
                     .flex_none()
-                    .bg(rgb(PANEL))
-                    .child(text("Next tasks", INK, 17.).font_weight(FontWeight::BOLD))
+                    .bg(rgb(l.panel))
+                    .child(text("Next tasks", l.ink, 17.).font_weight(FontWeight::BOLD))
                     .child(
                         text(
                             format!("{}   ·   {count} unfinished", root.title),
-                            SOFT,
+                            l.soft,
                             13.,
                         )
                         .flex_1()
@@ -216,10 +225,10 @@ impl Desk {
                         .truncate(),
                     )
                     .when(self.trial.connected(), |d| {
-                        d.child(self.btn("refresh-tasks", "Refresh", Refresh, TEAL, cx))
+                        d.child(self.btn("refresh-tasks", "Refresh", Refresh, l.accent, cx))
                     })
                     .child(
-                        self.btn("leave-tasks", "Back  ×", Tasks, INK, cx)
+                        self.btn("leave-tasks", "Back  ×", Tasks, l.ink, cx)
                             .aria_label("Return to previous view"),
                     ),
             );
@@ -234,12 +243,12 @@ impl Desk {
         };
         if let Some(message) = warning {
             panel = panel.child(
-                text(message.clone(), 0xffac79, 13.)
+                text(message.clone(), l.warning, 13.)
                     .id("task-warning")
                     .role(Role::Status)
                     .aria_label(message)
-                    .px(px(18.))
-                    .py(px(6.)),
+                    .px(u(18.))
+                    .py(u(6.)),
             );
         }
         if count == 0 {
@@ -249,7 +258,7 @@ impl Desk {
                 "No unfinished issues"
             };
             panel = panel.child(
-                text(message, SOFT, 14.)
+                text(message, l.soft, 14.)
                     .id("no-tasks")
                     .role(Role::Status)
                     .aria_label(message)
@@ -277,12 +286,12 @@ impl Desk {
         panel.child(
             bar()
                 .flex_none()
-                .h(px(36.))
-                .px(px(18.))
-                .bg(rgb(PANEL))
+                .min_h(u(36.))
+                .px(u(18.))
+                .bg(rgb(l.panel))
                 .child(text(
                     "↑ ↓  Select       ↵  Show in outline       Esc  Return",
-                    SOFT,
+                    l.soft,
                     12.,
                 )),
         )

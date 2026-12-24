@@ -23,22 +23,22 @@ These decisions cover the [workspace and triage review](https://github.com/vinny
 
 ## Returning to a root
 
-| Capability                    | Decision | What it helps you do and where it stops                                                                                                                                    |
-| ----------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tabs and history              | Migrate  | Switch between roots, close a tab and return through Back or Forward. History can reopen a closed destination. One tab stays open.                                         |
-| Reopen last closed            | Migrate  | [Bring back a closed tab](README.md#return-to-a-root) with its place, filters and sort, even after a restart.                                                              |
-| Reorder tabs and close groups | Defer    | These save time with many open tabs. Test them with [larger workspaces](https://github.com/vinnyputty/canopy/issues/164).                                                  |
-| Pinned roots                  | Migrate  | [Pin the roots](README.md#return-to-a-root) you visit often, separately for each saved account. The list shows issue keys without titles.                                  |
-| Recent roots                  | Migrate  | Reopen one of the last 20 roots you had on screen. Each account has its own list.                                                                                          |
-| Parked roots                  | Defer    | Parking clears sidebar clutter while keeping a tab open. Revisit with [multi-root navigation](https://github.com/vinnyputty/canopy/issues/164).                            |
-| Command palette               | Defer    | A searchable command list helps discover less frequent actions. Check discoverability in the [keyboard review](https://github.com/vinnyputty/canopy/issues/166).           |
-| Fixed columns                 | Migrate  | Aligned keys, titles and statuses make adjacent rows easier to compare. Both views check three- and four-digit keys at two widths.                                         |
-| Custom columns and widths     | Defer    | Comparing owners and priorities side by side needs more room. Test narrow windows in the [UI review](https://github.com/vinnyputty/canopy/issues/134).                     |
-| Sibling sort                  | Migrate  | [Sort the issues under each parent](README.md#narrow-and-sort-a-tree) without changing the provider’s order. The line of tools shows when a sort is on.                    |
-| Reading preferences           | Defer    | Text size and spacing affect scanning and long descriptions. Test zoom, wrapping and focus in the [accessibility review](https://github.com/vinnyputty/canopy/issues/166). |
-| Themes                        | Defer    | Contrast affects status recognition. Check light, dark and system settings with the [accessibility review](https://github.com/vinnyputty/canopy/issues/166).               |
-| Keyboard shortcuts            | Migrate  | Use the [fixed keys](README.md#keyboard-and-history) to reach tasks, filters and history without a pointer.                                                                |
-| Shortcut editing              | Defer    | Remapping helps avoid platform conflicts. Verify conflicts and keyboard layouts in the [keyboard review](https://github.com/vinnyputty/canopy/issues/166).                 |
+| Capability                    | Decision | What it helps you do and where it stops                                                                                                                          |
+| ----------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tabs and history              | Migrate  | Switch between roots, close a tab and return through Back or Forward. History can reopen a closed destination. One tab stays open.                               |
+| Reopen last closed            | Migrate  | [Bring back a closed tab](README.md#return-to-a-root) with its place, filters and sort, even after a restart.                                                    |
+| Reorder tabs and close groups | Defer    | These save time with many open tabs. Test them with [larger workspaces](https://github.com/vinnyputty/canopy/issues/164).                                        |
+| Pinned roots                  | Migrate  | [Pin the roots](README.md#return-to-a-root) you visit often, separately for each saved account. The list shows issue keys without titles.                        |
+| Recent roots                  | Migrate  | Reopen one of the last 20 roots you had on screen. Each account has its own list.                                                                                |
+| Parked roots                  | Defer    | Parking clears sidebar clutter while keeping a tab open. Revisit with [multi-root navigation](https://github.com/vinnyputty/canopy/issues/164).                  |
+| Command palette               | Defer    | A searchable command list helps discover less frequent actions. Check discoverability in the [keyboard review](https://github.com/vinnyputty/canopy/issues/166). |
+| Fixed columns                 | Migrate  | Aligned keys, titles and statuses make adjacent rows easier to compare. Both views check three- and four-digit keys at two widths.                               |
+| Custom columns and widths     | Defer    | Comparing owners and priorities side by side needs more room. Test narrow windows in the [UI review](https://github.com/vinnyputty/canopy/issues/134).           |
+| Sibling sort                  | Migrate  | [Sort the issues under each parent](README.md#narrow-and-sort-a-tree) without changing the provider’s order. The line of tools shows when a sort is on.          |
+| Reading preferences           | Migrate  | Pick a [text size and row spacing](README.md#change-the-theme-and-text-size) for every tree and list. Descriptions wrap to fit.                                  |
+| Themes                        | Migrate  | Use System, Light or Dark with three [palettes](README.md#change-the-theme-and-text-size). Every status has a mark or a word as well as a color.                 |
+| Keyboard shortcuts            | Migrate  | Use the [fixed keys](README.md#keyboard-and-history) to reach tasks, filters and history without a pointer.                                                      |
+| Shortcut editing              | Defer    | Remapping helps avoid platform conflicts. Verify conflicts and keyboard layouts in the [keyboard review](https://github.com/vinnyputty/canopy/issues/166).       |
 
 ## Saved views and inbox
 

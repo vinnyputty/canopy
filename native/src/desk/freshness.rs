@@ -148,7 +148,7 @@ impl Desk {
                 let after = graph_rows(&self.rows).0;
                 if let (Some(old), Some(new)) = (before.get(&selected), after.get(&selected)) {
                     let mut pan = self.pan.offset();
-                    pan.y = (pan.y + px(old - new)).min(px(0.));
+                    pan.y = (pan.y + px((old - new) * self.look.scale())).min(px(0.));
                     self.pan.set_offset(pan);
                 }
             }
@@ -185,24 +185,25 @@ impl Desk {
     pub(super) fn freshness_strip(&self) -> Option<Stateful<Div>> {
         let freshness = self.trial.freshness.get(&self.page.root)?;
         let problem = freshness.problem?;
+        let l = self.look;
         Some(
             bar()
                 .id("freshness-problem")
                 .flex_none()
                 .flex_wrap()
-                .gap_y(px(0.))
-                .px(px(14.))
-                .py(px(5.))
+                .gap_y(u(0.))
+                .px(u(14.))
+                .py(u(5.))
                 .border_t_1()
-                .border_color(rgb(EDGE))
+                .border_color(rgb(l.edge))
                 .child(
-                    text(problem, 0xffac79, 12.)
+                    text(problem, l.warning, 12.)
                         .id("tree-problem")
                         .role(Role::Status)
                         .aria_label(problem),
                 )
                 .children(freshness.next.clone().map(|next| {
-                    text(next.clone(), SOFT, 12.)
+                    text(next.clone(), l.soft, 12.)
                         .id("next-update")
                         .role(Role::Label)
                         .aria_label(next)
@@ -212,8 +213,9 @@ impl Desk {
 
     pub(super) fn freshness_age(&self) -> Option<Stateful<Div>> {
         let age = self.trial.freshness.get(&self.page.root)?.age.clone();
+        let l = self.look;
         Some(
-            text(age.clone(), SOFT, 12.)
+            text(age.clone(), l.soft, 12.)
                 .id("tree-age")
                 .role(Role::Label)
                 .aria_label(age)

@@ -11,6 +11,7 @@ pub(crate) struct FocusList {
     pub(crate) focus: FocusHandle,
     items: Vec<FocusHandle>,
     shown: Option<usize>,
+    room: (Pixels, Pixels),
     scroll: ScrollHandle,
     opening: bool,
     drawn: bool,
@@ -46,6 +47,7 @@ impl FocusList {
             focus: cx.focus_handle(),
             items: vec![],
             shown: None,
+            room: Default::default(),
             scroll: ScrollHandle::new(),
             opening: false,
             drawn: false,
@@ -69,7 +71,7 @@ impl FocusList {
         cx: &mut App,
     ) -> impl IntoElement + use<> {
         // The menu around the list focuses the list. Controls can be reached once they are drawn.
-        if self.opening && first.is_none() && self.focus.is_focused(w) {
+        if self.opening && self.focus.is_focused(w) {
             self.opening = !self.drawn;
             let (focus, drawn) = (self.focus.clone(), self.drawn);
             w.defer(cx, move |w, cx| match drawn {
@@ -85,10 +87,12 @@ impl FocusList {
         let focused = self.items[..items.len()]
             .iter()
             .position(|item| item.contains_focused(w, cx));
-        if focused.is_some() && focused != self.shown {
+        let room = (height, w.rem_size());
+        if focused.is_some() && (focused != self.shown || room != self.room) {
             self.scroll.scroll_to_item(focused.unwrap_or_default());
         }
         self.shown = focused;
+        self.room = room;
         let items = items
             .into_iter()
             .zip(&self.items)

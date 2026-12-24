@@ -1,6 +1,6 @@
+use crate::settings;
 use gpui_kit::{
     App, Bounds, Window, WindowBounds, WindowOptions,
-    component::{Theme, ThemeMode},
     px, size,
 };
 #[cfg(any(feature = "capture", not(feature = "pilot")))]
@@ -11,7 +11,7 @@ pub fn prepare(cx: &mut App) {
     gpui_kit::init(cx);
     #[cfg(target_os = "macos")]
     tell_focus();
-    Theme::change(ThemeMode::Dark, None, cx);
+    settings::offer(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit()

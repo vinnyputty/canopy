@@ -20,6 +20,7 @@ mod jira;
 mod limits;
 #[cfg(feature = "pilot")]
 mod live;
+mod look;
 pub mod model;
 #[cfg(feature = "pilot")]
 mod network;
@@ -33,6 +34,7 @@ mod profile;
 mod refresh;
 #[cfg(feature = "pilot")]
 mod saved_trees;
+mod settings;
 #[cfg(feature = "pilot")]
 mod system;
 #[cfg(all(target_os = "linux", feature = "pilot"))]
@@ -56,8 +58,10 @@ fn start() {
         .with_assets(assets::Assets)
         .run(move |cx| {
             desktop::prepare(cx);
+            settings::start(Default::default(), cx.window_appearance(), cx);
             gpui_kit::open_window(desktop::options(cx), cx, move |w, cx| {
                 desktop::take_focus(w);
+                settings::follow(w);
                 #[cfg(feature = "review")]
                 let create = Desk::review;
                 #[cfg(not(feature = "review"))]

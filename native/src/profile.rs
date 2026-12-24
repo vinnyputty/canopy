@@ -229,6 +229,10 @@ impl Profile {
         self.directory.join("trees-v1")
     }
 
+    pub fn settings(&self) -> PathBuf {
+        self.directory.join("settings-v1.json")
+    }
+
     pub fn window(&self) -> PathBuf {
         self.directory.join("window-v1.json")
     }
