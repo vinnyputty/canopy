@@ -403,10 +403,16 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 0 12px;
+  padding: 0 40px 0 12px;
   font-weight: 650;
+  line-height: 1.15;
   letter-spacing: -0.01em;
   -webkit-app-region: drag;
+}
+.brand span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 :root[data-platform='mac'] .brand {
   padding-left: 82px;
@@ -417,6 +423,7 @@ summary:focus-visible,
   padding-left: 78px;
 }
 .brand-mark {
+  flex: none;
   width: 22px;
   height: 22px;
 }

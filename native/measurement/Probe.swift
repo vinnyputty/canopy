@@ -140,8 +140,9 @@ struct Layout {
   let interactions: Bool
   var height: Int { electron ? 650 : 682 }
   var stripe: Int { electron ? 181 : 1 }
-  var origin: Int { large ? (electron ? 316 : 144) : (electron ? 351 : 249) }
-  var target: Int { large ? (electron ? 346 : 179) : (electron ? 321 : 214) }
+  var rowHeight: Int { electron ? 30 : 40 }
+  var origin: Int { large ? (electron ? 316 : 147) : (electron ? 351 : 267) }
+  var target: Int { large ? (electron ? 346 : 187) : (electron ? 321 : 227) }
   var clickX: Int { electron ? 478 : 288 }
   func selected(_ frame: CGImage, _ y: Int) -> Bool {
     guard let patch = frame.cropping(to: CGRect(x: stripe, y: y - 4, width: 1, height: 8)) else {
@@ -158,15 +159,16 @@ struct Layout {
       ctx.draw(patch, in: CGRect(x: 0, y: 0, width: 1, height: 1))
       return true
     }
-    let colors = electron ? [[101, 152, 209], [76, 130, 195]] : [[128, 221, 205]]
+    let colors = electron ? [[101, 152, 209], [76, 130, 195]] : [[103, 160, 223]]
     return ok
       && colors.contains { color in (0..<3).allSatisfy { abs(Int(rgba[$0]) - color[$0]) < 30 } }
   }
-  var matchY: Int { electron ? 412 : 214 }
+  // A search adds a line with the number of matches above the native tree.
+  var matchY: Int { electron ? 412 : 258 }
   func searchRows(_ image: CGImage, y: Int? = nil) throws -> Data {
     let rect = CGRect(
       x: electron ? 290 : 65, y: (y ?? matchY) - 12, width: electron ? 275 : 290,
-      height: electron ? 54 : 59)
+      height: rowHeight + 24)
     guard let crop = image.cropping(to: rect),
       let context = CGContext(
         data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8,
@@ -183,7 +185,7 @@ struct Layout {
     for (x, width) in crops {
       guard let row = image.cropping(to: CGRect(x: x, y: y - 15, width: width, height: 30))
       else { throw Failure("Missing row for " + key) }
-      for scale in large ? [1, 2] : [1] {
+      for scale in [1, 2] {
         let text = try recognize(row, scale: scale)
         let keyMatches =
           large
@@ -212,10 +214,15 @@ struct Layout {
       row = image
     }
     let request = VNRecognizeTextRequest()
-    // Pin the recognizer used to qualify the large fixture on the review Mac.
-    if large { request.revision = 2 }
+    // Pin the recognizer that was tried with both fixtures on the review Mac.
+    request.revision = 2
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
+    // Other apps can keep the Neural Engine's compiler busy for minutes.
+    for (stage, devices) in try request.supportedComputeStageDevices {
+      request.setComputeDevice(
+        devices.first { if case .cpu = $0 { true } else { false } }, for: stage)
+    }
     try VNImageRequestHandler(cgImage: row).perform([request])
     return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
       separator: " ")
@@ -358,7 +365,7 @@ func exercise(
     if action == "scroll" {
       guard
         let event = CGEvent(
-          scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: electron ? -90 : -105,
+          scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-3 * layout.rowHeight),
           wheel2: 0, wheel3: 0)
       else { throw Failure("Cannot create scroll input") }
       event.location = point
@@ -374,7 +381,7 @@ func exercise(
         continue
       }
       guard display - start >= input else { continue }
-      let pixels = try layout.searchRows(image, y: layout.target + (electron ? 30 : 35))
+      let pixels = try layout.searchRows(image, y: layout.target + layout.rowHeight)
       if changes.last?.0 != pixels {
         changes.append(
           (
@@ -663,7 +670,7 @@ func observe(
             let match = try layout.validate(
               result, y: layout.matchY, key: "202", title: "Service 16")
             let next = try layout.validate(
-              result, y: layout.matchY + (layout.electron ? 30 : 35), key: "1102",
+              result, y: layout.matchY + layout.rowHeight, key: "1102",
               title: "Service 28")
             rows.append(match + " / " + next)
           }
@@ -684,7 +691,7 @@ func observe(
           for (index, (action, key, title, nextKey, nextTitle)) in expected.enumerated() {
             do {
               let row = try await Task.detached {
-                let height = layout.electron ? 30 : 35
+                let height = layout.rowHeight
                 let first = try layout.validate(
                   extra[index], y: layout.target + height, key: key, title: title)
                 let second = try layout.validate(

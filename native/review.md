@@ -1,6 +1,6 @@
 # Offline desktop review
 
-Prepare the two review apps on an Apple Silicon Mac. Stop before opening them. A desktop session needs separate approval for the exact pair and exclusive use of the desktop. This doesn't change either installed app.
+The review pair is Canopy and Canopy Electron with the same offline issues, for [measuring](../docs/gpui-baseline.md) and for comparing them side by side. Prepare it on an Apple Silicon Mac. Stop before opening the apps. A desktop session needs separate approval for the exact pair and exclusive use of the desktop. This doesn't change either installed app.
 
 ## Prepare and verify
 
@@ -48,11 +48,11 @@ CANOPY_DESKTOP_TOKEN=approved-session bazel run //native:measure-review -- "<man
 
 The command opens one app at a time, selects #2 from #1 and types `region 3`. On large pairs with `interactions: true`, it clears the search, collapses and expands #2, refreshes the local tree and scrolls three rows. Earlier large pairs finish after search. The small pair still measures selection from #419 to #417.
 
-The command prints each warmup separately. Look for `Desktop comparison passed`, medians and ranges over five measured launches per app, and the JSON report path. Read `startupMs` for launch through the visible selection change and `searchMs` for the last keystroke through the visible results. Read `collapseMs`, `expandMs`, `refreshMs` and `scrollMs` for input through the first frame with the expected rows. Exit 0 means all twelve trials and the final verification passed. A failure names the step, keeps the partial report once created and exits nonzero. Check that the review window closed before retrying. See the [measurements](../docs/gpui-baseline.md#large-tree-interactions) for timing boundaries.
+The command prints each warmup separately. Look for `Desktop comparison passed`, medians and ranges over five measured launches per app, and the JSON report path. Read `startupMs` for launch through the visible selection change and `searchMs` for the last keystroke through the visible results. Read `collapseMs`, `expandMs`, `refreshMs` and `scrollMs` for input through the first frame with the expected rows. Exit 0 means all twelve trials and the final verification passed. A failure names the step, keeps the partial report once created and exits nonzero. Check that the review window closed before retrying. See the [measurements](../docs/gpui-baseline.md#a-tree-with-10101-issues) for timing boundaries.
 
-## Review sheet for the approved session
+## Review sheet
 
-Both apps use their own renderers with bundled GitHub responses. Electron uses a temporary profile. Its cleanup helper waits for Electron to exit. Confirm the directory disappears after quit. The [offline follow-up](acceptance.md#offline-follow-up) describes what the rehearsal covered. Native keeps the session in memory. Neither needs an account or checks for updates. Provider writes are disabled. Leave the clipboard, external links and timing tools alone.
+Both apps use their own renderers with bundled GitHub responses. Electron uses a temporary profile. Its cleanup helper waits for Electron to exit. Confirm the directory disappears after quit. Native keeps the session in memory. Neither needs an account or checks for updates. Provider writes are disabled. Leave the clipboard, external links and timing tools alone.
 
 | Task                | What to check                                                                                                                                                                                                                                                                          |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,4 +63,4 @@ Both apps use their own renderers with bundled GitHub responses. Electron uses a
 | Narrow the window   | Repeat the blocker and Back at 920 × 600 in both apps. Check clipping, key and status alignment, body scrolling and keyboard access. Continue to 640 × 380 of content in Native (640 × 412 including the title bar on the review Mac). Electron’s minimum is 920 × 600.                |
 | Failed load         | `bazel run //native:check` covers a missing Electron root (#999) and native failed reads with the previous position retained. The pair has no failure switch. If a load fails, record the message, what remains visible and whether retry works. Otherwise leave the human check open. |
 
-Record completion, wrong turns, attempted browser switches and legibility for each task in each app. Keep unobserved results blank. The [acceptance review](acceptance.md) tracks what remains before a cutover decision.
+Record completion, wrong turns, attempted browser switches and legibility for each task in each app. Keep unobserved results blank. Add what you find to [what has been checked](acceptance.md).
