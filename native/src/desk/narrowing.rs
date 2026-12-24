@@ -423,7 +423,9 @@ impl Desk {
                 .outline()
                 .xsmall()
                 .accessibility_label(format!("Remove filter {name}"))
-                .label(format!("{name}  ×"))
+                .max_w_full()
+                .child(div().min_w_0().truncate().child(name))
+                .child(div().flex_none().child("×"))
         };
         let mut chips = vec![];
         for (ix, (facet, choice)) in filters.iter().enumerate() {

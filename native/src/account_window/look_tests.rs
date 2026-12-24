@@ -20,7 +20,7 @@ fn rows() -> Vec<Value> {
         json!({
             "id": n.to_string(), "key": key(n), "parent": (parent > 0).then(|| key(parent)),
             "title": title, "body": format!("{LONG}. {LONG}. {LONG}. {LONG}. {LONG}."),
-            "status": status, "done": status == "Done", "who": "Aleksandra Wiśniewska-Kowalczyk",
+            "status": status, "done": status == "Done", "who": "Aleksandra Wiśniewska-Kowalczyk-Brzęczyszczykiewicz",
             "whoId": (n < 30).then_some("id-alpha"),
             "priority": rank.map(|_| "Außerordentlich hoch"), "priorityRank": rank,
             "labels": ["backend", LONG],
