@@ -266,6 +266,8 @@ impl Account {
         note(&self.limit, sent, now, &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
+                // Whether an earlier save arrived is still unknown.
+                Some("expired" | "denied") if check_only => FieldProblem::Unknown,
                 Some("expired" | "denied") => FieldProblem::Denied,
                 Some("invalid") => FieldProblem::Invalid,
                 Some("unavailable") => FieldProblem::Unavailable,

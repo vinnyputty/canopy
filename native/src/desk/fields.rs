@@ -368,14 +368,18 @@ impl Desk {
     /// What turning editing on leads to if this was asked for: the words on the button, and what
     /// happens to the issue. `None` if the person still has to choose something.
     pub(super) fn enable_and(&self, ask: Ask) -> Option<(&'static str, String)> {
-        let key = self.page.issue(self.page.selected).key;
+        let issue = self.page.issue(self.page.selected);
+        let key = &issue.key;
         Some(match ask {
             Ask::Change(_) => return None,
             Ask::Close => ("Enable and close", format!("Then {key} is closed.")),
             Ask::Reopen => ("Enable and reopen", format!("Then {key} is reopened.")),
             Ask::AssignToMe => {
                 let me = self.me()?.name;
-                ("Enable and assign", format!("Then {key} is assigned to {me}."))
+                let old = self.assigned(&issue).into_iter().flatten().next();
+                let instead = old.map(|old| format!(" instead of {}", old.name));
+                let instead = instead.unwrap_or_default();
+                ("Enable and assign", format!("Then {key} is assigned to {me}{instead}."))
             }
         })
     }

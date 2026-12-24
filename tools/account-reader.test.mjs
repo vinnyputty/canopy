@@ -1651,6 +1651,28 @@ test('a single GitHub change is unknown if only the answer to it has it', async 
     });
   }
 });
+test('a GitHub change that every answer has is not called half-saved', async () => {
+  for (const [change, stale] of [
+    [
+      { field: 'assignee', original: '11', value: '12', login: 'bo' },
+      ['11', '12'],
+    ],
+    [
+      { field: 'label', original: ['bug', 'ui'], value: ['docs'] },
+      ['ui', 'docs'],
+    ],
+  ]) {
+    const fake = fakeProvider(true);
+    fake.before.read2 = () => {
+      fake.issue[change.field] = stale;
+      return response(fake.read());
+    };
+    assert.deepEqual(await saveOf(true, fake, change), {
+      ok: false,
+      error: 'unknown',
+    });
+  }
+});
 test('a GitHub assignee stays when the new one is left out', async () => {
   const change = {
     field: 'assignee',

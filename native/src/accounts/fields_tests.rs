@@ -189,9 +189,16 @@ fn a_change_is_sent_with_what_the_person_saw_and_judged_by_what_comes_back() {
                     FieldProblem::Retry
                 }
             };
+            let refused = || {
+                if check_only {
+                    FieldProblem::Unknown
+                } else {
+                    FieldProblem::Denied
+                }
+            };
             for (error, problem) in [
-                ("denied", FieldProblem::Denied),
-                ("expired", FieldProblem::Denied),
+                ("denied", refused()),
+                ("expired", refused()),
                 ("invalid", FieldProblem::Invalid),
                 ("unavailable", FieldProblem::Unavailable),
                 ("needs-fields", FieldProblem::NeedsFields),

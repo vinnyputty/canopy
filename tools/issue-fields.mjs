@@ -314,21 +314,25 @@ export async function runTask(
     return [['PUT', '', { update: { labels } }]];
   }
 
-  /** Whether GitHub's answer to a write already has the change. */
-  function isShown([method, path, body], answer) {
-    if (field === 'status') return answer?.state === body.state;
+  /** How much of a write GitHub's answer to it already has. */
+  function shownBy([method, path, body], answer) {
+    const all = (isShown) => ({ any: isShown, all: isShown });
+    if (field === 'status') return all(answer?.state === body.state);
     const isPerson = field === 'assignee';
     const found = isPerson ? answer?.assignees : answer;
-    if (!Array.isArray(found)) return false;
+    if (!Array.isArray(found)) return all(false);
     const names = found.map((item) => (isPerson ? item?.login : item?.name));
-    if (method === 'POST')
-      return (isPerson ? body.assignees : body.labels).some((name) =>
-        names.includes(name),
-      );
+    if (method === 'POST') {
+      const wanted = isPerson ? body.assignees : body.labels;
+      return {
+        any: wanted.some((name) => names.includes(name)),
+        all: wanted.every((name) => names.includes(name)),
+      };
+    }
     const removed = isPerson
       ? body.assignees[0]
       : decodeURIComponent(path.slice('/labels/'.length));
-    return !names.includes(removed);
+    return all(!names.includes(removed));
   }
 
   async function save() {
@@ -346,6 +350,13 @@ export async function runTask(
         ? !added.some((id) => ids.includes(id)) &&
           removed.every((id) => ids.includes(id))
         : isSame(ids, before);
+    // What the issue had after some of the writes but not all.
+    const isBetween = (ids) =>
+      removed.some((_, done) => {
+        const gone = removed.slice(0, done);
+        const left = [...before, ...added].filter((id) => !gone.includes(id));
+        return isSame(ids, left);
+      });
 
     const current = await readCurrent();
     const ids = idsOf(current);
@@ -357,6 +368,7 @@ export async function runTask(
     let accepted = 0;
     let isDenied = false;
     let wasShown = false;
+    let wasAllShown = github;
     try {
       for (const step of steps) {
         const [method, path, body] = step;
@@ -371,7 +383,11 @@ export async function runTask(
           isDenied = !people.some(({ id }) => id === task.value);
           if (isDenied) break;
         }
-        if (github) wasShown ||= isShown(step, await answer.json());
+        if (github) {
+          const shown = shownBy(step, await answer.json());
+          wasShown ||= shown.any;
+          wasAllShown &&= shown.all;
+        }
         accepted++;
       }
     } catch ({ status }) {
@@ -392,8 +408,9 @@ export async function runTask(
     }
     // GitHub accepts a change that the token may not make, and leaves it out.
     const isIgnored = github && accepted === steps.length;
+    // The read can be older than the answers to the writes.
+    if (isIgnored && wasAllShown && isBetween(idsOf(now))) fail('unknown');
     if (isUntouched(idsOf(now))) {
-      // The read can be older than the answer to the write.
       if (wasShown) fail('unknown');
       if (isDenied || isIgnored) fail('denied');
     }

@@ -221,6 +221,13 @@ fn title_reply_classification_and_read_only_retry_contract() {
     let account = github("one", "owner", false);
     let issue = title_issue();
     for check_only in [false, true] {
+        let refused = || {
+            Err(if check_only {
+                Problem::Unknown
+            } else {
+                Problem::Denied
+            })
+        };
         for (reply, expected) in [
             (json!({"ok":true,"data":"New"}), Ok(())),
             (json!({"ok":true,"data":"Old"}), Err(Problem::Retry)),
@@ -229,8 +236,8 @@ fn title_reply_classification_and_read_only_retry_contract() {
                 Err(Problem::Conflict("Other".into())),
             ),
             (json!({"ok":true,"data":null}), Err(Problem::Unknown)),
-            (json!({"ok":false,"error":"denied"}), Err(Problem::Denied)),
-            (json!({"ok":false,"error":"expired"}), Err(Problem::Denied)),
+            (json!({"ok":false,"error":"denied"}), refused()),
+            (json!({"ok":false,"error":"expired"}), refused()),
             (json!({"ok":false,"error":"invalid"}), Err(Problem::Invalid)),
             (json!({"ok":false,"error":"unknown"}), Err(Problem::Unknown)),
         ] {

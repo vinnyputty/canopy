@@ -335,7 +335,7 @@ impl Account {
         note(&self.limit, sent, SystemTime::now(), &reply);
         if reply["ok"] != true {
             return Err(match reply["error"].as_str() {
-                Some("expired" | "denied") => Problem::Denied,
+                Some("expired" | "denied") if !check_only => Problem::Denied,
                 Some("invalid") => Problem::Invalid,
                 _ => Problem::Unknown,
             });

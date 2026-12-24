@@ -388,7 +388,7 @@ Type to search the list. Down moves from the search field into it, and Enter cho
 
 The list first reads what the issue has now, and your change starts from that. If the tree shows something older, the list says `Changed since this tree was read.` If Jira offers the same status in two ways, each row also has the name Jira gives that way. Some Jira statuses need more information, such as a resolution. You can see them in the list but have to choose them in Jira. A GitHub issue with several assignees can only be reassigned on GitHub.
 
-**Assign to me**, **Close issue** and **Reopen issue** save at once. If editing is still off, the question says what happens next, such as `Then vinnyputty/canopy#12 is closed.`, and the button reads **Enable and assign**, **Enable and close** or **Enable and reopen**.
+**Assign to me**, **Close issue** and **Reopen issue** save at once. If editing is still off, the question says what happens next, such as `Then vinnyputty/canopy#12 is closed.` or `Then TEAM-11 is assigned to Ada instead of Sam.`, and the button reads **Enable and assign**, **Enable and close** or **Enable and reopen**.
 
 GitHub adds the new assignee first and then removes the old one. If only the first part works, the pilot says `NEW was added, but OLD is still assigned. Remove OLD on GitHub.` with both names.
 

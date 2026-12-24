@@ -96,6 +96,10 @@ impl Sample {
     fn issue(&mut self) -> Issue {
         self.desk(|s, _, _| s.page.issue(419))
     }
+    fn assign(&mut self, people: Vec<Person>) {
+        let key = (self.issue().identity, Facet::Assignee);
+        self.desk(|s, _, _| s.trial.edits.fields.insert(key, Current::Assignees(people)));
+    }
     fn fault(&mut self, fault: Fault) {
         self.desk(|s, _, _| s.trial.edits.fault = fault);
     }
@@ -337,11 +341,14 @@ fn permission_comes_first_and_the_list_follows(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn permission_says_what_it_does_at_once(cx: &mut TestAppContext) {
-    for (provider, ask, button, next) in [
-        (Provider::Github, Ask::Close, "Enable and close", "is closed."),
-        (Provider::Github, Ask::Reopen, "Enable and reopen", "is reopened."),
-        (Provider::Github, Ask::AssignToMe, "Enable and assign", "is assigned to trial-user."),
-        (Provider::Jira, Ask::AssignToMe, "Enable and assign", "is assigned to Trial User."),
+    use Provider::{Github, Jira};
+    let mine = "is assigned to trial-user.";
+    let hers = "is assigned to Trial User instead of Zoe.";
+    for (provider, ask, assigned, button, next) in [
+        (Github, Ask::Close, vec![], "Enable and close", "is closed."),
+        (Github, Ask::Reopen, vec![], "Enable and reopen", "is reopened."),
+        (Github, Ask::AssignToMe, vec![], "Enable and assign", mine),
+        (Jira, Ask::AssignToMe, vec![person("Zoe")], "Enable and assign", hers),
     ] {
         let mut app = Sample::new(cx, provider);
         if ask == Ask::Reopen {
@@ -351,6 +358,7 @@ fn permission_says_what_it_does_at_once(cx: &mut TestAppContext) {
             app.writes();
         }
         let before = app.issue();
+        app.assign(assigned);
         let said = app.ask(ask);
         assert!(said.contains(&format!("\"Then {} {next}\"", before.key)), "{ask:?} {said}");
         assert!(said.contains(&format!("\"{button}\"")), "{ask:?}");
