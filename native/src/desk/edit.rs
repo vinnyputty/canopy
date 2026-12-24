@@ -655,7 +655,7 @@ impl Desk {
                         page.apply_titles(&self.trial.edits.titles);
                         self.apply_trial_page(&page);
                         self.editor = None;
-                        self.notice = Some("Saved in this trial");
+                        self.notice = Some("Saved in this sample");
                         self.focus.focus(w, cx);
                     }
                     Err(reason) => {
@@ -678,7 +678,7 @@ impl Desk {
         } else if self.live_edit_account() {
             "Enable edits"
         } else {
-            "Enable trial edits"
+            "Enable sample edits"
         }
     }
 
@@ -711,7 +711,7 @@ impl Desk {
 
     /// Where this issue is saved.
     pub(super) fn edit_place(&self) -> &'static str {
-        if self.live_edit_account() { "Live account" } else { "Offline trial" }
+        if self.live_edit_account() { "Live account" } else { "Offline sample" }
     }
 
     pub(super) fn editor_panel(&self, w: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -764,7 +764,7 @@ impl Desk {
                         String::new()
                     }
                 } else {
-                    "Only the current trial changes. Disconnecting clears your edits.".to_owned()
+                    "Only this sample changes. Disconnecting clears your edits.".to_owned()
                 };
                 panel = panel.child(
                     text(prompt.clone(), l.soft, 14.)
@@ -1098,7 +1098,7 @@ mod tests {
                     panic!("field missing")
                 };
                 let input = input.clone();
-                input.update(cx, |i, cx| i.set_value("Trial change", w, cx));
+                input.update(cx, |i, cx| i.set_value("Sample change", w, cx));
                 s.trial.edits.busy = true;
                 assert!(!s.request_close(w, cx));
                 s.edit_action(Action::Save, w, cx);
@@ -1117,7 +1117,7 @@ mod tests {
                 s.edit_action(Action::Save, w, cx);
                 assert_eq!(s.trial.edits.writes, 0);
                 s.edit_action(Action::Keep, w, cx);
-                assert_eq!(input.read(cx).value().as_ref(), "Trial change");
+                assert_eq!(input.read(cx).value().as_ref(), "Sample change");
                 let other = s.page.issue(402).identity;
                 s.trial
                     .edits
@@ -1148,7 +1148,7 @@ mod tests {
                     panic!("expected conflict")
                 };
                 assert_eq!(title, "Conflicting refresh");
-                assert_eq!(input.read(cx).value().as_ref(), "Trial change");
+                assert_eq!(input.read(cx).value().as_ref(), "Sample change");
                 assert_eq!(s.trial.edits.writes, 0);
                 s.do_it(DeskAction::Disconnect, w, cx);
                 assert!(s.trial.connected());
@@ -1173,7 +1173,7 @@ mod tests {
                         ..
                     })
                 ));
-                assert_ne!(s.page.issue(419).title, "Trial change");
+                assert_ne!(s.page.issue(419).title, "Sample change");
                 s.edit_action(Action::Check, w, cx);
                 assert!(s.editor.is_some());
                 s.trial.edits.fault = Fault::None;
@@ -1182,14 +1182,14 @@ mod tests {
                 s.edit_action(Action::Check, w, cx);
                 assert_eq!(s.trial.edits.writes, 1);
                 assert!(s.editor.is_none());
-                assert_eq!(s.page.issue(419).title, "Trial change");
+                assert_eq!(s.page.issue(419).title, "Sample change");
                 s.do_it(DeskAction::Tab(500), w, cx);
                 s.do_it(DeskAction::Back, w, cx);
                 s.edit_action(Action::Open, w, cx);
                 let Some(Editor::Field { input, .. }) = &s.editor else {
                     panic!()
                 };
-                assert_eq!(input.read(cx).value().as_ref(), "Trial change");
+                assert_eq!(input.read(cx).value().as_ref(), "Sample change");
                 input.update(cx, |i, cx| i.set_value("Fresh", w, cx));
                 s.edit_action(Action::Save, w, cx);
                 s.do_it(DeskAction::Forward, w, cx);
@@ -1332,7 +1332,7 @@ mod tests {
         let (is_unknown, said) = check(None, Fault::Unreadable);
         assert!(is_unknown && said.contains("Save unconfirmed. Check before retrying."), "{said}");
         let (is_unknown, said) = check(None, Fault::None);
-        assert!(!is_unknown && said.contains("Saved in this trial"), "{said}");
+        assert!(!is_unknown && said.contains("Saved in this sample"), "{said}");
     }
 
     #[gpui_kit::test]

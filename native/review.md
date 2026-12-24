@@ -1,10 +1,10 @@
 # Offline desktop review
 
-Prepare the two review apps on an Apple Silicon Mac. Stop before opening them. A desktop session needs separate approval for the exact pair and exclusive use of the desktop. Electron remains the default app.
+Prepare the two review apps on an Apple Silicon Mac. Stop before opening them. A desktop session needs separate approval for the exact pair and exclusive use of the desktop. This doesn't change either installed app.
 
 ## Prepare and verify
 
-Use the [study prerequisites](README.md#run-from-the-repository-root) with the Bazel and Cargo dependencies and the pinned Electron runtime already cached. From the repository root, run the following command.
+Use the [build prerequisites](README.md#build-and-test) with the Bazel and Cargo dependencies and the pinned Electron runtime already cached. From the repository root, run the following command.
 
 ```sh
 bazel run //native:prepare-review

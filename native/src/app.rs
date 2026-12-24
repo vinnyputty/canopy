@@ -1,4 +1,4 @@
-//! Starts Canopy Pilot, or passes the launch to the copy that is already open.
+//! Starts Canopy, or passes the launch to the copy that is already open.
 
 use crate::{
     account_window::{Accounts, Event, Services, offer_quit},
@@ -26,7 +26,7 @@ fn profile() -> Result<Profile, ExitCode> {
 }
 
 fn refuse(reason: String) -> ExitCode {
-    eprintln!("Canopy Pilot did not start. {reason}");
+    eprintln!("Canopy did not start. {reason}");
     ExitCode::from(2)
 }
 
@@ -40,7 +40,7 @@ fn tree(services: Services) -> ExitCode {
     let tree = match (services.tree)() {
         Ok(tree) => tree,
         Err(e) => {
-            eprintln!("Live pilot failed: {e}");
+            eprintln!("Canopy couldn't open the tree: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -64,7 +64,7 @@ fn workspace(arguments: Vec<String>, services: Services) -> ExitCode {
             ExitCode::from(2)
         }
         Ok(Launch::Running(_)) => {
-            println!("Canopy Pilot is already open. Switched to its window.");
+            println!("Canopy is already open. Switched to its window.");
             ExitCode::SUCCESS
         }
         Ok(Launch::First(_lock, listener)) => {
@@ -97,7 +97,7 @@ fn receive(listener: Option<Listener>, folder: &Path, send: async_channel::Sende
             listener.serve(move |request| send.try_send(Event::Launch(request)).is_ok());
         }
         None => eprintln!(
-            "Canopy Pilot can't use the folder {}, so opening it again won't switch to this window. Everything else works. To fix this, quit, move that folder somewhere else, then open Canopy Pilot again.",
+            "Canopy can't use the folder {}, so opening it again won't switch to this window. Everything else works. To fix this, quit, move that folder somewhere else, then open Canopy again.",
             folder.display()
         ),
     }
@@ -106,7 +106,7 @@ fn receive(listener: Option<Listener>, folder: &Path, send: async_channel::Sende
     };
     if system::on_signal(stop).is_err() {
         eprintln!(
-            "Stopping Canopy Pilot with Ctrl-C won't save your tabs this time. Close its window to quit instead."
+            "Stopping Canopy with Ctrl-C won't save your tabs this time. Close its window to quit instead."
         );
     }
 }
@@ -139,7 +139,7 @@ fn run(
                     })
                 });
                 if open.await.is_err() {
-                    eprintln!("Live pilot failed to open window");
+                    eprintln!("Canopy couldn't open its window.");
                     std::process::exit(1)
                 }
                 cx.update(|cx| cx.activate(true));

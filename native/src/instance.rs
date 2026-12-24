@@ -23,9 +23,9 @@ const REQUEST: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_millis(50);
 const LONGEST_REQUEST: usize = 32 * 1024;
 
-pub const SILENT: &str = "Canopy Pilot is already open for this profile but didn't answer, so nothing was opened. Switch to its window, or quit it and try again.";
+pub const SILENT: &str = "Canopy is already open for this profile but didn't answer, so nothing was opened. Switch to its window, or quit it and try again.";
 pub const CLOSING: &str =
-    "Canopy Pilot is still closing for this profile. Wait a moment and try again.";
+    "Canopy is still closing for this profile. Wait a moment and try again.";
 
 const STRANDED: &str = "It couldn't read the folder you started it from, or go back to it. Go to another folder, such as your home folder, and try again.";
 

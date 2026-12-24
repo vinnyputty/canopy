@@ -585,7 +585,7 @@ fn a_running_save_holds_up_everything(cx: &mut TestAppContext) {
         let said = app.drawn();
         assert!(said.contains("Saving or checking…") && said.contains("can’t be changed now"));
         assert!(!app.v.simulate_close());
-        assert!(app.drawn().contains("Canopy Pilot will quit when this is done."));
+        assert!(app.drawn().contains("Canopy will quit when this is done."));
         app.shown();
         assert_eq!(sent(), [("Hello".into(), false)]);
         // A failure brings the person back to the text.

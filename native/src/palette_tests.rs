@@ -332,7 +332,7 @@ fn accounts_has_its_own_actions(cx: &mut TestAppContext) {
         "Jira  ·  Offline alpha  ·  alpha.atlassian.net, on",
         "Jira  ·  Offline beta",
         "Settings",
-        "Quit Canopy Pilot",
+        "Quit Canopy",
     ] {
         assert!(has(&all, name) || name.starts_with("Open") && all.iter().any(|entry| {
             entry.starts_with("Open") && entry.ends_with("Type an issue key or URL first.")
@@ -471,7 +471,7 @@ fn it_goes_away_when_something_else_needs_the_window(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     // A question before quitting.
     app.desk(|desk, w, cx| desk.type_title("Half typed", w, cx));
-    app.choose("Quit Canopy Pilot");
+    app.choose("Quit Canopy");
     assert!(app.screen().named("Alert", "You changed an issue and haven't saved it.").is_some());
     // The question has to be answered first.
     app.press("secondary-k");
@@ -655,15 +655,15 @@ fn the_sample_has_a_list_too(cx: &mut TestAppContext) {
     for name in ["Pin", "Roots", "Quit", "Accounts", "Refresh", "Edit", "Reconnect"] {
         assert!(!has(name), "{name}");
     }
-    let has = choose("github trial", "GitHub trial");
-    assert!(has("Connect") && has("Cancel") && !has("GitHub trial") && !has("Disconnect"));
+    let has = choose("github sample", "GitHub sample");
+    assert!(has("Connect") && has("Cancel") && !has("GitHub sample") && !has("Disconnect"));
     let has = choose("cancel", "Cancel, This screen, Escape");
-    assert!(has("GitHub trial") && !has("Connect"));
-    let _ = choose("jira trial", "Jira trial");
+    assert!(has("GitHub sample") && !has("Connect"));
+    let _ = choose("jira sample", "Jira sample");
     let has = choose("connect", "Connect, This screen, Enter");
-    assert!(has("Disconnect") && has("Refresh") && !has("Jira trial"));
+    assert!(has("Disconnect") && has("Refresh") && !has("Jira sample"));
     let has = choose("disconnect", "Disconnect");
-    assert!(has("Jira trial") && !has("Disconnect"));
+    assert!(has("Jira sample") && !has("Disconnect"));
 }
 
 #[gpui_kit::test]
@@ -671,7 +671,7 @@ fn a_command_of_the_tree_leaves_help_and_next_tasks(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     let panel = |app: &mut App| {
         let screen = app.screen();
-        let help = screen.named("Dialog", "Canopy Study help").is_some();
+        let help = screen.named("Dialog", "Canopy help").is_some();
         (help, screen.named("ListBox", "Next tasks").is_some() || screen.named("List", "Next tasks").is_some())
     };
     app.press("r h");

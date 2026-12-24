@@ -279,7 +279,7 @@ mod headless {
         assert!(
             second
                 .shown
-                .contains("Canopy Pilot is already open. Switched to its window.")
+                .contains("Canopy is already open. Switched to its window.")
         );
         assert_eq!(second.errors, "");
         assert_eq!(files(), before);
@@ -415,7 +415,7 @@ mod headless {
         assert_eq!(
             ended.errors.trim(),
             format!(
-                "Canopy Pilot can't use the folder {}, so opening it again won't switch to this window. Everything else works. To fix this, quit, move that folder somewhere else, then open Canopy Pilot again.",
+                "Canopy can't use the folder {}, so opening it again won't switch to this window. Everything else works. To fix this, quit, move that folder somewhere else, then open Canopy again.",
                 profile.instance().display()
             )
         );
@@ -525,7 +525,7 @@ mod headless {
         assert!(
             ended
                 .errors
-                .starts_with("Canopy Pilot did not start. Cannot write to")
+                .starts_with("Canopy did not start. Cannot write to")
         );
     }
 

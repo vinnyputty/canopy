@@ -327,7 +327,7 @@ impl Desk {
         let saved = match (saved, self.live_edit_account()) {
             (false, _) => "",
             (true, true) => "Draft saved on this computer.",
-            (true, false) => "Draft kept until the trial ends.",
+            (true, false) => "Draft kept until you disconnect or quit.",
         };
         // Not announced, or a screen reader would talk while the person types.
         let said = [hint, saved].join(" ").trim().to_owned();

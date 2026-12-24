@@ -4,44 +4,43 @@ runfiles="$0.runfiles"
 node="$runfiles/$1"
 if [[ ! -f $node ]]; then node="$runfiles/_main/$1"; fi
 esbuild="$runfiles/_main/node_modules/esbuild/bin/esbuild"
+cd "${BUILD_WORKSPACE_DIRECTORY:?}/native"
+source ./packaging.sh
 step=preflight
 stage=
 backup=
+destination=
 finish() {
   result=$?
   trap '' HUP INT TERM
-  if (( result )) && [[ -n $backup && -d $backup ]]; then
-    if [[ -e $destination || -L $destination ]] || ! command mv "$backup" "$destination"; then
-      echo "Recovery bundle retained at $backup" >&2
-      stage=
-    fi
-  fi
-  if [[ -n $stage ]]; then command rm -rf "$stage"; fi
-  if (( result )); then echo "Pilot package failed during $step" >&2; fi
+  clean_up
+  if (( result )); then echo "Packaging Canopy failed during $step" >&2; fi
   exit "$result"
 }
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
-cd "${BUILD_WORKSPACE_DIRECTORY:?}/native"
 case "$(uname -sm)" in
-  "Darwin arm64") name="Canopy Pilot.app"; entry= ;;
-  "Linux x86_64") name=canopy-pilot; entry=/bin/canopy-pilot ;;
-  *) echo "Canopy Pilot requires macOS arm64 or Linux x86_64" >&2; exit 1 ;;
+  "Darwin arm64") name=Canopy.app; renamed="Canopy Pilot.app"; entry= ;;
+  "Linux x86_64") name=canopy; renamed=canopy-pilot; entry=/bin/canopy ;;
+  *) echo "Canopy needs an Apple Silicon Mac or x86-64 Linux. Run bazel run //:electron_package to build Canopy Electron." >&2; exit 1 ;;
 esac
 export CARGO_TARGET_DIR="$PWD/target"
 step=build
 cargo build --locked --release --features pilot --bin canopy >&2
-mkdir -p "$CARGO_TARGET_DIR"
-stage=$(mktemp -d "$CARGO_TARGET_DIR/package-pilot.XXXXXX")
+stage=$(mktemp -d "$CARGO_TARGET_DIR/package-app.XXXXXX")
 bundle="$stage/$name"
 step=assembly
 if [[ -n $entry ]]; then
   mkdir -p "$bundle/bin"
   command cp "$CARGO_TARGET_DIR/release/canopy" "$bundle$entry"
   resources="$bundle/Resources"
+  icons="$bundle/share/icons/hicolor/512x512/apps"
+  mkdir -p "$icons" "$bundle/share/applications"
+  command cp ../assets/branding/icons/512x512.png "$icons/app.canopy.native.png"
+  launcher "$CARGO_TARGET_DIR/$name$entry" >"$bundle/share/applications/app.canopy.native.desktop"
 else
   source ./bundle.sh
-  assemble_study "$bundle" "${CANOPY_PILOT_BUILD_VERSION:-1}" pilot >&2
+  assemble "$bundle" "${CANOPY_BUILD_VERSION:-1}" app >&2
   resources="$bundle/Contents/Resources"
 fi
 mkdir -p "$resources"
@@ -65,9 +64,9 @@ step=smoke
 mkdir "$stage/home"
 # The app checks the profile first. With no home and no display it has nothing else to reach.
 refusal=0
-(cd "$stage/home" && exec env -i HOME="$stage/home" CANOPY_USER_DATA=trial \
+(cd "$stage/home" && exec env -i HOME="$stage/home" CANOPY_USER_DATA=sample \
   /usr/bin/perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or die "$!\n"' 20 "$bundle${entry:-/Contents/MacOS/Canopy}") >"$stage/refusal" 2>&1 || refusal=$?
-if [[ $refusal != 2 || $(<"$stage/refusal") != 'Canopy Pilot did not start. CANOPY_USER_DATA needs a full path that starts with /. It is set to "trial".' || -n $(ls -A "$stage/home") ]]; then
+if [[ $refusal != 2 || $(<"$stage/refusal") != 'Canopy did not start. CANOPY_USER_DATA needs a full path that starts with /. It is set to "sample".' || -n $(ls -A "$stage/home") ]]; then
   echo "The packaged app should have refused a relative CANOPY_USER_DATA and stopped. It exited $refusal and said:" >&2
   command cat "$stage/refusal" >&2
   exit 1
@@ -79,21 +78,5 @@ response=$(printf '%s\n' '{}' | "$resources/account-reader")
 [[ $response == '{"ok":false,"error":"invalid"}' ]]
 step=replacement
 destination="$CARGO_TARGET_DIR/$name"
-backup="$stage/previous.app"
-if [[ -e $destination || -L $destination ]]; then
-  recognized=
-  if [[ ! -L $destination && -d $destination ]]; then
-    if [[ -n $entry ]]; then
-      if [[ -x "$destination$entry" && -x "$destination/Resources/account-reader" ]]; then recognized=1; fi
-    elif is_pilot "$destination" 2>/dev/null; then
-      recognized=1
-    fi
-  fi
-  if [[ -z $recognized ]]; then
-    echo "$destination isn't a Canopy Pilot build, so it was left alone. Move it to another folder, then run this command again." >&2
-    exit 1
-  fi
-  command mv "$destination" "$backup"
-fi
-command mv "$bundle" "$destination"
+replace_build "$bundle" "$CARGO_TARGET_DIR/$renamed"
 printf '%s\n' "$destination$entry"

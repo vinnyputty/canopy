@@ -1,4 +1,4 @@
-# Electron model baseline for the GPUI study
+# Canopy and Canopy Electron measurements
 
 On 2026-12-19, the unchanged Canopy provider and tree code ran under Node 20.18.1 on an Apple M1 with 8 GiB of RAM and macOS 27.0.1 (26A434). The [large-tree benchmark](../tools/benchmark-large-trees.mjs) uses deterministic in-memory transports with zero added delay. These measurements isolate work outside the desktop UI.
 
@@ -42,9 +42,9 @@ All six processes returned the expected issue and expanded row counts, the same 
 
 On December 20, 2026, both models returned the same ordered keys and depths on all eight fixtures. Rust took 2.2–2.7 times as long to produce the filtered rows on the six large trees. The largest median difference was 3.25 ms on the tiered Jira tree. Both models produced fully expanded rows in under 1 ms at the median. These measurements stop before rendering.
 
-Run `bazel run //native:compare` from the repository root with the [study prerequisites](../native/README.md). The command checks every fixture before printing `Model parity passed`. It prints the median, minimum and maximum in milliseconds, then the path to a JSON report with every sample, source and fixture hashes, and tool versions. Success exits zero. A mismatch reports the fixture and first differing row and skips all timings. Missing tools, failed steps and mismatches exit nonzero.
+Run `bazel run //native:compare` from the repository root with the [build prerequisites](../native/README.md). The command checks every fixture before printing `Model parity passed`. It prints the median, minimum and maximum in milliseconds, then the path to a JSON report with every sample, source and fixture hashes, and tool versions. Success exits zero. A mismatch reports the fixture and first differing row and skips all timings. Missing tools, failed steps and mismatches exit nonzero.
 
-This run used the same Apple M1 Mac as the first baseline, Bazel’s Node 22.16.0, Rust 1.100.1 in release mode and the local study on top of `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef`. The Rust model’s SHA-256 was `87c50b5959a499c190f3e6144bfda364951ab3f2ca2372b2d2b84ae2aa720495`. The Electron source and provider fixtures were unchanged.
+This run used the same Apple M1 Mac as the first baseline, Bazel’s Node 22.16.0, Rust 1.100.1 in release mode and the local sample on top of `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef`. The Rust model’s SHA-256 was `87c50b5959a499c190f3e6144bfda364951ab3f2ca2372b2d2b84ae2aa720495`. The Electron source and provider fixtures were unchanged.
 
 The [runner](../tools/compare-models.mjs) loads each provider fixture once with zero added delay. It sends the same hierarchy and searchable fields to the [Rust runner](../native/src/bin/compare.rs). Each model starts with its tree prepared and all branches expanded. The timer covers producing visible rows, including filtering when a query is present. Electron uses `visibleRows` and, for search, `filterTree`. Rust uses `Page::rows` with the query already set. Input conversion, provider work, tree construction, serialization and result checks fall outside the timer. Each operation gets one warmup and five measured calls in the same process. Values below show the median and range in milliseconds.
 
@@ -88,16 +88,16 @@ The Rust model SHA-256 changed from `87c50b5959a499c190f3e6144bfda364951ab3f2ca2
 
 ## Local macOS arm64 package sizes
 
-On December 20, 2026, the native study occupied 93.0% fewer bundle bytes and 93.6% fewer ZIP bytes than Electron. The study uses bundled responses and has fewer features. A full native client may need more space. Neither package is a release candidate.
+On December 20, 2026, the native sample occupied 93.0% fewer bundle bytes and 93.6% fewer ZIP bytes than Electron. The sample uses bundled responses and has fewer features. A full native client may need more space. Neither package is a release candidate.
 
-Run `bazel run //native:footprint` on Apple Silicon with the [study prerequisites](../native/README.md) and populated Bazel, Cargo and Electron caches. The command verifies the cached arm64 runtime against the checksum in the installed Electron package. It looks in `~/Library/Caches/electron` or the directory specified by `electron_config_cache`. Cargo runs offline and the macOS sandbox blocks outbound IP connections from the Electron packaging step. Missing inputs or failed checks print the problem and exit nonzero. Success prints both byte counts and the report path and exits zero. The two ZIPs sit beside the report in a fresh directory under `native/target/`.
+Run `bazel run //native:footprint` on Apple Silicon with the [build prerequisites](../native/README.md) and populated Bazel, Cargo and Electron caches. The command verifies the cached arm64 runtime against the checksum in the installed Electron package. It looks in `~/Library/Caches/electron` or the directory specified by `electron_config_cache`. Cargo runs offline and the macOS sandbox blocks outbound IP connections from the Electron packaging step. Missing inputs or failed checks print the problem and exit nonzero. Success prints both byte counts and the report path and exits zero. The two ZIPs sit beside the report in a fresh directory under `native/target/`.
 
-The run used macOS 27.0.1 (26A434), the unchanged Electron app at `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef` and the local study. Electron Builder 26.15.3 packaged Electron 44.3.0 as an unsigned app directory. The Rust release bundle has a local ad hoc signature. Neither app was installed or launched.
+The run used macOS 27.0.1 (26A434), the unchanged Electron app at `fc8bf086015d52626e42ea3b72f9357b8e0dc8ef` and the local sample. Electron Builder 26.15.3 packaged Electron 44.3.0 as an unsigned app directory. The Rust release bundle has a local ad hoc signature. Neither app was installed or launched.
 
-| Package      | Bundle bytes |   ZIP bytes |
-| ------------ | -----------: | ----------: |
-| Electron     |  301,172,469 | 127,878,147 |
-| Native study |   21,037,029 |   8,223,278 |
+| Package  | Bundle bytes |   ZIP bytes |
+| -------- | -----------: | ----------: |
+| Electron |  301,172,469 | 127,878,147 |
+| Native   |   21,037,029 |   8,223,278 |
 
 Bundle bytes sum regular file lengths and symlink text once per path. This excludes directory metadata, filesystem allocation and user data. Both ZIPs use `ditto` with compression level 6, the enclosing app directory and no resource forks. Each archive extracted to the same file inventory as its source.
 

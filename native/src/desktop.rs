@@ -6,6 +6,10 @@ use gpui_kit::{
 #[cfg(any(feature = "capture", not(feature = "pilot")))]
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
+/// What Linux desktops match windows to launchers by.
+#[cfg(any(test, all(target_os = "linux", feature = "pilot")))]
+pub const APP_ID: &str = "app.canopy.native";
+
 /// Sets up what every window needs. The app ends when its last window closes.
 pub fn prepare(cx: &mut App) {
     gpui_kit::init(cx);
@@ -59,7 +63,7 @@ pub fn launch(
 ) -> ExitCode {
     for arg in args {
         if arg == "--canopy-open" || arg.as_encoded_bytes().starts_with(b"--canopy-open=") {
-            let _ = writeln!(errors, "Use Electron for --canopy-open.");
+            let _ = writeln!(errors, "The sample can't use --canopy-open. Run bazel run //:dev to open Canopy.");
             return ExitCode::from(2);
         }
     }
@@ -71,10 +75,10 @@ pub fn options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1000.), px(650.)), cx);
     WindowOptions {
         #[cfg(all(target_os = "linux", feature = "pilot"))]
-        app_id: Some("app.canopy.native".into()),
-        #[cfg(all(target_os = "linux", feature = "pilot"))]
+        app_id: Some(APP_ID.into()),
+        #[cfg(feature = "pilot")]
         titlebar: Some(gpui_kit::TitlebarOptions {
-            title: Some("Canopy Pilot".into()),
+            title: Some("Canopy".into()),
             ..Default::default()
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -102,7 +106,7 @@ mod tests {
                 panic!("opened a window")
             });
             assert_eq!(result, ExitCode::from(2));
-            assert_eq!(errors, b"Use Electron for --canopy-open.\n");
+            assert_eq!(errors, b"The sample can't use --canopy-open. Run bazel run //:dev to open Canopy.\n");
         }
         let mut started = 0;
         for _ in 0..2 {
@@ -144,6 +148,8 @@ mod tests {
             let Some(WindowBounds::Windowed(b)) = opts.window_bounds else {
                 panic!()
             };
+            #[cfg(feature = "pilot")]
+            assert_eq!(opts.titlebar.unwrap().title.unwrap(), "Canopy");
             assert_eq!(b.center(), area.center());
             assert_eq!(b.size, size(px(1000.), px(650.)).min(&area.size));
             assert_eq!(

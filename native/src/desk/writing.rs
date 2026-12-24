@@ -633,9 +633,9 @@ impl Desk {
                 }
                 let said = match (kind, self.live_edit_account()) {
                     (Kind::Comment, true) => "Comment added",
-                    (Kind::Comment, false) => "Comment added in this trial",
+                    (Kind::Comment, false) => "Comment added in this sample",
                     (Kind::Description, true) => "Saved and verified",
-                    (Kind::Description, false) => "Saved in this trial",
+                    (Kind::Description, false) => "Saved in this sample",
                 };
                 self.notice = Some(said);
                 #[cfg(feature = "pilot")]

@@ -250,7 +250,7 @@ fn launch(arguments: &[String]) -> Check<Reader> {
         return Err("Application provider reader is missing.");
     }
     let path = option_env!("CANOPY_ACCOUNT_READER")
-        .ok_or("Use bazel run //native:pilot to open Accounts.")?;
+        .ok_or("Use bazel run //:dev to open Accounts.")?;
     Reader::launch(path, arguments)
 }
 

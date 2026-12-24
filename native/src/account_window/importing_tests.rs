@@ -55,7 +55,7 @@ pub(in crate::account_window) fn look_now(app: &mut App) -> Choices {
     app.v.update(|_, cx| cx.global::<Settings>().choices)
 }
 
-fn change(app: &mut App, to: impl FnOnce(&mut Choices)) {
+pub(in crate::account_window) fn change(app: &mut App, to: impl FnOnce(&mut Choices)) {
     app.v.update(|_, cx| settings::change(cx, to));
 }
 

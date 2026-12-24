@@ -2,7 +2,7 @@
 
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
-def cargo_script(name, script, args = [], data = []):
+def cargo_script(name, script, args = [], data = [], visibility = None):
     sh_binary(
         name = name,
         srcs = ["with-cargo.sh"],
@@ -17,4 +17,5 @@ def cargo_script(name, script, args = [], data = []):
             "@platforms//os:linux": ["@canopy_rust//:rust_std-x86_64-unknown-linux-gnu"],
             "//conditions:default": ["@canopy_rust//:rust_std-aarch64-apple-darwin"],
         }),
+        visibility = visibility,
     )

@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::Shortcut;
 
-const UPDATES: &str = "Updates unavailable in this offline study.";
+const UPDATES: &str = "Updates unavailable in this offline sample.";
 
 fn diagnostics(session: &'static str) -> [(&'static str, &'static str); 5] {
     [
@@ -39,18 +39,18 @@ impl Desk {
     pub(super) fn help_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let updates = if self.trial.is_live() {
-            "Updates unavailable in this pilot."
+            "Canopy can’t check for updates yet."
         } else {
             UPDATES
         };
         let session = if self.trial.is_live() {
-            "Live pilot"
+            "Live account"
         } else if !self.trial.connected() {
             "Local sample"
         } else {
             match self.trial.provider() {
-                Provider::Github => "GitHub trial",
-                Provider::Jira => "Jira trial",
+                Provider::Github => "GitHub sample",
+                Provider::Jira => "Jira sample",
             }
         };
         let mut fields = div().flex().flex_col().gap(u(4.)).w_full();
@@ -64,8 +64,8 @@ impl Desk {
                     .child(text(value, l.ink, 13.)),
             );
         }
-        let setup = "Explore Relay and Storage without an account. Choose GitHub trial or Jira trial, then Connect. Disconnect restores the sample.";
-        let retry = "If setup fails, choose the trial again and retry. Trial edits last until disconnect or quit.";
+        let setup = "Explore Relay and Storage without an account. Choose GitHub sample or Jira sample, then Connect. Disconnect brings back Relay and Storage.";
+        let retry = "If setup fails, choose the sample again and retry. Edits last until you disconnect or quit.";
         let (setup, retry) = if self.trial.is_live() {
             (
                 "Choose Commands to find everything you can do here, and any issue, tab or root by its key or title.",
@@ -99,7 +99,7 @@ impl Desk {
         div()
             .id("help-panel")
             .role(Role::Dialog)
-            .aria_label("Canopy Study help")
+            .aria_label("Canopy help")
             .size_full()
             .flex()
             .flex_col()
@@ -133,7 +133,7 @@ impl Desk {
                     .flex_none()
                     .px(u(18.))
                     .bg(rgb(l.panel))
-                    .child(text("Canopy Study", l.ink, 16.).font_weight(FontWeight::BOLD))
+                    .child(text("Canopy", l.ink, 16.).font_weight(FontWeight::BOLD))
                     .child(text("Help", l.accent, 14.))
                     .child(div().flex_1())
                     .child(

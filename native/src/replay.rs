@@ -44,6 +44,8 @@ mod profile;
 mod refresh;
 #[cfg(feature = "pilot")]
 mod saved_trees;
+#[cfg(all(test, feature = "pilot"))]
+mod name_tests;
 mod settings;
 #[cfg(feature = "pilot")]
 mod system;

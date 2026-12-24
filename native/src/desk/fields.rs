@@ -709,7 +709,7 @@ impl Desk {
             Ok(now) => {
                 pick.current = Some(now);
                 self.close_pick(w, cx);
-                self.notice = Some(if live { "Saved and verified" } else { "Saved in this trial" });
+                self.notice = Some(if live { "Saved and verified" } else { "Saved in this sample" });
                 return;
             }
             Err(problem) => problem,

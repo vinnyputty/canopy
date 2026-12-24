@@ -82,17 +82,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libfontconfig-dev libwayland-dev libxkbcommon-x11-dev mesa-vulkan-drivers
       - run: bazel run //native:check
-      - run: bazel run //native:package-pilot
-      - name: Archive Canopy Pilot
-        # Artifact uploads drop the executable permissions the pilot needs.
-        run: tar -czf "$RUNNER_TEMP/canopy-pilot-$RUNNER_OS.tar.gz" -C native/target "$PILOT"
+      - name: Package Canopy
+        run: native/check-package.sh "$(bazel run //:package | tail -n 1)"
+      - name: Archive Canopy
+        # Artifact uploads drop the executable permissions the app needs.
+        run: tar -czf "$RUNNER_TEMP/canopy-$RUNNER_OS.tar.gz" -C native/target "$APP"
         env:
           COPYFILE_DISABLE: 1
-          PILOT: ${{ runner.os == 'macOS' && 'Canopy Pilot.app' || 'canopy-pilot' }}
+          APP: ${{ runner.os == 'macOS' && 'Canopy.app' || 'canopy' }}
       - uses: actions/upload-artifact@v7.0.1
         with:
-          name: Canopy-Pilot-${{ runner.os }}
-          path: ${{ runner.temp }}/canopy-pilot-${{ runner.os }}.tar.gz
+          name: Canopy-${{ runner.os }}
+          path: ${{ runner.temp }}/canopy-${{ runner.os }}.tar.gz
           if-no-files-found: error
       - name: Upload native replay screenshots
         if: ${{ !cancelled() }}

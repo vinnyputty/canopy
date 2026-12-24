@@ -130,11 +130,11 @@ const COMMANDS: [Command; 7] = [
 /// Every field, the row to choose, and what the issue shows then.
 const CASES: [(Provider, Facet, &str, &str); 7] = [
     (Provider::Github, Facet::Status, "closed", "Closed"),
-    (Provider::Github, Facet::Assignee, "trial-user", "trial-user"),
+    (Provider::Github, Facet::Assignee, "sample-user", "sample-user"),
     (Provider::Github, Facet::Label, "docs", "docs"),
     (Provider::Jira, Facet::Status, "done/skip", "Done"),
     (Provider::Jira, Facet::Priority, "low", "Low"),
-    (Provider::Jira, Facet::Assignee, "trial user", "Trial User"),
+    (Provider::Jira, Facet::Assignee, "sample user", "Sample User"),
     (Provider::Jira, Facet::Label, "docs", "docs"),
 ];
 
@@ -161,7 +161,7 @@ fn each_field_is_saved_and_shown_everywhere(cx: &mut TestAppContext) {
         }
         let said = app.said();
         assert!(!app.is_open(), "{provider:?} {field:?} {said}");
-        assert!(said.contains("Saved in this trial"));
+        assert!(said.contains("Saved in this sample"));
         assert_eq!(app.writes(), 1);
         let now = |app: &mut Sample| {
             let words = shown(&app.issue(), field);
@@ -229,12 +229,12 @@ fn failed_saves_say_so_and_can_be_repaired(cx: &mut TestAppContext) {
         assert!(said.contains("Retry"));
         assert_eq!((app.writes(), app.issue()), (1, before.clone()), "{case}");
         app.fault(Fault::None);
-        assert!(app.press("enter").contains("Saved in this trial"), "{case}");
+        assert!(app.press("enter").contains("Saved in this sample"), "{case}");
         assert_eq!(app.writes(), 1, "{case}");
 
         let mut app = Sample::enabled(cx, provider);
         app.fault(Fault::TimeoutAfter);
-        assert!(open(&mut app).contains("Saved in this trial"), "{case}");
+        assert!(open(&mut app).contains("Saved in this sample"), "{case}");
         assert_eq!(app.writes(), 1, "{case}");
 
         let mut app = Sample::enabled(cx, provider);
@@ -275,7 +275,7 @@ fn failed_saves_say_so_and_can_be_repaired(cx: &mut TestAppContext) {
         assert!(app.said().contains("so it may or may not have arrived."), "{case}");
         app.act(Action::Keep);
         app.fault(Fault::None);
-        assert!(app.press("enter").contains("Saved in this trial"), "{case}");
+        assert!(app.press("enter").contains("Saved in this sample"), "{case}");
         assert_eq!(app.writes(), 0, "{case}");
     }
 }
@@ -319,7 +319,7 @@ fn a_jira_status_says_how_it_is_reached(cx: &mut TestAppContext) {
     assert!(said.contains("1 result") && said.contains("Done, Skip"));
     let said = app.press("z");
     assert!(said.contains("Nothing matches “skipz”."));
-    assert!(app.press("backspace enter enter").contains("Saved in this trial"));
+    assert!(app.press("backspace enter enter").contains("Saved in this sample"));
     assert_eq!(app.issue().done, Some(true));
 }
 
@@ -327,12 +327,12 @@ fn a_jira_status_says_how_it_is_reached(cx: &mut TestAppContext) {
 fn permission_comes_first_and_the_list_follows(cx: &mut TestAppContext) {
     let mut app = Sample::new(cx, Provider::Github);
     let asked = app.ask(Ask::Change(Facet::Label));
-    assert!(asked.contains("Enable trial edits?"));
+    assert!(asked.contains("Enable sample edits?"));
     app.press("escape");
     assert!(!app.is_open());
     app.ask(Ask::Change(Facet::Label));
     let said = app.press("enter");
-    assert!(said.contains("Change labels   ·   team/relay#419   ·   Offline trial"), "{said}");
+    assert!(said.contains("Change labels   ·   team/relay#419   ·   Offline sample"), "{said}");
     app.press("escape");
     app.ask(Ask::Change(Facet::Status));
     assert_eq!(app.desk(|s, _, _| s.pick().unwrap().items().len()), 2);
@@ -345,8 +345,8 @@ fn permission_comes_first_and_the_list_follows(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn permission_says_what_it_does_at_once(cx: &mut TestAppContext) {
     use Provider::{Github, Jira};
-    let mine = "is assigned to trial-user.";
-    let hers = "is assigned to Trial User instead of Zoe.";
+    let mine = "is assigned to sample-user.";
+    let hers = "is assigned to Sample User instead of Zoe.";
     for (provider, ask, assigned, button, next) in [
         (Github, Ask::Close, vec![], "Enable and close", "is closed."),
         (Github, Ask::Reopen, vec![], "Enable and reopen", "is reopened."),
@@ -365,11 +365,11 @@ fn permission_says_what_it_does_at_once(cx: &mut TestAppContext) {
         let said = app.ask(ask);
         assert!(said.contains(&format!("\"Then {} {next}\"", before.key)), "{ask:?} {said}");
         assert!(said.contains(&format!("\"{button}\"")), "{ask:?}");
-        assert!(said.contains("Only the current trial changes."));
+        assert!(said.contains("Only this sample changes."));
         app.press("escape");
         assert_eq!((app.issue(), app.writes()), (before, 0));
         app.ask(ask);
-        assert!(app.press("enter").contains("Saved in this trial"), "{ask:?}");
+        assert!(app.press("enter").contains("Saved in this sample"), "{ask:?}");
         assert_eq!(app.writes(), 1);
     }
     for action in [Action::Open, Action::Pick(Ask::Change(Facet::Assignee))] {
@@ -410,7 +410,7 @@ fn labels_are_saved_together(cx: &mut TestAppContext) {
     app.choose("customer");
     // Save is a button that Tab reaches.
     let said = app.press("shift-tab enter");
-    assert!(said.contains("Saved in this trial"), "{said}");
+    assert!(said.contains("Saved in this sample"), "{said}");
     let mut wanted = before;
     wanted.remove(0);
     wanted.push("customer".into());
@@ -476,7 +476,7 @@ fn commands_fit_the_selected_issue(cx: &mut TestAppContext) {
     app.desk(|s, _, _| s.trial.edits.enabled = true);
     app.ask(Ask::AssignToMe);
     app.ask(Ask::Close);
-    assert_eq!(app.issue().who, "trial-user");
+    assert_eq!(app.issue().who, "sample-user");
     assert_eq!(offers(&mut app), [free, None, free, free, None, None, free]);
     app.ask(Ask::Reopen);
     assert_eq!((app.issue().status.as_str(), app.writes()), ("Open", 3));

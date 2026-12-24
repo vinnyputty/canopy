@@ -5,8 +5,8 @@ load(":cargo.bzl", "cargo_script")
 cargo_script(
     name = "check",
     script = "check.sh",
-    args = ["$(rootpath //:profile_recovery)", "$(rootpath //:offline_workflow)", "$(rootpath //:pilot_provider_checks)"],
-    data = ["//:profile_recovery", "//:offline_workflow", "//:pilot_provider_checks"],
+    args = ["$(rootpath //:profile_recovery)", "$(rootpath //:offline_workflow)", "$(rootpath //:pilot_provider_checks)", "$(rootpath //:electron_profile)", "$(rootpath //:account_reader)"],
+    data = ["//:profile_recovery", "//:offline_workflow", "//:pilot_provider_checks", "//:electron_profile", "//:account_reader"],
 )
 
 cargo_script(
@@ -73,10 +73,16 @@ cargo_script(
 )
 
 cargo_script(
-    name = "pilot",
-    script = "pilot.sh",
+    name = "app",
+    script = "app.sh",
     args = ["$(rootpath //:jira_pilot)", "$(rootpath //:account_reader)"],
     data = ["//:jira_pilot", "//:account_reader"],
+    visibility = ["//:__pkg__"],
+)
+
+alias(
+    name = "pilot",
+    actual = ":app",
 )
 
 cargo_script(
@@ -87,7 +93,7 @@ cargo_script(
 )
 
 alias(
-    name = "pilot_node",
+    name = "app_node",
     actual = select({
         "@platforms//os:linux": "@nodejs_linux_amd64//:bin/nodejs/bin/node",
         "//conditions:default": "@nodejs_darwin_arm64//:bin/nodejs/bin/node",
@@ -95,8 +101,14 @@ alias(
 )
 
 cargo_script(
+    name = "package-app",
+    script = "package-app.sh",
+    args = ["$(rootpath :app_node)"],
+    data = [":app_node", "//:node_modules/esbuild"],
+    visibility = ["//:__pkg__"],
+)
+
+alias(
     name = "package-pilot",
-    script = "package-pilot.sh",
-    args = ["$(rootpath :pilot_node)"],
-    data = [":pilot_node", "//:node_modules/esbuild"],
+    actual = ":package-app",
 )

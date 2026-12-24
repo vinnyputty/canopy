@@ -880,7 +880,7 @@ fn quitting_minds_an_unfinished_change(cx: &mut TestAppContext) {
         });
         app.desk(|s, w, cx| s.choose_item("Done/to Done", w, cx));
         assert!(!app.v.simulate_close());
-        assert!(app.drawn().contains("Canopy Pilot will quit when this is done."));
+        assert!(app.drawn().contains("Canopy will quit when this is done."));
         let said = app.shown();
         assert_eq!(said.contains("Current value: Review"), conflict, "{said}");
         assert_eq!(SENT.take().len(), 1);

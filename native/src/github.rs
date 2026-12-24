@@ -37,7 +37,7 @@ impl Replay {
     }
 
     pub fn verify(&self) -> Result<(), Failure> {
-        if self.read("/user")?["login"] != "trial-user" {
+        if self.read("/user")?["login"] != "sample-user" {
             return Err(Failure::Expired);
         }
         for repo in REPOS {
@@ -75,7 +75,7 @@ impl Replay {
     }
 
     pub fn load(&self) -> Result<Page, Failure> {
-        self.decode(&REPOS, &ROOTS, "trial-user", Some((REPOS[0], 419)))
+        self.decode(&REPOS, &ROOTS, "sample-user", Some((REPOS[0], 419)))
     }
 
     pub fn decode(

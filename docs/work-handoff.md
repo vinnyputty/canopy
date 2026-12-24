@@ -34,23 +34,23 @@ bazel run //:electron_dev -- --canopy-open 'canopy://handoff/view?view=triage'
 
 For a deliberately isolated demo profile, the direct development executable convention is `electron APP_PATH --canopy-demo --canopy-open PAYLOAD`; a packaged executable omits `APP_PATH`. The pinned Playwright runtime prefix `--inspect=0 --remote-debugging-port=0` (preceded by `--no-sandbox` on Linux unless the command has the documented final sandbox suffix) is consumed only before the application path or packaged application arguments. The optional Linux runtime suffix `--no-sandbox` is consumed only as the final argument. The issue parser supports Jira/GitHub identities; the ordinary demo connection has no external provider host, so its issues are unavailable through this command. Unknown switches, extra arguments, arbitrary URLs and multiple commands in one invocation are refused. The running owner and duplicate must use the same main/demo mode and OS user profile.
 
-## Use Canopy Pilot
+## Use it with Canopy
 
-[Canopy Pilot](../native/README.md#open-the-pilot-from-a-terminal) accepts the same commands, with the same limits: 16 waiting, 60 seconds each, and one generic message when a command is refused. It opens the command after the workspace loads, or passes it to the copy that's already open.
+The native app, [Canopy](../native/README.md#open-canopy-from-a-terminal), accepts the same commands, with the same limits: 16 waiting, 60 seconds each, and one generic message when a command is refused. It opens the command after the workspace loads, or passes it to the copy that's already open.
 
 ```sh
-bazel run //native:pilot -- --canopy-open 'canopy://handoff/issue?connection=token:0123456789abcdef01234567&provider=jira&host=example.atlassian.net&root=CAN-100&key=CAN-111'
+bazel run //:dev -- --canopy-open 'canopy://handoff/issue?connection=token:0123456789abcdef01234567&provider=jira&host=example.atlassian.net&root=CAN-100&key=CAN-111'
 ```
 
 It differs from Electron in these ways:
 
-- **Views go by name.** Pilot views have names and no separate IDs, so `view=triage` opens the view you saved as `triage`. The name must match exactly, including capitals, and only one account may have a view with it. A command can only carry names made of letters, digits, `-` and `_`, up to 128 characters. Rename a view such as `My bugs` if you want to open it this way.
-- **The pilot may read the root first.** If the root isn't open, the pilot uses the [tree saved on this computer](../native/README.md#issue-trees-saved-on-this-computer) when that tree has the issue, then updates it. Otherwise it reads the root. If the root is open but the issue isn't in it, the pilot reads the root again. It only opens roots that you have in a tab or a saved view, or among your pinned or recent roots, for that account, and it refuses an issue that the provider doesn't have in that tree.
+- **Views go by name.** Views in Canopy have names and no separate IDs, so `view=triage` opens the view you saved as `triage`. The name must match exactly, including capitals, and only one account may have a view with it. A command can only carry names made of letters, digits, `-` and `_`, up to 128 characters. Rename a view such as `My bugs` if you want to open it this way.
+- **Canopy may read the root first.** If the root isn't open, Canopy uses the [tree saved on this computer](../native/README.md#issue-trees-saved-on-this-computer) when that tree has the issue, then updates it. Otherwise it reads the root. If the root is open but the issue isn't in it, Canopy reads the root again. It only opens roots that you have in a tab or a saved view, or among your pinned or recent roots, for that account, and it refuses an issue that the provider doesn't have in that tree.
 - **An unfinished edit comes first.** The command waits while you're editing a title or summary, naming a view or filling in a form, even if you started while it was loading. The 60 seconds still count from when you ran it.
 
 As in Electron, an issue shows even if the tab's search, filters or **Hide done** would hide it, and none of them change. It stays until you change one of them or select an issue that shows without it. It's still there after a restart. If the tab was closed, it opens with the search, filters and folds it had.
 
-The pilot uses the same connection IDs as Electron, so a command works in both if you've connected the same account. A Jira connection that you signed in to through the browser has a different ID, which the pilot doesn't know. If you only use the pilot, work out the ID in a terminal. On Linux, use `sha256sum` instead of `shasum -a 256`.
+Canopy uses the same connection IDs as Electron, so a command works in both if you've connected the same account. A Jira connection that you signed in to through the browser has a different ID, which Canopy doesn't know. If you only use Canopy, work out the ID in a terminal. On Linux, use `sha256sum` instead of `shasum -a 256`.
 
 For GitHub, use your login exactly as Accounts shows it, then the repository owner in lowercase.
 

@@ -113,6 +113,7 @@ bazel(
   '//:typecheck',
   '//:format_check',
   '//:branding_check',
+  '//:default_apps_test',
   '//:portable_checks',
   // Unit and portability targets each launch the complete process-heavy suite.
   '--local_test_jobs=1',

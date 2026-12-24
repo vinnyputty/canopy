@@ -158,8 +158,8 @@ impl Store {
         });
         self.texts.comments.iter().fold(page, |page, (identity, comments)| {
             let name = match identity.project.connection.provider {
-                Provider::Github => "@trial-user",
-                Provider::Jira => "Trial User",
+                Provider::Github => "@sample-user",
+                Provider::Jira => "Sample User",
             };
             let changed = page.with_issue(identity, |issue| {
                 issue.comments.extend(comments.iter().map(|text| format!("{name}: {text}")))

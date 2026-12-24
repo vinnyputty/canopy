@@ -147,11 +147,11 @@ commands! {
     CancelName(Here, [], [], "Cancel");
 
     LinkedIssues(View, [Tree], ["l"], "Linked issues", "Show or hide linked issues in the sample");
-    GithubTrial(Accounts, [Tree], ["secondary-shift-g"], "GitHub trial", "Open the GitHub trial of the sample, or disconnect");
-    JiraTrial(Accounts, [Tree], ["secondary-shift-j"], "Jira trial", "Open the Jira trial of the sample, or disconnect");
+    GithubTrial(Accounts, [Tree], ["secondary-shift-g"], "GitHub sample", "Open the GitHub sample, or disconnect");
+    JiraTrial(Accounts, [Tree], ["secondary-shift-j"], "Jira sample", "Open the Jira sample, or disconnect");
     EndTrial(Accounts, [], [], "Disconnect");
-    ConnectTrial(Here, [Trial], ["enter"], "Connect", "Start the trial");
-    CancelTrial(Here, [Trial], ["escape"], "Cancel", "Don’t start the trial");
+    ConnectTrial(Here, [Trial], ["enter"], "Connect", "Connect to the sample");
+    CancelTrial(Here, [Trial], ["escape"], "Cancel", "Don’t connect to the sample");
 
     Leave(Here, [NextTasks, Help], ["escape"], "Back to the tree", "Leave Next tasks or Help");
     MainAnswer(Here, [Edit], ["enter"], "Save", "Save a new title or summary");
@@ -186,7 +186,7 @@ commands! {
     Commands(App, [Everywhere], ["secondary-k"], "Commands", "Open or close Commands");
     Settings(App, [Everywhere], ["secondary-,"], "Settings", "Open Settings");
     Help(App, [Tree, Help], ["h", "f1"], "Help", "Open or close Help");
-    Quit(App, [Everywhere], ["secondary-q"], "Quit Canopy Pilot");
+    Quit(App, [Everywhere], ["secondary-q"], "Quit Canopy");
 }
 
 impl Command {

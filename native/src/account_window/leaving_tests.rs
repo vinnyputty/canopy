@@ -291,12 +291,12 @@ fn quitting_without_saving_leaves_the_file_alone(cx: &mut TestAppContext) {
     let changed = app.saved();
     assert!(!app.v.simulate_close());
     let shown = app.shown();
-    assert!(shown.contains("Another pilot changed the workspace"));
+    assert!(shown.contains("Another copy of Canopy changed the workspace"));
     // Trying again could never work, so Enter keeps the app open instead.
     assert!(shown.contains("Quit without saving") && !shown.contains("Try again"));
     app.v.simulate_keystrokes("enter");
     assert_eq!(leaving(&mut app), None);
-    assert!(app.shown().contains("Another pilot changed the workspace"));
+    assert!(app.shown().contains("Another copy of Canopy changed the workspace"));
     assert_eq!(QUITS.get(), 0);
 
     assert!(!app.v.simulate_close());

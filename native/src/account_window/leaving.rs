@@ -11,7 +11,7 @@ actions!(canopy, [Quit]);
 /// Offers Quit from the keyboard and, on macOS, the menu.
 pub(crate) fn offer_quit(cx: &mut App) {
     Command::Quit.bind(Quit, cx);
-    cx.set_menus([Menu::new("Canopy Pilot").items([
+    cx.set_menus([Menu::new("Canopy").items([
         MenuItem::action("Commands…", palette::OpenCommands),
         MenuItem::action("Settings…", settings::OpenSettings),
         MenuItem::separator(),
@@ -34,15 +34,15 @@ const SETTLED: Duration = Duration::from_millis(500);
 const BUSY: Duration = Duration::from_millis(50);
 
 #[cfg(target_os = "macos")]
-const UNASKED: &str = "Quitting Canopy Pilot from the Dock won't ask about an unsaved change to an issue this time. Close its window or press ⌘Q instead.";
+const UNASKED: &str = "Quitting Canopy from the Dock won't ask about an unsaved change to an issue this time. Close its window or press ⌘Q instead.";
 
-const LOST: &str = "Canopy Pilot was told to quit. Your unsaved change to an issue was lost.";
-const DRAFT_LOST: &str = "Canopy Pilot was told to quit. Your draft couldn't be saved on this computer and was lost.";
-const UNFINISHED: &str = "Canopy Pilot was told to quit before a save could be confirmed. Check the issue before you change it again.";
-const ACCOUNT: &str = "Canopy Pilot was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.";
-const CONNECTING: &str = "Canopy Pilot was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.";
+const LOST: &str = "Canopy was told to quit. Your unsaved change to an issue was lost.";
+const DRAFT_LOST: &str = "Canopy was told to quit. Your draft couldn't be saved on this computer and was lost.";
+const UNFINISHED: &str = "Canopy was told to quit before a save could be confirmed. Check the issue before you change it again.";
+const ACCOUNT: &str = "Canopy was told to quit before an account change could be confirmed. The next time you open it, check Accounts for the change.";
+const CONNECTING: &str = "Canopy was told to quit before it could check your account. Nothing about that account was saved. Connect it again the next time you open the app.";
 
-const RECONNECTING: &str = "Canopy Pilot was told to quit before it could check your account again. The account stays connected as it was. To change that, choose Reconnect the next time you open the app.";
+const RECONNECTING: &str = "Canopy was told to quit before it could check your account again. The account stays connected as it was. To change that, choose Reconnect the next time you open the app.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Leaving {
@@ -485,7 +485,7 @@ impl Accounts {
             Leaving::Waiting if self.stopping => ("Quitting", "Waiting for a save to finish.", &[]),
             Leaving::Waiting => (
                 "Finishing a save",
-                "Canopy Pilot will quit when this is done.",
+                "Canopy will quit when this is done.",
                 &[("Keep open", Choice::Stay)],
             ),
             Leaving::SaveFailed(reason) if !can_retry(reason) => (
@@ -529,7 +529,7 @@ impl Accounts {
             .flex_col()
             .gap(u(14.))
             .p(u(24.))
-            .child(label(l, "CANOPY PILOT").text_color(rgb(l.accent)))
+            .child(label(l, "CANOPY").text_color(rgb(l.accent)))
             .child(
                 div()
                     .text_size(u(25.))

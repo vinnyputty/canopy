@@ -420,7 +420,7 @@ pub fn run() {
     key!("secondary-r");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.notice),
-        Some("GitHub trial refreshed")
+        Some("GitHub sample refreshed")
     );
     key!("/");
     update!(|s: &mut Desk, w: &mut Window, cx: &mut Context<Desk>| {
@@ -484,7 +484,7 @@ pub fn run() {
     key!("secondary-r");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.notice),
-        Some("Jira trial refreshed")
+        Some("Jira sample refreshed")
     );
     key!("/");
     update!(|s: &mut Desk, w: &mut Window, cx: &mut Context<Desk>| {
@@ -1146,7 +1146,7 @@ mod tests {
                 v.simulate_keystrokes(keys);
             }
             let state = tree(&mut v);
-            assert!(!state.to_string().contains("Enable trial edits"));
+            assert!(!state.to_string().contains("Enable sample edits"));
             v.update(|_, cx| {
                 let s = desk.read(cx);
                 assert_eq!(s.tabs, [400, 500]);
@@ -1180,8 +1180,8 @@ mod tests {
         v.simulate_accessibility_activation();
         for (keys, session) in [
             ("", "Local sample"),
-            ("secondary-shift-g enter", "GitHub trial"),
-            ("secondary-shift-j enter", "Jira trial"),
+            ("secondary-shift-g enter", "GitHub sample"),
+            ("secondary-shift-j enter", "Jira sample"),
         ] {
             if !keys.is_empty() {
                 v.simulate_keystrokes(keys);
@@ -1190,11 +1190,11 @@ mod tests {
             node(&before, "Button", "Help");
             v.simulate_keystrokes("h");
             let help = tree(&mut v);
-            node(&help, "Dialog", "Canopy Study help");
+            node(&help, "Dialog", "Canopy help");
             node(
                 &help,
                 "Status",
-                "Updates unavailable in this offline study.",
+                "Updates unavailable in this offline sample.",
             );
             node(&help, "Paragraph", "If setup fails");
             for field in [
@@ -1212,7 +1212,7 @@ mod tests {
                 "REL-419",
                 "Mira Chen",
                 "mira-chen",
-                "trial-user",
+                "sample-user",
                 "Recover interrupted transfers",
                 "/Users/",
                 "/home/",

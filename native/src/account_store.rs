@@ -28,10 +28,9 @@ fn lock(profile: &Profile) -> Result<(Lock, Option<Lock>), &'static str> {
 mod platform {
     use super::{Profile, lock};
     use gpui_apple::keychain;
-    #[cfg(not(test))]
-    const SERVER: &str = "canopy-pilot-account-store-v1.invalid";
-    #[cfg(test)]
-    const SERVER: &str = "canopy-pilot-account-store-test.invalid";
+    const EVERYDAY: &str = "canopy-pilot-account-store-v1.invalid";
+    const SERVER: &str =
+        if cfg!(test) { "canopy-pilot-account-store-test.invalid" } else { EVERYDAY };
     const ACCOUNT: &str = "canopy-pilot-accounts-v1";
 
     fn server(profile: &Profile) -> String {
@@ -95,6 +94,17 @@ mod platform {
     mod tests {
         use super::*;
         use crate::profile::tests::Home;
+
+        /// Another name would lose the accounts that are already saved.
+        #[test]
+        fn saved_accounts_keep_their_names() {
+            assert_eq!(EVERYDAY, "canopy-pilot-account-store-v1.invalid");
+            assert_eq!(ACCOUNT, "canopy-pilot-accounts-v1");
+            let home = Home::new();
+            let folder = home.path().join("one");
+            let one = format!("canopy-native-profile:{}", folder.display());
+            assert_eq!(server(&home.isolated("one")), one);
+        }
 
         #[test]
         fn each_profile_names_its_own_keychain_item() {

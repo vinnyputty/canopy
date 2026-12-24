@@ -64,17 +64,17 @@ fn a_text_is_sent_and_shown(cx: &mut TestAppContext) {
         assert_eq!((app.is_open(), app.writes()), (false, 1));
         assert_eq!(app.draft(kind), None);
         let notice = match kind {
-            Kind::Comment => "Comment added in this trial",
-            Kind::Description => "Saved in this trial",
+            Kind::Comment => "Comment added in this sample",
+            Kind::Description => "Saved in this sample",
         };
         assert!(said.contains(notice), "{said}");
         let is_shown = |app: &mut Sample| match (kind, provider) {
             (Kind::Description, _) => app.body() == "First line\nSecond line",
             (_, Provider::Github) => {
-                app.issue().comments.last().unwrap() == "@trial-user: First line\nSecond line"
+                app.issue().comments.last().unwrap() == "@sample-user: First line\nSecond line"
             }
             (_, Provider::Jira) => {
-                app.issue().comments.last().unwrap() == "Trial User: First line\nSecond line"
+                app.issue().comments.last().unwrap() == "Sample User: First line\nSecond line"
             }
         };
         assert!(is_shown(&mut app), "{provider:?} {kind:?}");
@@ -111,7 +111,7 @@ fn escape_keeps_the_draft_and_the_details_say_so(cx: &mut TestAppContext) {
             assert!(said.contains(more) && !said.contains(start), "{said}");
             app.act(Action::Write(kind));
             assert_eq!(app.text(), "Half typed");
-            assert!(app.said().contains("Draft kept until the trial ends."));
+            assert!(app.said().contains("Draft kept until you disconnect or quit."));
             // Nothing worth keeping leaves no draft.
             app.write(if kind == Kind::Comment { "  " } else { &before });
             let said = app.press("escape");
@@ -360,7 +360,7 @@ fn a_description_that_cannot_be_edited_says_why(cx: &mut TestAppContext) {
 fn permission_comes_first(cx: &mut TestAppContext) {
     for kind in [Kind::Comment, Kind::Description] {
         let mut app = Sample::new(cx, Provider::Github);
-        assert!(app.act(Action::Write(kind)).contains("Enable trial edits?"));
+        assert!(app.act(Action::Write(kind)).contains("Enable sample edits?"));
         // Only the answer turns editing on.
         app.act(COMMENT);
         app.act(DESCRIPTION);
