@@ -34,7 +34,9 @@ async function openDemo() {
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error));
-  await expect(page.getByRole('region', { name: 'Canopy demo' })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Canopy Electron demo' }),
+  ).toBeVisible();
   return { app, child, page, directory, errors, savedWindow };
 }
 
@@ -698,7 +700,7 @@ try {
     // Activate the CDP-attached child before observing its rendered tour.
     await childPage.bringToFront();
     await expect(
-      childPage.getByRole('region', { name: 'Canopy demo' }),
+      childPage.getByRole('region', { name: 'Canopy Electron demo' }),
     ).toBeVisible();
     await expect(
       childPage.getByRole('tree', { name: 'CAN-100 issue tree' }),

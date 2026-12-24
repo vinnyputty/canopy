@@ -14,7 +14,7 @@ import { sameRoot } from './workspace';
 import { configuredRoots, viewSources } from './saved-views';
 
 export const HANDOFF_REJECTION =
-  'Canopy could not open the command. Use an existing connection, confirmed issue root or saved view and try again.';
+  'Canopy Electron could not open the command. Use an existing connection, confirmed issue root or saved view and try again.';
 
 export function handoffNavigation(
   intent: WorkHandoff,

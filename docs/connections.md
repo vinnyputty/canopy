@@ -1,11 +1,11 @@
 # Jira Cloud connections
 
-Personal API tokens are Canopy's primary authentication method. No Canopy server or OAuth app registration is required for token connections.
+Personal API tokens are Canopy Electron's primary authentication method. No Canopy Electron server or OAuth app registration is required for token connections.
 
 1. Create a token from your [Atlassian account security settings](https://id.atlassian.com/manage-profile/security/api-tokens).
-2. In Canopy, choose **Connect Jira or GitHub → Jira** and enter your site origin (for example, `https://your-team.atlassian.net`), Atlassian account email, and token.
+2. In Canopy Electron, choose **Connect Jira or GitHub → Jira** and enter your site origin (for example, `https://your-team.atlassian.net`), Atlassian account email, and token.
 3. Select the token type matching how you created it. Scoped tokens use `api.atlassian.com/ex/jira/{cloudId}`. Classic tokens use the site's REST API directly.
-4. Canopy verifies the account before saving the connection. Add more connections for other sites or accounts.
+4. Canopy Electron verifies the account before saving the connection. Add more connections for other sites or accounts.
 
 For scoped tokens, grant the scopes needed for issue read/write and user lookup. The operations used are issue get/edit, enhanced JQL search, edit metadata, transitions, assignable-user search, `/myself`, bulk issue-permission checks, and Jira Software issue ranking. Prefer classic Jira scopes `read:jira-work`, `write:jira-work`, and `read:jira-user` where the token UI offers them; ranking requires `write:issue:jira-software`. The exact selectable scopes depend on Atlassian's token creation interface. Consult the operation-specific scope lists in the [Jira Platform REST API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/) and [Jira Software rank API](https://developer.atlassian.com/cloud/jira/software/rest/api-group-issue/#api-rest-agile-1-0-issue-rank-put) if your token UI offers granular scopes; ranking availability checks require `read:permission:jira`.
 
@@ -19,9 +19,9 @@ Disconnecting a site removes its locally stored credentials. Revoke the token in
 
 ## Linux credential storage
 
-Canopy stores credentials through your desktop keyring. On GNOME and KDE, Electron selects the desktop's normal keyring backend. On other desktops, such as Sway, Canopy checks the session D-Bus for a Secret Service provider and uses it when available. GNOME Keyring and KeePassXC can provide this service.
+Canopy Electron stores credentials through your desktop keyring. On GNOME and KDE, Electron selects the desktop's normal keyring backend. On other desktops, such as Sway, Canopy Electron checks the session D-Bus for a Secret Service provider and uses it when available. GNOME Keyring and KeePassXC can provide this service.
 
-If Canopy reports that secure credential storage is unavailable, start and unlock a Secret Service keyring in the same desktop session, then restart Canopy. Advanced setups can select Electron's backend explicitly with `--password-store=gnome-libsecret`.
+If Canopy Electron reports that secure credential storage is unavailable, start and unlock a Secret Service keyring in the same desktop session, then restart Canopy Electron. Advanced setups can select Electron's backend explicitly with `--password-store=gnome-libsecret`.
 
 ## Setup help and diagnostics
 

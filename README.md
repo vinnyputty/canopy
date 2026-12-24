@@ -1,8 +1,8 @@
 # Canopy
 
-A focused Electron desktop workspace for Jira and GitHub issue trees, with one root issue per tab. Expand the provider's parent/child hierarchy and open linked issues in their own tabs. Jira supports inline summaries, priorities, assignees, status, and sibling ranking. GitHub supports title, assignee, labels, and open/closed state. The preview offers description and comment authoring, eligible parent changes, GitHub sub-issue creation, provider fields, and attachment access.
+Canopy Electron is a focused desktop workspace for Jira and GitHub issue trees, with one root issue per tab. Expand the provider's parent/child hierarchy and open linked issues in their own tabs. Jira supports inline summaries, priorities, assignees, status, and sibling ranking. GitHub supports title, assignee, labels, and open/closed state. The preview offers description and comment authoring, eligible parent changes, GitHub sub-issue creation, provider fields, and attachment access.
 
-Canopy targets macOS, Windows, and Linux. Its provider boundary keeps the tree UI independent of Jira and GitHub REST payloads.
+Canopy Electron targets macOS, Windows, and Linux. Its provider boundary keeps the tree UI independent of Jira and GitHub REST payloads.
 
 On Apple Silicon Macs and x86-64 Linux, you can [build and evaluate Canopy Pilot](native/evaluation.md) alongside Electron. The pilot keeps its own GitHub and Jira accounts and workspaces. Once you turn on editing, you can change titles, summaries, status, priority, assignee and labels of real issues. The macOS [offline sample](native/README.md#run-from-the-repository-root) uses bundled issues.
 
@@ -13,10 +13,12 @@ Install [Bazelisk](https://github.com/bazelbuild/bazelisk), then:
 ```sh
 bazel build //:build
 bazel test //:test //:typecheck //:format_check --test_output=errors
-bazel run //:dev
+bazel run //:electron_dev
 ```
 
-Choose **Try demo** on the welcome screen or from the sidebar or app menu to open a separate local sample workspace. Each guided step highlights its target before acting, then shows the result while its progress bar fills. **Pause demo** freezes the step until **Resume demo**; use the Previous and Next buttons or Left and Right arrows to revisit steps. **Stop demo** leaves the sample tree available, and **Reset and replay** finishes dispatched workspace saves and blocks old-document autosaves before restoring its starting data. If reset fails, Canopy retries saving the visible workspace. Closing the demo returns to the original Canopy window. No account or network connection is needed, and demo changes last only for that launch. From a source checkout, `bazel run //:demo` opens the same experience and `bazel run //:demo_check` runs its Electron interaction checks at ten times the tour speed. Interactive demos retain their readable pace; `CANOPY_DEMO_TIME_SCALE` accepts a presentation delay multiplier between 0 and 1 (exclusive of 0). Element readiness timeouts remain unchanged.
+The last command opens Canopy Electron. `//:dev` does the same.
+
+Choose **Try demo** on the welcome screen or from the sidebar or app menu to open a separate local sample workspace. Each guided step highlights its target before acting, then shows the result while its progress bar fills. **Pause demo** freezes the step until **Resume demo**; use the Previous and Next buttons or Left and Right arrows to revisit steps. **Stop demo** leaves the sample tree available, and **Reset and replay** finishes dispatched workspace saves and blocks old-document autosaves before restoring its starting data. If reset fails, Canopy Electron retries saving the visible workspace. Closing the demo returns to the original Canopy Electron window. No account or network connection is needed, and demo changes last only for that launch. From a source checkout, `bazel run //:demo` opens the same experience and `bazel run //:demo_check` runs its Electron interaction checks at ten times the tour speed. Interactive demos retain their readable pace; `CANOPY_DEMO_TIME_SCALE` accepts a presentation delay multiplier between 0 and 1 (exclusive of 0). Element readiness timeouts remain unchanged.
 
 Run `bazel run //:smoke` for an automated Electron demo test covering editing, tree controls, linked tabs, shortcuts, global reading settings and migration, scoped resets, and persistence across restarts. Failures print visible app errors and recent process output, and save a screenshot plus `failure.json` under `.cache/smoke-failure/`; CI uploads these as `smoke-failure-<OS>` artifacts. Set `CANOPY_SMOKE_TEST_DIAGNOSTICS=1` to verify capture with an intentional failure. It opens isolated app windows and writes a screenshot to `.cache/tree.png`; it does not use your saved connections.
 
@@ -30,11 +32,11 @@ Run `bazel run //:window_check` for the focused Electron window persistence fixt
 
 Run `bazel run //:smoke_github` for focused Electron tests covering setup dismissal and late results, canonical Jira reconnect, reviewed diagnostics save/cancel/failure, and mocked GitHub connection, cross-repository sub-issues, edits, labels, and grouped search. It uses isolated app data and does not use your saved credentials.
 
-Each profile has one Canopy process. Launching it again restores and focuses its window; demo and smoke profiles run independently. Run `bazel run //:instance_check` on an active desktop to check rapid duplicate launches, window restoration, profile isolation, and native focus with temporary app data on the host OS. CI passes `--state-only` to verify instance and window state on macOS, Windows, and Linux; native focus acceptance remains pending until the default check passes on each target OS.
+Each profile has one Canopy Electron process. Launching it again restores and focuses its window; demo and smoke profiles run independently. Run `bazel run //:instance_check` on an active desktop to check rapid duplicate launches, window restoration, profile isolation, and native focus with temporary app data on the host OS. CI passes `--state-only` to verify instance and window state on macOS, Windows, and Linux; native focus acceptance remains pending until the default check passes on each target OS.
 
 The demo launcher removes the temporary profile it creates after the child exits or fails to start. An inherited `CANOPY_USER_DATA` path is retained, including when `CANOPY_DEMO_TEMP=1` is set.
 
-On macOS, also close the window and click Canopy's Dock icon to verify native activation recreates and focuses it. The automated check exercises the application’s `activate` handler; a real Dock click remains a separate native acceptance check.
+On macOS, also close the window and click Canopy Electron's Dock icon to verify native activation recreates and focuses it. The automated check exercises the application’s `activate` handler; a real Dock click remains a separate native acceptance check.
 
 Linux `--state-only` checks restoration of a hidden window so it can run on a virtual display without a window manager. Native minimized-window restoration remains part of the default check.
 
@@ -44,11 +46,11 @@ Run the full Electron CI sequence locally with:
 bazel run //:ci
 ```
 
-CI also [checks and packages the native app](native/README.md#what-ci-covers) in separate jobs. The Electron sequence builds, tests, checks the Bazel scripts from an unrelated working directory, runs the full Electron smoke, focused accessibility audit and guided demo and instance checks, and packages Canopy. The accessibility mode is scoped to its separate smoke invocation on every CI platform; headless Linux wraps both smoke invocations in `xvfb-run`. CI runs test targets sequentially with the existing launcher budgets for the complete unit and working-directory suites. The extra working-directory check catches cross-platform runfiles assumptions before remote CI. Packaging produces installers only for the host operating system, so run it on each target OS to verify every installer format. Headless Linux needs `xvfb-run`. Windows uses PowerShell or Command Prompt. Bazel supplies Node.js for the runner. For an isolated Bazel output directory, use `bazel --output_base=/tmp/canopy-bazel run //:ci -- --output_base=/tmp/canopy-bazel`.
+CI also [checks and packages the native app](native/README.md#what-ci-covers) in separate jobs. The Electron sequence builds, tests, checks the Bazel scripts from an unrelated working directory, runs the full Electron smoke, focused accessibility audit and guided demo and instance checks, and packages Canopy Electron. The accessibility mode is scoped to its separate smoke invocation on every CI platform; headless Linux wraps both smoke invocations in `xvfb-run`. CI runs test targets sequentially with the existing launcher budgets for the complete unit and working-directory suites. The extra working-directory check catches cross-platform runfiles assumptions before remote CI. Packaging produces installers only for the host operating system, so run it on each target OS to verify every installer format. Headless Linux needs `xvfb-run`. Windows uses PowerShell or Command Prompt. Bazel supplies Node.js for the runner. For an isolated Bazel output directory, use `bazel --output_base=/tmp/canopy-bazel run //:ci -- --output_base=/tmp/canopy-bazel`.
 
-Bazel downloads pinned Node.js and npm dependencies from `pnpm-lock.yaml`. You do not need a global Node.js installation. `//:dev` downloads the matching Electron runtime and starts the bundled app. Runtime downloads require network access. Normal builds start with your saved Jira connections. The local sample provider powers both the guided demo and the smoke-test entry point; smoke-only failure controls stay in the test fixture.
+Bazel downloads pinned Node.js and npm dependencies from `pnpm-lock.yaml`. You do not need a global Node.js installation. `//:electron_dev` downloads the matching Electron runtime and starts the bundled app. Runtime downloads require network access. Normal builds start with your saved Jira connections. The local sample provider powers both the guided demo and the smoke-test entry point; smoke-only failure controls stay in the test fixture.
 
-Use **Connect Jira or GitHub → Jira** to add a Jira Cloud site, your Atlassian account email, and a personal API token. Select **Scoped** for a token created with scopes, or **Classic** for a token created without scopes. Canopy checks `/myself` before saving the connection and uses the operating system credential store to encrypt credentials. Tokens stay in the Electron main process. Each connection is associated with a site and account.
+Use **Connect Jira or GitHub → Jira** to add a Jira Cloud site, your Atlassian account email, and a personal API token. Select **Scoped** for a token created with scopes, or **Classic** for a token created without scopes. Canopy Electron checks `/myself` before saving the connection and uses the operating system credential store to encrypt credentials. Tokens stay in the Electron main process. Each connection is associated with a site and account.
 
 The connection dialog guides provider choice, token permissions, verification, and **Open first root**. Choose **Later** to keep a verified connection without opening a tab. **Setup help** in the sidebar opens over the current workspace and includes credential, permission, keyring, rate-limit, and connectivity recovery steps. It also offers **Review diagnostics** and **Save reviewed diagnostics…** for a local support report; no data is sent automatically. See [setup help and diagnostics](docs/connections.md#setup-help-and-diagnostics).
 
@@ -72,7 +74,7 @@ Recently saved Jira fields and sibling placement remain visible while search cat
 - Sidebar sections show counted active tabs, pinned roots, saved views, and recent roots with connection context. Use Move favorite up/down to save favorite order, Park for this session to keep a root out of these sections while retaining its tabs and saved views, Restore to sidebar to bring it back, and Undo to reverse organization. Parking ends on restart. See [workspace controls](docs/workspace.md).
 - Saved views collect matching issues across chosen roots or all configured roots on selected connections. The starter views cover issues assigned to you, a literal `Blocked` status, and common review status names; edit their sources, filters, and sort in **Edit view**. The summary shows active filters, result counts, and partial failures. Results show provider, connection, and source root, and **Open in tree** reveals the issue in its hierarchy. An issue under several selected roots appears once per connection, with the first selected root as its source.
 - Double-click a summary to edit it; click priority, assignee, or status to choose a value. Use **Open in Jira** beside workflow transitions requiring additional fields; returning refreshes the tree and available choices.
-- Use **Assign to me** in an issue’s assignee picker to assign it to the signed-in account for that connection. Canopy checks assignment eligibility and supports undo.
+- Use **Assign to me** in an issue’s assignee picker to assign it to the signed-in account for that connection. Canopy Electron checks assignment eligibility and supports undo.
 - Select multiple tree rows with Command/Control-click or Shift-click to copy their keys and summaries, assign, change Jira priority, or move to a common status. Review per-issue eligibility before applying; failures have Retry and supported edits have Undo. See [bulk triage](docs/workspace.md#bulk-triage).
 - Assignees have consistent palette colors; unassigned avatars are gray. Familiar status names use consistent badge colors across connections when their Jira category or GitHub state agrees. Custom statuses use stable, distinct colors within their category across refreshes and restarts; the status text identifies the workflow state.
 - Inline edits and sibling ranking appear immediately in every open tree for the same Jira connection. A saving indicator stays visible until Jira responds; failed edits restore the last confirmed value without losing newer edits.
@@ -81,7 +83,7 @@ Recently saved Jira fields and sibling placement remain visible while search cat
 - In Jira rank order, drag a grab handle onto a sibling to place it before that issue, or focus a handle and use `Alt+↑` / `Alt+↓`. Handles appear for issues with verified ranking permissions and are disabled during column sorting. Reordering writes Jira rank; it does not change parents.
 - The active tab refreshes every 30 seconds. Background tabs (including all tabs while the window is unfocused) back off from one minute to one hour. Activating a tab or returning to the window refreshes the active tree and resets its cadence. Refresh preserves your place and waits for active edits and pending writes. The footer shows the last successful update and connection state; failed refreshes retain the tree and offer Retry. Offline polling pauses until connectivity returns. Overlapping trees share identical in-flight Jira reads on the same connection. Jira rate limits pause all requests on that connection until `Retry-After` expires (or an increasing fallback delay); the tree stays visible, sync status shows the recovery time, and the active tab resumes first.
 - Quit with `⌘Q`, toggle the sidebar with `⌘B`, and select tabs 1–9 with `⌘1`–`⌘9` (`Ctrl` on Windows/Linux).
-- Open sidebar **Settings** for Updates, Reading, Appearance, keyboard shortcuts, and connection setup. **Check for updates** shows compatible official GitHub releases, version and notes; **Quiet update notices** defaults off and checks at most weekly when enabled. Prereleases require an explicit preference. Downloads and installation are started by you; Canopy never downloads or installs updates automatically. See [release discovery](docs/updates.md) for privacy, compatibility and failure behavior. See [shared visual styles](docs/visual-styles.md) for system fonts, design tokens, and rendered typography checks. Reading reset restores Medium text / Comfortable spacing without changing root views or connections. Appearance reset previews System / Default until saved; keyboard shortcuts can restore their defaults.
+- Open sidebar **Settings** for Updates, Reading, Appearance, keyboard shortcuts, and connection setup. **Check for updates** shows compatible official GitHub releases, version and notes; **Quiet update notices** defaults off and checks at most weekly when enabled. Prereleases require an explicit preference. Downloads and installation are started by you; Canopy Electron never downloads or installs updates automatically. See [release discovery](docs/updates.md) for privacy, compatibility and failure behavior. See [shared visual styles](docs/visual-styles.md) for system fonts, design tokens, and rendered typography checks. Reading reset restores Medium text / Comfortable spacing without changing root views or connections. Appearance reset previews System / Default until saved; keyboard shortcuts can restore their defaults.
 - Open **Settings → Appearance** to choose Default, Ocean, or Forest and a System, Light, or Dark mode. Every palette has light and dark variants; System follows the operating system. The whole window previews changes until you save or cancel. Saved choices persist across restarts, and existing workspaces retain their current mode with the Default palette.
 - Drag tabs to reorder, right-click for root actions, and pin favorites independently of open tabs. Reopen closed tabs with `⌘⇧T` / `Ctrl+Shift+T`; use Back/Forward to restore visited positions. See [workspace controls](docs/workspace.md) for saved layouts and keyboard controls.
 - Press `Space` on a focused issue row to preview its metadata, description, recent comments, and directional links. Open Development in the preview to load available pull request, commit, and remote link references. The pane stays open across tabs, saved views, and Back/Forward, showing the destination’s selected issue or an empty selection prompt. Its width applies throughout the app. Resize it with its drag handle or arrow keys; `Escape` closes it and restores focus to the current selection.
@@ -91,21 +93,48 @@ Recently saved Jira fields and sibling placement remain visible while search cat
 
 Priority, assignee, and status pickers load independently with field-specific Retry actions. Assignee suggestions use the last 100 people seen on the connection; selection checks issue eligibility, and search or Load more fetches additional results within Jira’s 1,000-user discovery limit.
 
-Jira roots prefetch status choices by issue type so child menus open with cached transitions. The View menu’s default-on sharing setting can be disabled per root. Full workflow prefetch needs Jira workflow-view or admin permission; otherwise Canopy prefills statuses represented in the open tree.
+Jira roots prefetch status choices by issue type so child menus open with cached transitions. The View menu’s default-on sharing setting can be disabled per root. Full workflow prefetch needs Jira workflow-view or admin permission; otherwise Canopy Electron prefills statuses represented in the open tree.
 
 Jira Cloud limits and hierarchy behavior are described in [Jira API notes](docs/jira.md).
 
 ## About & Support
 
-Open **About & Support** from the sidebar, command palette, or **Help** menu on every platform; macOS also has **Canopy → About Canopy**. The view shows the running application's version and opens Releases, Documentation, and Report an issue in your browser. Issue reports open a blank form; Canopy does not attach workspace data or credentials.
+Open **About & Support** from the sidebar, command palette, or **Help** menu on every platform; macOS also has **Canopy Electron → About Canopy Electron**. The view shows the running application's version and opens Releases, Documentation, and Report an issue in your browser. Issue reports open a blank form; Canopy Electron does not attach workspace data or credentials.
 
 ## Packaging
 
 ```sh
-bazel run //:package
+bazel run //:electron_package
 ```
 
-Installers are written to `release/`: DMG/ZIP on macOS, NSIS on Windows, and AppImage/DEB on Linux. Packaging runs on the target operating system. Builds are unsigned; macOS distribution needs signing and notarization for a smooth installation experience. CI builds and checks each OS and creates platform artifacts for pull requests. It also tests and packages the native pilot on macOS and Linux; see [what CI covers](native/README.md#what-ci-covers). GUI launch and real-site integration must also be verified on the target machine.
+This builds the Canopy Electron installers and ends by listing where they are, in `release/`. `//:package` does the same.
+
+- macOS: `Canopy-Electron-<version>-mac-arm64.dmg` and `.zip`, or `mac-x64` on an Intel Mac
+- Windows: `Canopy-Electron-<version>-win-x64.exe`
+- Linux: `Canopy-Electron-<version>-linux-x86_64.AppImage` and `Canopy-Electron-<version>-linux-amd64.deb`
+
+Packaging runs on the target operating system. Builds are unsigned; macOS distribution needs signing and notarization for a smooth installation experience. CI builds and checks each OS and creates platform artifacts for pull requests. It also tests and packages the native pilot on macOS and Linux; see [what CI covers](native/README.md#what-ci-covers). GUI launch and real-site integration must also be verified on the target machine.
+
+### If you already use Canopy
+
+Earlier builds of this app were called Canopy. New ones are called Canopy Electron. Only the name is different: it's the same app, and it opens the same tabs, views, settings and saved sign-ins as before. You don't need to export, copy or connect anything again.
+
+Your data stays in the folder it was in, which is still named `Canopy`:
+
+- macOS: `~/Library/Application Support/Canopy`
+- Windows: `%APPDATA%\Canopy`
+- Linux: `~/.config/Canopy`
+
+Your sign-ins stay protected by the same entry in your computer's password store. On macOS that entry is still called `Canopy Safe Storage`. macOS may ask whether Canopy Electron can use it the first time you open a new build, as it could for any rebuild. Enter your Mac password and choose **Always Allow**.
+
+To move to the new app, quit Canopy first, then:
+
+- **macOS**. Open the DMG and drag Canopy Electron to Applications. The old `Canopy.app` stays there until you move it to the Trash. Both use the same data, so only one can be open at a time: opening the second one shows the window of the first. If you keep Canopy in the Dock, remove it and add Canopy Electron.
+- **Windows**. Run the installer. It removes the old app and its shortcuts and adds ones named Canopy Electron. The app stays in the same folder, `%LOCALAPPDATA%\Programs\canopy`. If you pinned Canopy to the taskbar, pin the new one.
+- **Linux, from the DEB**. Run `sudo apt install ./release/Canopy-Electron-0.1.0-linux-amd64.deb` with the name of the file you built. It removes the `canopy` package. The app is now in `/opt/Canopy Electron`, and the command is `canopy-electron` instead of `canopy`.
+- **Linux, from the AppImage**. Open the new file and delete the old one.
+
+To go back, quit Canopy Electron and install the earlier build. Your data stays where it is, and the earlier app opens it. On macOS, delete `Canopy Electron.app` if you no longer want it. On Linux, run `sudo apt remove canopy-electron` before you install the old DEB.
 
 ### Branding
 
@@ -142,7 +171,7 @@ npx pnpm@10.22.0 install --frozen-lockfile
 
 Dependency install scripts are disabled. Use the Bazel launcher to obtain Electron. To update dependencies, update `package.json`, regenerate `pnpm-lock.yaml` with pnpm 10.22.0, and run the Bazel checks. `npm run format` formats TypeScript, CSS, JSON, YAML, and documentation; Bazel files use standard Starlark formatting.
 
-The preview groups issue identity and provider context, properties, description, comments, and supporting references. GitHub label edits show local loading, save confirmation, and retry feedback; Escape closes the label choices and returns focus to **Edit labels**. The preview’s **Edit and discuss** panel saves description and comment drafts locally by account and issue. GitHub Markdown is sent verbatim. Jira uses plain paragraphs for new text and preserves native formatting when editing existing rich text runs. Parent changes require a hierarchy effects preview and fresh eligibility checks. GitHub sub-issue creation preserves the created key if linking fails. Uncertain or partial writes block retries until the provider is checked; running requests must settle before retry acknowledgment. Newer drafts survive completion of an earlier request. Canopy never automatically replays writes.
+The preview groups issue identity and provider context, properties, description, comments, and supporting references. GitHub label edits show local loading, save confirmation, and retry feedback; Escape closes the label choices and returns focus to **Edit labels**. The preview’s **Edit and discuss** panel saves description and comment drafts locally by account and issue. GitHub Markdown is sent verbatim. Jira uses plain paragraphs for new text and preserves native formatting when editing existing rich text runs. Parent changes require a hierarchy effects preview and fresh eligibility checks. GitHub sub-issue creation preserves the created key if linking fails. Uncertain or partial writes block retries until the provider is checked; running requests must settle before retry acknowledgment. Newer drafts survive completion of an earlier request. Canopy Electron never automatically replays writes.
 
 Attachment uploads, repository transfers, Jira project moves and issue type conversions, structural Jira document changes, and unsupported custom fields offer an explicit browser handoff. Issue deletion remains outside this scope.
 

@@ -21,7 +21,7 @@ export const sampleUpdate: UpdateState = {
     tag: 'v0.2.0',
     version: '0.2.0',
     prerelease: false,
-    assets: ['Canopy-0.2.0-mac-arm64.dmg'],
+    assets: ['Canopy-Electron-0.2.0-mac-arm64.dmg'],
     notes: '<script>alert("untrusted")</script>\nSample release notes.',
   },
 };
@@ -70,7 +70,7 @@ it('quiet notice has no alert/live region or automatic handoff and disappears wh
       onDetails: noop,
     }),
   );
-  assert.ok(html.includes('Canopy 0.2.0'));
+  assert.ok(html.includes('Canopy Electron 0.2.0'));
   assert.ok(html.includes('Dismiss'));
   assert.ok(!html.includes('role="alert"'));
   assert.ok(!html.includes('aria-live'));

@@ -161,4 +161,4 @@ if (process.platform === 'linux' && !env.DISPLAY) {
   bazel('run', '//:instance_check', '--', '--state-only');
 }
 await writeEvidenceManifest();
-bazel('run', '//:package');
+bazel('run', '//:electron_package');

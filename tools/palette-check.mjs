@@ -55,7 +55,7 @@ async function audit() {
   owner.confirm(app.process());
   page = await app.firstWindow();
   page.on('pageerror', (error) => errors.push(error.message));
-  await expect(page.getByText('Opening Canopy…')).toBeHidden();
+  await expect(page.getByText('Opening Canopy Electron…')).toBeHidden();
   await app.evaluate(({ ipcMain }) => {
     const issue = (key, parentKey, done = false) => ({
       id: key,

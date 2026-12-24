@@ -43,7 +43,7 @@ const app = Object.assign(new EventEmitter(), {
   isPackaged: true,
   setName() {},
   setDesktopName(name: string) {
-    assert.equal(name, 'canopy.desktop');
+    assert.equal(name, 'canopy-electron.desktop');
     identity.push('linux');
   },
   setAppUserModelId(id: string) {
@@ -144,7 +144,7 @@ const suffix =
       : `linux-${process.arch === 'x64' ? 'amd64' : process.arch}.deb`;
 function row(value: string, artifact = suffix) {
   const tag = `v${value}`,
-    name = `Canopy-${value}-${artifact}`;
+    name = `Canopy-Electron-${value}-${artifact}`;
   return {
     tag_name: tag,
     html_url: `https://github.com/vinnyputty/canopy/releases/tag/${encodeURIComponent(tag)}`,
@@ -334,7 +334,9 @@ launch(
   const selected = (state: UpdateState, expected = version) => {
     assert.equal(state.release?.version, expected);
     assert.equal(state.release?.notes, `Matching notes for v${expected}`);
-    assert.deepEqual(state.release?.assets, [`Canopy-${expected}-${suffix}`]);
+    assert.deepEqual(state.release?.assets, [
+      `Canopy-Electron-${expected}-${suffix}`,
+    ]);
   };
   if (scenario === 'active-replacement') {
     await invoke('updatePreferences', {

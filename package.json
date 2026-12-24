@@ -9,7 +9,7 @@
     "type": "git",
     "url": "https://github.com/vinnyputty/canopy.git"
   },
-  "desktopName": "canopy.desktop",
+  "desktopName": "canopy-electron.desktop",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "node tools/build.mjs",
@@ -43,7 +43,8 @@
   "packageManager": "pnpm@10.22.0",
   "build": {
     "appId": "app.canopy.desktop",
-    "productName": "Canopy",
+    "productName": "Canopy Electron",
+    "artifactName": "Canopy-Electron-${version}-${os}-${arch}.${ext}",
     "asar": true,
     "directories": {
       "output": "release",
@@ -80,14 +81,21 @@
       "maintainer": "Canopy contributors",
       "syncDesktopName": true,
       "icon": "assets/branding/icons",
-      "executableName": "canopy",
+      "executableName": "canopy-electron",
       "desktop": {
         "entry": {
-          "Name": "Canopy",
-          "StartupWMClass": "canopy",
+          "Name": "Canopy Electron",
+          "StartupWMClass": "canopy-electron",
           "Comment": "A focused desktop workspace for issue trees"
         }
       }
+    },
+    "deb": {
+      "packageName": "canopy-electron",
+      "fpm": [
+        "--replaces=canopy (<= 0.1.0)",
+        "--conflicts=canopy (<= 0.1.0)"
+      ]
     },
     "dmg": {
       "icon": "assets/branding/icon.icns"

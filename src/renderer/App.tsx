@@ -1479,7 +1479,7 @@ export function App() {
         if (!live) return;
         demoTimeScale.current = timeScale;
         setDemoMode(isDemo);
-        document.title = isDemo ? 'Canopy — Demo' : 'Canopy';
+        document.title = isDemo ? 'Canopy Electron — Demo' : 'Canopy Electron';
         setConnections(nextConnections);
         // Remove the retired demo without dropping Jira tabs if a keyring is locked.
         const hasDemo = nextConnections.some(
@@ -1642,7 +1642,7 @@ export function App() {
         await window.canopy.workspaceReloadFailed().catch(() => {});
         workspaceTransferReload.current = undefined;
         throw new WorkspaceTransferReloadError(
-          'Workspace transferred, but reload failed. Restart Canopy before editing.',
+          'Workspace transferred, but reload failed. Restart Canopy Electron before editing.',
           { cause: error },
         );
       }));
@@ -4162,7 +4162,7 @@ export function App() {
     return (
       <div className="boot">
         <Loader2 className="spin" />
-        <span>Opening Canopy…</span>
+        <span>Opening Canopy Electron…</span>
       </div>
     );
 
@@ -4179,10 +4179,10 @@ export function App() {
         workspace.sidebarCollapsed && 'sidebar-is-collapsed',
       )}
     >
-      <aside className="sidebar" aria-label="Canopy sidebar">
+      <aside className="sidebar" aria-label="Canopy Electron sidebar">
         <div className="brand">
           <img className="brand-mark" src="icon.svg" alt="" />
-          <span>Canopy</span>
+          <span>Canopy Electron</span>
         </div>
         <button
           className="icon-button sidebar-toggle"
@@ -6080,9 +6080,9 @@ export function App() {
       </main>
 
       {guidedDemo && (
-        <section className="demo-tour" aria-label="Canopy demo">
+        <section className="demo-tour" aria-label="Canopy Electron demo">
           <div className="demo-tour-copy">
-            <strong>Canopy demo</strong>
+            <strong>Canopy Electron demo</strong>
             <span role="status" aria-live="polite">
               {tour?.caption ?? 'Loading the sample workspace…'}
             </span>
@@ -7803,7 +7803,7 @@ function StatusEditor({
               disabled={choice.requiresFields}
               title={
                 choice.requiresFields
-                  ? 'This transition requires fields that Canopy does not edit yet.'
+                  ? 'This transition requires fields that Canopy Electron does not edit yet.'
                   : undefined
               }
               onMouseDown={(event) => event.preventDefault()}
@@ -8117,7 +8117,7 @@ function ConnectDialog({
               <small>
                 Enter the repositories selected for this connection, separated
                 by commas or spaces. Use one owner per connection. Canopy
-                verifies issue access before saving.
+                Electron verifies issue access before saving.
               </small>
             </label>
             <label>
@@ -8912,7 +8912,7 @@ function SupportDialog({ onClose }: { onClose: () => void }) {
     <Dialog title="About & Support" onClose={onClose} compact initialFocus>
       <div className="support-dialog">
         <img src="icon.svg" width="80" height="80" alt="" />
-        <h3>Canopy</h3>
+        <h3>Canopy Electron</h3>
         <p role="status">
           {version ? `Version ${version}` : 'Reading version…'}
         </p>

@@ -277,7 +277,7 @@ const regularSave=window.canopy.saveWorkspace;let operationCalled=false;const be
 await assert.rejects(onApply(async()=>{operationCalled=true;}),/pre-transfer save failed/);assert.equal(operationCalled,false);assert.equal(workspaceTransferBusy.current,false);assert.equal(active,false);assert.equal(await bytes(),beforeRejectedFlush);
 window.canopy.saveWorkspace=regularSave;workspaceRef.current={...baseline,theme:'system'};const preflushRecoveredClose=await attemptMainQuit();assert.equal(preflushRecoveredClose.closed,true);assert.deepEqual(preflushRecoveredClose.errors,[]);assert.equal((await storage.read('workspace')).theme,'system');workspaceRef.current=baseline;await saveWorkspace(baseline);
 const next=await transfer.preview(backup,mapping,'replace');reload=()=>{throw Error('reload failed');};
-await assert.rejects(onApply(()=>transfer.apply(next.token)),/Restart Canopy/);
+await assert.rejects(onApply(()=>transfer.apply(next.token)),/Restart Canopy Electron/);
 await assert.rejects(saveWorkspace(baseline),/transfer is in progress/);assert.deepEqual(await storage.read('workspace'),persisted(next.workspace));
 const failedReloadBytes=await bytes();const restartClose=await attemptMainQuit();assert.equal(restartClose.closed,true);assert.equal(restartClose.quitCalls,1);assert.deepEqual(restartClose.errors,[]);assert.equal(workspaceTransferBusy.current,true);assert.equal(await bytes(),failedReloadBytes);await assert.rejects(saveWorkspace(baseline),/transfer is in progress/);assert.equal(await bytes(),failedReloadBytes);
 console.log('PASS failed transfer restores normal quit; failed reload after committed transfer retains old-document barrier and permits clean quit without changing bytes');
@@ -777,7 +777,7 @@ for (const kind of ['apply', 'undo'])
         assert.equal(d.window.document.body.inert, !failed);
         assert.equal(reloads, failed ? 0 : 1);
         if (outcome === 'reload-failure')
-          assert.match(h.errors().workspace, /Restart Canopy/);
+          assert.match(h.errors().workspace, /Restart Canopy Electron/);
         if (failed) {
           assert.equal(d.window.document.activeElement, focus);
           focus.click();
@@ -857,7 +857,7 @@ for (const dialogFailure of [false, true])
     const rejected = assert.rejects(result, (error) => {
       assert.equal(
         (error as Error).message,
-        'Workspace transferred, but reload failed. Restart Canopy before editing.',
+        'Workspace transferred, but reload failed. Restart Canopy Electron before editing.',
       );
       assert.equal((error as Error).cause, original);
       return true;

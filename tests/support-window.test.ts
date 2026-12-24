@@ -84,12 +84,20 @@ async function fixture() {
     expireClose: () => {},
     saved: null as WindowState | null,
   };
+  const profile = { directory: '', name: 'canopy' };
+  let userData: string | undefined;
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
-    setName() {},
+    setName(name: string) {
+      profile.name = name;
+    },
     requestSingleInstanceLock: () => true,
     focus() {},
-    getPath: () => '/sample',
+    // Electron names the folder after the app the first time it's asked.
+    getPath(kind: string) {
+      assert.equal(kind, 'userData');
+      return (userData ??= `/app-data/${profile.name}`);
+    },
     getVersion: () => '0.1.0',
     whenReady: () => Promise.resolve(),
     quit() {
@@ -195,6 +203,9 @@ async function fixture() {
     }
   }
   class Storage {
+    constructor(directory: string) {
+      profile.directory = directory;
+    }
     async read(name: string) {
       if (name === 'workspace') return controls.readWorkspace();
       assert.equal(name, 'window');
@@ -332,6 +343,7 @@ async function fixture() {
   assert.deepEqual(errors, []);
   return {
     app,
+    profile,
     controls,
     writes,
     closeErrors,
@@ -362,12 +374,20 @@ async function fixture() {
     },
     about() {
       template
-        .find((item) => item.label === 'Canopy')
-        .submenu.find((item: any) => item.label === 'About Canopy')
+        .find((item) => item.label === 'Canopy Electron')
+        .submenu.find((item: any) => item.label === 'About Canopy Electron')
         .click();
     },
   };
 }
+
+it('keeps the profile folder and the name that keychain entries take', async () => {
+  const f = await fixture();
+  assert.deepEqual(f.profile, {
+    directory: '/app-data/Canopy',
+    name: 'Canopy',
+  });
+});
 
 it('shares held creation across activation and repeated About requests until subscription', async () => {
   const f = await fixture();
@@ -1627,7 +1647,7 @@ for (const failure of [false, true])
     assert.equal(options.type, 'error');
     assert.equal(
       options.message,
-      'Workspace transferred, but reload failed. Restart Canopy before editing.',
+      'Workspace transferred, but reload failed. Restart Canopy Electron before editing.',
     );
     assert.deepEqual(Array.from(options.buttons), ['OK']);
     assert.equal(options.defaultId, 0);
@@ -1836,7 +1856,7 @@ for (const outcome of [
       assert.equal(f.controls.messageWindows[0], window);
       assert.match(
         f.controls.warnings[0].message,
-        /Restart Canopy before editing/,
+        /Restart Canopy Electron before editing/,
       );
     }
     if (outcome === 'stale') window.webContents.emit('destroyed');
@@ -2064,8 +2084,9 @@ for (const failure of ['throw', 'async'])
           JSON.parse(JSON.stringify(f.controls.warnings.at(-1))),
           {
             type: 'error',
+            title: 'Canopy Electron',
             message:
-              'Workspace transferred, but reload failed. Restart Canopy before editing.',
+              'Workspace transferred, but reload failed. Restart Canopy Electron before editing.',
             buttons: ['OK'],
             defaultId: 0,
             cancelId: 0,
@@ -2385,7 +2406,9 @@ for (const outcome of [
       assert.equal(f.controls.messageWindows[0], owner);
       assert.deepEqual(JSON.parse(JSON.stringify(f.controls.warnings[0])), {
         type: 'error',
-        message: 'The workspace could not load. Restart Canopy to try again.',
+        title: 'Canopy Electron',
+        message:
+          'The workspace could not load. Restart Canopy Electron to try again.',
         buttons: ['OK'],
         defaultId: 0,
         cancelId: 0,
@@ -3046,7 +3069,7 @@ for (const mode of ['close', 'quit'])
       assert.equal(options.message, 'The workspace could not be saved.');
       assert.match(
         options.detail,
-        /Keep Canopy open to allow saving or recovery/,
+        /Keep Canopy Electron open to allow saving or recovery/,
       );
       assert.doesNotMatch(options.detail, /renderer is unavailable/);
       assert.deepEqual(Array.from(options.buttons), [

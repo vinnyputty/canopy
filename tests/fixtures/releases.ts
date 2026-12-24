@@ -1,7 +1,7 @@
 import { releaseUrl, RELEASE_ORIGIN } from '../../src/main/releases';
 export function release(version = '0.2.0', suffix = 'mac-arm64.dmg') {
   const tag = `v${version}`,
-    name = `Canopy-${version}-${suffix}`;
+    name = `Canopy-Electron-${version}-${suffix}`;
   return {
     tag_name: tag,
     html_url: releaseUrl(tag),

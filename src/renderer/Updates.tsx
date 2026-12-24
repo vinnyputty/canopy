@@ -83,7 +83,8 @@ export function UpdateSettings({ updates }: { updates: UpdateControls }) {
       <legend>Updates</legend>
       <p>
         Downloads and installation are started by you on the official GitHub
-        Release page. Canopy never downloads or installs updates automatically.
+        Release page. Canopy Electron never downloads or installs updates
+        automatically.
       </p>
       {!state && (
         <p>
@@ -193,7 +194,7 @@ export function UpdateNotice({
   return (
     <div className="update-notice">
       <span>
-        Canopy {updates.state.release.version} is available
+        Canopy Electron {updates.state.release.version} is available
         {updates.state.release.prerelease && ' (prerelease)'}.
       </span>
       <button className="secondary" onClick={onDetails}>

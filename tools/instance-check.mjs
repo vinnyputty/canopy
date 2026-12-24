@@ -150,7 +150,9 @@ try {
     CANOPY_DEMO_TEMP: '1',
   });
   await expect(
-    (await demo.firstWindow()).getByRole('region', { name: 'Canopy demo' }),
+    (await demo.firstWindow()).getByRole('region', {
+      name: 'Canopy Electron demo',
+    }),
   ).toBeVisible();
   await writeFile(join(isolated, 'sentinel'), 'active demo');
   await duplicate([appPath, '--canopy-demo'], {
@@ -203,7 +205,9 @@ try {
     )
     .toBe(true);
   await expect(
-    (await demo.firstWindow()).getByRole('region', { name: 'Canopy demo' }),
+    (await demo.firstWindow()).getByRole('region', {
+      name: 'Canopy Electron demo',
+    }),
   ).toBeVisible();
   await verifyFocus(demo, 'demo duplicate launch during pending close');
   const demoExited = new Promise((resolve, reject) => {

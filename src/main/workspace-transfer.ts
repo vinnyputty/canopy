@@ -163,7 +163,7 @@ export async function writeBackupFile(
       !location.startsWith(`..${sep}`) &&
       !isAbsolute(location))
   )
-    throw new Error('Export outside the Canopy user-data directory.');
+    throw new Error('Export outside the Canopy Electron user-data directory.');
   // Rename replaces a destination symlink itself, never its target.
   const temporary = join(parent, `.canopy-backup-${randomUUID()}.tmp`);
   try {

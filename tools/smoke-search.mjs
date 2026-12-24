@@ -217,7 +217,7 @@ export async function auditSearch(app, page) {
     });
   }, savedWorkspace);
   await page.reload();
-  await expect(page.getByText('Opening Canopy…')).toBeHidden();
+  await expect(page.getByText('Opening Canopy Electron…')).toBeHidden();
   dialog = await open();
   input = dialog.getByRole('combobox');
   await expect(dialog.getByRole('option')).toHaveCount(20);

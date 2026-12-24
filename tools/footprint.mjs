@@ -71,12 +71,12 @@ export function measure(output, runtime) {
     runtimeSha256: runtime.sha256,
     artifacts: {},
   };
-  for (const [name, dir] of [
-    ['Electron', 'release/mac-arm64'],
-    ['Native', 'native'],
+  for (const [name, dir, product] of [
+    ['Electron', 'release/mac-arm64', 'Canopy Electron'],
+    ['Native', 'native', 'Canopy'],
   ]) {
-    const app = join(work, dir, 'Canopy.app');
-    const executable = join(app, 'Contents/MacOS/Canopy');
+    const app = join(work, dir, `${product}.app`);
+    const executable = join(app, 'Contents/MacOS', product);
     const arch = execFileSync('lipo', ['-archs', executable], {
       encoding: 'utf8',
     }).trim();
@@ -95,7 +95,7 @@ export function measure(output, runtime) {
     ]);
     const restored = join(work, 'restore-' + name);
     execFileSync('ditto', ['-x', '-k', zip, restored]);
-    if (inventory(join(restored, 'Canopy.app')).sha256 !== bundle.sha256)
+    if (inventory(join(restored, `${product}.app`)).sha256 !== bundle.sha256)
       throw new Error(name + ' archive round trip failed');
     report.artifacts[name] = {
       bundle,

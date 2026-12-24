@@ -432,7 +432,7 @@ export function createBroker(
           sendHtml(
             response,
             400,
-            'Canopy sign-in failed',
+            'Canopy Electron sign-in failed',
             'The authorization response was invalid or incomplete.',
           );
           return;
@@ -447,7 +447,7 @@ export function createBroker(
           sendHtml(
             response,
             400,
-            'Canopy sign-in failed',
+            'Canopy Electron sign-in failed',
             'This sign-in session is invalid, expired, or already used.',
           );
           return;
@@ -470,16 +470,16 @@ export function createBroker(
           sendHtml(
             response,
             200,
-            'Canopy is connected',
-            'Authorization succeeded. Return to Canopy to continue.',
+            'Canopy Electron is connected',
+            'Authorization succeeded. Return to Canopy Electron to continue.',
           );
         } catch {
           session.exchangeFailed = true;
           sendHtml(
             response,
             502,
-            'Canopy sign-in failed',
-            'Atlassian could not complete authorization. Return to Canopy and try again.',
+            'Canopy Electron sign-in failed',
+            'Atlassian could not complete authorization. Return to Canopy Electron and try again.',
           );
         }
         return;

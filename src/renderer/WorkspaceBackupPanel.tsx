@@ -81,7 +81,7 @@ export function WorkspaceBackupPanel({
           Credentials and tokens, issue snapshots, comments, descriptions, and
           seen baselines are always excluded. Sensitive cache transfer is
           unavailable. Reconnect on the destination machine before importing;
-          Canopy never creates credentials from a backup.
+          Canopy Electron never creates credentials from a backup.
         </p>
       </details>
       <fieldset disabled={busy}>
@@ -131,7 +131,7 @@ export function WorkspaceBackupPanel({
         <p>
           Applying or undoing reloads the workspace to discard stale issue
           displays. Undo last import is available in this dialog until the
-          workspace changes or Canopy quits.
+          workspace changes or Canopy Electron quits.
         </p>
         <button
           onClick={() =>

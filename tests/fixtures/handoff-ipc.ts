@@ -43,7 +43,7 @@ const app = Object.assign(new EventEmitter(), {
   isPackaged: true,
   setName() {},
   setDesktopName(name: string) {
-    assert.equal(name, 'canopy.desktop');
+    assert.equal(name, 'canopy-electron.desktop');
     identity.push('linux');
   },
   setAppUserModelId(id: string) {

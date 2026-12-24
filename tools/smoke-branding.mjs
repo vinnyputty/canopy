@@ -235,6 +235,7 @@ try {
     const { existsSync } = process.getBuiltinModule('node:fs');
     const root = app.getAppPath();
     return {
+      name: app.getName(),
       title: BrowserWindow.getAllWindows()[0].getTitle(),
       png: nativeImage
         .createFromPath(join(root, 'dist/branding/icons/256x256.png'))
@@ -243,15 +244,25 @@ try {
       icns: existsSync(join(root, 'dist/branding/icon.icns')),
     };
   });
-  assert.equal(identity.title, 'Canopy');
+  // The profile folder and the keychain entry take this name.
+  assert.equal(identity.name, 'Canopy');
+  assert.equal(identity.title, 'Canopy Electron');
   assert.deepEqual(identity.png, { width: 256, height: 256 });
   assert.equal(identity.ico, true);
   assert.equal(identity.icns, true);
   if (process.platform === 'darwin') {
+    assert.deepEqual(
+      await app.evaluate(({ Menu }) =>
+        Menu.getApplicationMenu()
+          .items[0].submenu.items.map((item) => item.label)
+          .filter((label) => label.includes('Canopy')),
+      ),
+      ['About Canopy Electron', 'Hide Canopy Electron', 'Quit Canopy Electron'],
+    );
     await app.evaluate(({ Menu }) =>
       Menu.getApplicationMenu()
-        .items.find((item) => item.label === 'Canopy')
-        .submenu.items.find((item) => item.label === 'About Canopy')
+        .items.find((item) => item.label === 'Canopy Electron')
+        .submenu.items.find((item) => item.label === 'About Canopy Electron')
         .click(),
     );
     await expect(dialog).toBeVisible();
@@ -267,8 +278,8 @@ try {
       });
     await app.evaluate(({ app, Menu }) => {
       const about = Menu.getApplicationMenu()
-        .items.find((item) => item.label === 'Canopy')
-        .submenu.items.find((item) => item.label === 'About Canopy');
+        .items.find((item) => item.label === 'Canopy Electron')
+        .submenu.items.find((item) => item.label === 'About Canopy Electron');
       app.emit('activate');
       about.click();
       about.click();

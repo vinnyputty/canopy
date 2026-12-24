@@ -297,7 +297,7 @@ for (const [platform, display] of [
         ['//:smoke'],
         ['//:demo_check'],
         ['//:instance_check', '--', '--state-only'],
-        ['//:package'],
+        ['//:electron_package'],
       ],
     );
     for (const call of smokeCalls) {
@@ -361,7 +361,9 @@ for (const [platform, display] of [
       const smokeCalls = calls.filter((call) => call.args.includes('//:smoke'));
       assert.equal(smokeCalls.length, failSmokeAt);
       assert.ok(!calls.some((call) => call.args.includes('//:demo_check')));
-      assert.ok(!calls.some((call) => call.args.includes('//:package')));
+      assert.ok(
+        !calls.some((call) => call.args.includes('//:electron_package')),
+      );
     });
   }
 }
@@ -379,7 +381,7 @@ for (const evidenceFailure of [
       { evidenceFailure },
     );
     assert.match(String(error), /fixture evidence|ENOENT|fixture manifest/);
-    assert.ok(!calls.some((call) => call.args.includes('//:package')));
+    assert.ok(!calls.some((call) => call.args.includes('//:electron_package')));
   });
 }
 

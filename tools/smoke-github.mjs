@@ -239,7 +239,7 @@ export async function auditGithub(app, page) {
   });
   try {
     await page
-      .getByRole('complementary', { name: 'Canopy sidebar' })
+      .getByRole('complementary', { name: 'Canopy Electron sidebar' })
       .getByRole('button', { name: 'Connect Jira or GitHub', exact: true })
       .first()
       .click();

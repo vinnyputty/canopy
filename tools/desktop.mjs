@@ -198,7 +198,7 @@ if (
     version,
     require('electron/checksums.json'),
   );
-  await build({
+  const installers = await build({
     ...(measuring && { targets: Platform.MAC.createTarget('dir', Arch.arm64) }),
     projectDir: staging,
     config: {
@@ -222,4 +222,10 @@ if (
     const { prepare } = await import('./review-pair.mjs');
     prepare(process.argv[3], runtime, largeTree);
   } else if (measuring) footprint.measure(process.argv[3], runtime);
+  else
+    console.log(
+      ['Canopy Electron installers:', ...installers]
+        .filter((file) => !file.endsWith('.blockmap'))
+        .join('\n'),
+    );
 }

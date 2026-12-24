@@ -115,7 +115,8 @@ export class WorkHandoffQueue {
   }
 
   ready(send: (state: HandoffState) => void, owner = 'default'): HandoffState {
-    if (this.stopped || this.paused) throw new Error('Canopy is closing.');
+    if (this.stopped || this.paused)
+      throw new Error('Canopy Electron is closing.');
     if (this.owner && this.owner !== owner) this.cancel();
     this.owner = owner;
     this.session ??= randomUUID();

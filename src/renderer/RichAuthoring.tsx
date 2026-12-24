@@ -307,7 +307,7 @@ export function RichAuthoring({
           <p className="preview-hint">
             Drafts are saved on this device for this account and issue.{' '}
             {provider === 'github'
-              ? 'GitHub Markdown is sent verbatim; HTML stays text in Canopy.'
+              ? 'GitHub Markdown is sent verbatim; HTML stays text in Canopy Electron.'
               : 'Jira text is sent as safe paragraphs and line breaks; formatting and mentions are edited in Jira.'}
           </p>
           {draftError && (

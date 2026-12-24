@@ -2763,7 +2763,7 @@ for (const committed of [false, true])
             onApply: async () => {
               throw committed
                 ? new WorkspaceTransferReloadError(
-                    'Workspace transferred, but reload failed. Restart Canopy before editing.',
+                    'Workspace transferred, but reload failed. Restart Canopy Electron before editing.',
                   )
                 : Error('transfer refused');
             },
@@ -2781,7 +2781,10 @@ for (const committed of [false, true])
         !committed,
       );
       assert.equal(text.includes('Preview again'), !committed);
-      assert.equal(text.includes('Restart Canopy before editing'), committed);
+      assert.equal(
+        text.includes('Restart Canopy Electron before editing'),
+        committed,
+      );
     } finally {
       await f.close();
     }
