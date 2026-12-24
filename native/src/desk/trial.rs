@@ -459,14 +459,14 @@ impl Desk {
         self.refresh(Some(top));
     }
 
-    fn refresh_label(&self) -> &'static str {
+    pub(super) fn refresh_label(&self) -> &'static str {
         #[cfg(feature = "pilot")]
         if let Some(freshness) = self.trial.freshness.get(&self.page.root)
             && freshness.failed
         {
             return "Retry";
         }
-        "Refresh"
+        Command::Refresh.name()
     }
 
     pub(super) fn trial_footer(
@@ -496,8 +496,8 @@ impl Desk {
                         .flex_1()
                         .min_w_0(),
                 )
-                .child(self.btn("cancel", "Cancel", CancelTrial, l.soft, cx))
-                .child(self.btn("connect", "Connect", Connect, l.accent, cx));
+                .child(self.btn("cancel", Command::CancelTrial.name(), CancelTrial, l.soft, cx))
+                .child(self.btn("connect", Command::ConnectTrial.name(), Connect, l.accent, cx));
         }
         let waits = self.live_edit_account() && self.trial.is_old(self.page.root);
         let message = notice.unwrap_or(if self.trial.is_live() && waits {
@@ -548,15 +548,7 @@ impl Desk {
             bar.when(self.editable(), |bar| {
                 bar.child(self.btn(
                     "edit",
-                    if self.trial.edits.enabled {
-                        "Edit"
-                    } else {
-                        if self.live_edit_account() {
-                            "Enable edits"
-                        } else {
-                            "Enable trial edits"
-                        }
-                    },
+                    self.edit_name(),
                     Edit(edit::Action::Open),
                     l.accent,
                     cx,
@@ -564,11 +556,11 @@ impl Desk {
             })
             .child(self.btn("refresh", self.refresh_label(), Refresh, l.accent, cx))
             .when(!self.trial.review, |bar| {
-                bar.child(self.btn("disconnect", "Disconnect", Disconnect, l.soft, cx))
+                bar.child(self.btn("disconnect", Command::EndTrial.name(), Disconnect, l.soft, cx))
             })
         } else {
-            bar.child(self.btn("jira", "Jira trial", JiraSetup, l.accent, cx))
-                .child(self.btn("github", "GitHub trial", TrialSetup, l.accent, cx))
+            bar.child(self.btn("jira", Command::JiraTrial.name(), JiraSetup, l.accent, cx))
+                .child(self.btn("github", Command::GithubTrial.name(), TrialSetup, l.accent, cx))
         }
     }
 }

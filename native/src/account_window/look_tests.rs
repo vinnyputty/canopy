@@ -64,6 +64,9 @@ fn tour(see: impl Fn(&mut App, &str)) {
         let mut app = App::new(cx);
         answer(|_| Ok(()));
         see(&mut app, "accounts");
+        app.press("secondary-k");
+        see(&mut app, "commands-accounts");
+        app.press("escape");
         for (jira, name) in [(false, "github-form"), (true, "jira-form")] {
             app.act(Action::Add(jira));
             see(&mut app, name);
@@ -89,7 +92,20 @@ fn tour(see: impl Fn(&mut App, &str)) {
         app.v
             .simulate_mouse_move(point(px(300.), px(250.)), None, Modifiers::default());
         see(&mut app, "tree-pointer");
-        app.press("enter");
+        app.press("secondary-k");
+        see(&mut app, "commands");
+        app.press("down down down enter");
+        assert!(app.shown().contains("Back isn’t available now."));
+        see(&mut app, "commands-blocked");
+        app.press("secondary-a backspace");
+        app.v.simulate_input("container");
+        app.press("down down");
+        see(&mut app, "commands-found");
+        app.press("up up secondary-a backspace r");
+        see(&mut app, "commands-many");
+        app.press("z z z");
+        see(&mut app, "commands-no-match");
+        app.press("escape enter");
         see(&mut app, "tree-details");
         app.press("f");
         see(&mut app, "filters");
@@ -112,15 +128,15 @@ fn tour(see: impl Fn(&mut App, &str)) {
                 .for_each(|row| row["priorityRank"] = Value::Null);
             Ok(())
         });
-        app.press("escape cmd-r t");
+        app.press("escape secondary-r t");
         assert!(app.shown().contains("not in use"));
         see(&mut app, "sort-off");
         answer(|_| Err(OFFLINE));
-        app.press("escape cmd-r");
+        app.press("escape secondary-r");
         assert!(app.shown().contains("Canopy can't reach Jira."));
         see(&mut app, "tree-offline");
         answer(|_| Ok(()));
-        app.press("cmd-r / z z z");
+        app.press("secondary-r / z z z");
         see(&mut app, "no-match");
         app.press("escape r");
         see(&mut app, "tree-again");
@@ -147,6 +163,9 @@ fn tour(see: impl Fn(&mut App, &str)) {
         see(&mut app, "edit-permission");
         app.press("enter e");
         see(&mut app, "edit");
+        app.press("secondary-k down");
+        see(&mut app, "commands-edit");
+        app.press("escape");
         app.press("x");
         app.press("escape");
         see(&mut app, "edit-discard");
@@ -303,7 +322,7 @@ fn the_sample_stands_out_and_fits_too() {
         let window = window.into();
         let mut v = VisualTestContext::from_window(window, cx);
         v.update(|w, _| w.activate_window());
-        for keys in ["", "f", "escape g", "g h", "h n", "n cmd-shift-g", "enter", "e", "escape cmd-shift-j"] {
+        for keys in ["", "f", "escape g", "g h", "h n", "n secondary-shift-g", "enter", "e", "escape secondary-shift-j", "escape secondary-k", "z z z"] {
             for key in keys.split_whitespace() {
                 v.simulate_keystrokes(key);
                 v.run_until_parked();
@@ -380,7 +399,7 @@ fn fits(tour: fn(See)) {
                 let frame = paint(app, None);
                 let page = app.update(|s, _, _| s.tree.is_none() || s.leaving.is_some());
                 for problem in broken(&frame, page, |area| match name {
-                    "edit" => area.size.height < px(24.),
+                    "edit" | "commands-edit" => area.size.height < px(24.),
                     "graph" | "graph-end" => area.right() == size.width || area.left() == px(0.),
                     _ => false,
                 }) {
@@ -397,28 +416,33 @@ fn fits(tour: fn(See)) {
 }
 
 #[test]
-fn settings_covers_an_open_menu() {
+fn settings_and_commands_put_an_open_menu_away() {
     painted::run(|cx| {
         let mut app = App::new(cx);
         answer(|_| Ok(()));
         app.act(Action::Resume);
         resize(&mut app, SMALLEST, TextSize::Medium);
         let tree = paint(&mut app, None);
-        let mut settings = |menu: &str| {
+        let mut over = |menu: &str, keys: &str| {
             app.press(menu);
-            app.press("secondary-,");
+            app.press(keys);
             let frame = paint(&mut app, None);
             app.press("escape");
             app.press("escape");
             let places: Vec<_> = frame.visible().map(|mark| mark.whole).collect();
             places
         };
-        let alone = settings("");
+        let alone = over("", "secondary-,");
         assert!(alone.len() > 10);
         // Beside it there would be no room for the tree.
         assert!(tree.visible().all(|mark| !alone.contains(&mark.whole)));
         for menu in ["f", "t", "b"] {
-            assert_eq!(settings(menu), alone, "{menu}");
+            assert_eq!(over(menu, "secondary-,"), alone, "{menu}");
+        }
+        // The list of commands covers less, but a menu would be in front of it.
+        let alone = over("", "secondary-k");
+        for menu in ["f", "t", "b"] {
+            assert_eq!(over(menu, "secondary-k"), alone, "{menu}");
         }
     });
 }

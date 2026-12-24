@@ -13,6 +13,7 @@ use crate::{
     instance::Request,
     live::Check,
     model::Page,
+    palette,
     profile::{Profile, tests::Home},
     settings::{self, Kept},
 };
@@ -215,6 +216,20 @@ pub struct App {
     events: async_channel::Sender<Event>,
 }
 
+impl Accounts {
+    /// As if the window were waiting for a provider.
+    pub fn wait_for_test(&mut self, pending: bool) {
+        self.pending = pending;
+    }
+    pub fn resume_for_test(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.act(super::Action::Resume, w, cx);
+        assert!(self.tree.is_none());
+    }
+    pub fn last_only_this_session(&mut self) {
+        self.book.entries[0].temporary = true;
+    }
+}
+
 impl App {
     /// Starts the app without letting it load anything yet.
     pub fn starting(cx: &mut TestAppContext, arguments: &[&str]) -> Self {
@@ -243,6 +258,7 @@ impl App {
         cx.update(super::offer_quit);
         cx.update(|cx| {
             settings::offer(cx);
+            palette::offer(cx);
             settings::start(Kept::load(&profile), WindowAppearance::Light, cx);
         });
         let (events, received) = async_channel::unbounded();
@@ -283,11 +299,17 @@ impl App {
     pub fn answered(cx: &mut TestAppContext, answer: Answer) -> Self {
         let mut app = Self::new(cx);
         ANSWER.set(answer);
-        app.act(super::Action::Resume);
-        app.shown();
+        app.open_tabs();
         app.allow_edits();
         OPENED.take();
         app
+    }
+    pub fn act_unpin(&mut self, ix: usize) {
+        self.act(super::Action::Unpin(ix));
+    }
+    pub fn open_tabs(&mut self) {
+        self.act(super::Action::Resume);
+        self.shown();
     }
     pub fn allow_edits(&mut self) {
         self.desk(|desk, _, _| {

@@ -589,7 +589,7 @@ fn value(issue: &Issue, by: SortBy) -> Option<Value> {
 }
 
 /// Lowercase without accents.
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
@@ -602,7 +602,7 @@ fn folded(text: &str) -> String {
 }
 
 /// Compares runs of digits by their value, so 9 comes before 10.
-fn natural(mut a: &str, mut b: &str) -> Ordering {
+pub(crate) fn natural(mut a: &str, mut b: &str) -> Ordering {
     let digits = |text: &str| {
         text.find(|c: char| !c.is_ascii_digit())
             .unwrap_or(text.len())

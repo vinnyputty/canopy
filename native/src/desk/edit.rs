@@ -63,6 +63,10 @@ impl Problem {
 }
 
 impl Store {
+    /// Whether a save is on its way.
+    pub(super) fn is_busy(&self) -> bool {
+        self.busy
+    }
     fn read<'a>(&'a self, issue: &'a Issue) -> &'a str {
         self.titles
             .get(&issue.identity)
@@ -509,10 +513,39 @@ impl Desk {
         cx.notify();
     }
 
+    /// The words on the button that starts editing.
+    pub(super) fn edit_name(&self) -> &'static str {
+        if self.trial.edits.enabled {
+            Command::Edit.name()
+        } else if self.live_edit_account() {
+            "Enable edits"
+        } else {
+            "Enable trial edits"
+        }
+    }
+
+    /// What the card on screen offers. Enter gives the first answer and Escape the second.
+    pub(super) fn answers(&self) -> Option<[(&'static str, Action); 2]> {
+        use self::Action::*;
+        let cancel = (Command::OtherAnswer.name(), Cancel);
+        Some(match self.editor.as_ref()? {
+            Editor::Permission => [("Enable", Enable), cancel],
+            Editor::Field { discard: true, .. } => [("Discard", Discard), ("Keep editing", Keep)],
+            Editor::Field { problem, .. } => [
+                match problem {
+                    Some(Problem::Unknown) => ("Check", Check),
+                    Some(problem) if problem.can_retry() => ("Retry", Save),
+                    _ => (Command::MainAnswer.name(), Save),
+                },
+                cancel,
+            ],
+        })
+    }
+
     pub(super) fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
-        use self::Action::*;
         use DeskAction::Edit;
+        let [primary, secondary] = self.answers().unwrap();
         let issue = self.page.issue(self.page.selected);
         let field = if issue.identity.project.connection.provider == Provider::Jira {
             "Summary"
@@ -529,7 +562,7 @@ impl Desk {
             .rounded(u(10.))
             .bg(rgb(l.panel));
         let mut buttons = bar().justify_end();
-        let (heading, primary, secondary) = match self.editor.as_ref().unwrap() {
+        let heading = match self.editor.as_ref().unwrap() {
             Editor::Permission => {
                 let prompt = if self.live_edit_account() {
                     #[cfg(feature = "pilot")]
@@ -558,16 +591,7 @@ impl Desk {
                         .role(Role::Paragraph)
                         .aria_label(prompt),
                 );
-                (
-                    if self.live_edit_account() {
-                        "Enable edits?"
-                    } else {
-                        "Enable trial edits?"
-                    }
-                    .to_owned(),
-                    ("Enable", Enable),
-                    ("Cancel", Cancel),
-                )
+                format!("{}?", self.edit_name())
             }
             Editor::Field {
                 discard: true,
@@ -575,16 +599,12 @@ impl Desk {
                 ..
             } => {
                 panel = panel.child(text("Your unsaved text will be lost.", l.soft, 14.));
-                (
-                    if *close_after_discard {
-                        "Discard changes and close?"
-                    } else {
-                        "Discard changes?"
-                    }
-                    .into(),
-                    ("Discard", Discard),
-                    ("Keep editing", Keep),
-                )
+                if *close_after_discard {
+                    "Discard changes and close?"
+                } else {
+                    "Discard changes?"
+                }
+                .to_owned()
             }
             Editor::Field {
                 input,
@@ -652,24 +672,14 @@ impl Desk {
                             .aria_label(message),
                     );
                 }
-                (
-                    format!(
-                        "{}   ·   {}",
-                        issue.key,
-                        if self.live_edit_account() {
-                            "Live account"
-                        } else {
-                            "Offline trial"
-                        }
-                    ),
-                    if waiting {
-                        ("Check", Check)
-                    } else if problem.as_ref().is_some_and(Problem::can_retry) {
-                        ("Retry", Save)
+                format!(
+                    "{}   ·   {}",
+                    issue.key,
+                    if self.live_edit_account() {
+                        "Live account"
                     } else {
-                        ("Save", Save)
-                    },
-                    ("Cancel", Cancel),
+                        "Offline trial"
+                    }
                 )
             }
         };
@@ -874,7 +884,7 @@ mod tests {
         let desk = desk.unwrap();
         let mut v = VisualTestContext::from_window(window.into(), cx);
         v.simulate_accessibility_activation();
-        v.simulate_keystrokes("cmd-shift-g enter");
+        v.simulate_keystrokes("secondary-shift-g enter");
         v.run_until_parked();
         v.simulate_keystrokes("e enter e");
         v.run_until_parked();
@@ -1008,7 +1018,7 @@ mod tests {
             base::Root::new(view, w, cx)
         });
         let mut v = VisualTestContext::from_window(window.into(), cx);
-        v.simulate_keystrokes("cmd-shift-g enter");
+        v.simulate_keystrokes("secondary-shift-g enter");
         v.run_until_parked();
         v.simulate_keystrokes("e enter e");
         v.run_until_parked();

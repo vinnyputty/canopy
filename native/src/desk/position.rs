@@ -13,19 +13,6 @@ pub(crate) enum Ask {
 }
 impl EventEmitter<Ask> for Desk {}
 
-impl Ask {
-    pub(super) fn from_key(key: &Keystroke, cx: &App) -> Option<Self> {
-        let modifiers = key.modifiers;
-        match key.key.as_str() {
-            "t" if modifiers.secondary(cx) && modifiers.shift => Some(Self::Reopen),
-            _ if modifiers.modified() => None,
-            "p" => Some(Self::Pin),
-            "b" => Some(Self::Roots),
-            _ => None,
-        }
-    }
-}
-
 pub(crate) const MOST_CLOSED: usize = 20;
 pub(crate) const MOST_RECENT: usize = 20;
 
@@ -320,6 +307,29 @@ impl Position {
     }
 }
 
+/// Every tab as it is now. Working out its positions takes a while in a large tree, so that can
+/// happen away from the window.
+pub(crate) struct Sights {
+    tabs: Vec<Snapshot>,
+    pub(crate) active: usize,
+}
+
+impl Sights {
+    pub(crate) fn positions(&self) -> Vec<Position> {
+        self.tabs.iter().map(Position::capture).collect()
+    }
+}
+
+/// What is saved soon after it changes. Scrolling and moving through the issues are not part of it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Mark {
+    root: Id,
+    graph: bool,
+    query: String,
+    folded: std::collections::BTreeSet<Id>,
+    arrangement: Arrangement,
+}
+
 /// What to show in a tree that is opened from outside the window.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Goal {
@@ -458,23 +468,28 @@ impl Desk {
         true
     }
     pub(crate) fn capture(&self) -> (Vec<Position>, usize) {
-        let active = self
-            .tabs
-            .iter()
-            .position(|id| *id == self.page.root)
-            .unwrap_or(0);
-        let tabs = self
-            .tabs
-            .iter()
-            .filter_map(|id| {
-                if *id == self.page.root {
-                    Some(Position::capture(&self.snapshot()))
-                } else {
-                    self.saved.get(id).map(Position::capture)
-                }
-            })
-            .collect();
-        (tabs, active)
+        let sights = self.sights();
+        (sights.positions(), sights.active)
+    }
+    pub(crate) fn sights(&self) -> Sights {
+        let active = self.tabs.iter().position(|id| *id == self.page.root);
+        let tab = |id: &Id| match *id == self.page.root {
+            true => Some(self.snapshot()),
+            false => self.saved.get(id).cloned(),
+        };
+        Sights {
+            tabs: self.tabs.iter().filter_map(tab).collect(),
+            active: active.unwrap_or(0),
+        }
+    }
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            root: self.page.root,
+            graph: self.graph,
+            query: self.page.query.clone(),
+            folded: self.page.folded.clone(),
+            arrangement: self.page.arrangement.clone(),
+        }
     }
     pub(crate) fn restore(
         &mut self,

@@ -72,7 +72,7 @@ fn a_root_is_pinned_unpinned_and_opened_from_the_menu(cx: &mut TestAppContext) {
     assert!(shown.contains("TEAM-10 pinned."));
     // It is on disk already, whatever happens to the window.
     assert_eq!(app.stored().pinned, ["TEAM-10"]);
-    app.type_keys("cmd-2 p");
+    app.type_keys("secondary-2 p");
     assert_eq!(app.stored().pinned, ["TEAM-10", "TEAM-20"]);
     let menu = app.type_keys("b");
     for text in ["Unpin TEAM-20", "Open TEAM-10", "Unpin TEAM-10", "Pinned", "Recent"] {
@@ -119,7 +119,7 @@ fn the_roots_menu_gives_the_focus_back(cx: &mut TestAppContext) {
 fn recent_roots_are_the_ones_shown_before_newest_first(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     let recent = |app: &mut App| app.update(|s, _, cx| s.recent(cx));
-    app.type_keys("cmd-2");
+    app.type_keys("secondary-2");
     assert_eq!(recent(&mut app), ["TEAM-10"]);
     app.command(&issue("alpha", "TEAM-30", "TEAM-31"));
     assert_eq!(app.place().unwrap().0, "TEAM-30");
@@ -141,7 +141,7 @@ fn a_closed_tab_comes_back_the_way_it_was(cx: &mut TestAppContext) {
     app.arrange(arranged());
     assert_eq!(app.place().unwrap(), ("TEAM-10".into(), "TEAM-12".into()));
     let before = app.arrangement();
-    app.type_keys("cmd-w");
+    app.type_keys("secondary-w");
     assert_eq!(app.roots(), ["TEAM-20"]);
     let menu = app.type_keys("b");
     assert!(menu.contains("Reopen TEAM-10"));
@@ -154,7 +154,7 @@ fn a_closed_tab_comes_back_the_way_it_was(cx: &mut TestAppContext) {
     assert_eq!(app.problem(), "No closed tab to reopen.");
 
     // It works from the search box, and after a restart.
-    app.type_keys("cmd-w");
+    app.type_keys("secondary-w");
     app.restarted();
     app.go(Action::Resume);
     assert_eq!(app.roots(), ["TEAM-20"]);
@@ -167,7 +167,7 @@ fn a_closed_tab_comes_back_the_way_it_was(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_root_opened_again_is_no_longer_closed(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.type_keys("down cmd-w");
+    app.type_keys("down secondary-w");
     let place = ("TEAM-10".to_owned(), "TEAM-11".to_owned());
     app.go(Action::Cancel);
     assert_eq!(app.stored().closed.len(), 1);
@@ -186,9 +186,9 @@ fn a_root_opened_again_is_no_longer_closed(cx: &mut TestAppContext) {
 fn a_tab_that_cannot_be_reopened_waits_behind_the_others(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.command(&issue("alpha", "TEAM-30", "TEAM-31"));
-    app.type_keys("cmd-1 cmd-w");
+    app.type_keys("secondary-1 secondary-w");
     app.desk(|desk, w, cx| desk.switch_to("TEAM-30", w, cx));
-    app.type_keys("cmd-w");
+    app.type_keys("secondary-w");
     let closed = |app: &mut App| -> Vec<String> {
         app.desk(|desk, _, _| desk.closed.iter().map(|tab| tab.root.clone()).collect())
     };
@@ -283,10 +283,10 @@ fn choices_come_back_after_a_restart_and_stay_with_their_account(cx: &mut TestAp
     let before = app.arrangement();
     assert_eq!(before.0, "lantern");
     app.type_keys("p");
-    app.type_keys("cmd-2");
+    app.type_keys("secondary-2");
     // Each tab has its own.
     assert_eq!(app.arrangement().1, Arrangement::default());
-    app.type_keys("cmd-1");
+    app.type_keys("secondary-1");
     app.restarted();
     app.go(Action::Resume);
     assert_eq!(app.place().unwrap().0, "TEAM-10");
@@ -344,7 +344,7 @@ fn session_only_accounts_keep_nothing(cx: &mut TestAppContext) {
     assert!(!menu.contains("Pin TEAM-10"));
     app.type_keys("escape");
     // Tabs can still be reopened for as long as the tree is open.
-    app.type_keys("cmd-w secondary-shift-t");
+    app.type_keys("secondary-w secondary-shift-t");
     assert_eq!(app.place().unwrap().0, "TEAM-10");
     app.go(Action::Cancel);
     assert_eq!(app.saved(), before);
@@ -364,7 +364,7 @@ fn a_pin_that_cannot_be_saved_says_why(cx: &mut TestAppContext) {
 fn disconnecting_removes_everything_the_account_saved(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.arrange(arranged());
-    app.type_keys("p cmd-w");
+    app.type_keys("p secondary-w");
     app.go(Action::Cancel);
     let saved: Value = serde_json::from_str(&app.saved()).unwrap();
     let name = account("alpha").name();
@@ -385,7 +385,7 @@ fn the_file_holds_no_titles(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     app.type_keys("r");
     app.arrange(arranged());
-    app.type_keys("p cmd-w");
+    app.type_keys("p secondary-w");
     app.go(Action::Cancel);
     for title in ["Harbor", "Lantern", "Meadow"] {
         assert!(!app.saved().contains(title), "{title}");
@@ -427,7 +427,7 @@ fn a_handoff_reveals_its_issue_and_keeps_what_narrows_the_tab(cx: &mut TestAppCo
         Ok(())
     }));
     app.arrange(arrangement);
-    app.type_keys("cmd-r");
+    app.type_keys("secondary-r");
     app.command(&issue("alpha", "TEAM-10", "TEAM-12"));
     assert_eq!(shown(&mut app), [true; 3]);
     app.type_keys("up");
@@ -477,7 +477,7 @@ fn asking_for_one_issue_keeps_what_its_tab_had(cx: &mut TestAppContext) {
             app.type_keys("g");
         }
         if closed {
-            app.type_keys("cmd-w");
+            app.type_keys("secondary-w");
         }
         if from_accounts {
             app.restarted();
@@ -514,7 +514,7 @@ fn an_issue_shown_despite_a_filter_stays_after_a_restart_or_reopening(cx: &mut T
             app.type_keys(keys);
         }
         if closed {
-            app.type_keys("cmd-w secondary-shift-t");
+            app.type_keys("secondary-w secondary-shift-t");
         } else {
             app.restarted();
             app.go(Action::Resume);
@@ -530,7 +530,7 @@ fn an_issue_shown_despite_a_filter_stays_after_a_restart_or_reopening(cx: &mut T
 #[gpui_kit::test]
 fn an_open_root_chosen_over_next_tasks_or_help_is_shown(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.type_keys("cmd-2");
+    app.type_keys("secondary-2");
     for (key, panel) in [("n", "Unfinished issues"), ("h", "Canopy Study help")] {
         assert!(app.type_keys(key).contains(panel));
         let from = app.place().unwrap().0;
@@ -572,7 +572,7 @@ fn a_root_is_the_same_however_its_letters_were_typed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_saved_copy_that_is_reopened_says_so(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.type_keys("cmd-w");
+    app.type_keys("secondary-w");
     app.restarted();
     app.go(Action::Resume);
     ANSWER.set(Box::new(|_, _, _| Err(OFFLINE)));
@@ -585,7 +585,7 @@ fn a_saved_copy_that_is_reopened_says_so(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_tree_read_for_a_closed_tab_is_not_read_twice(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.type_keys("cmd-w");
+    app.type_keys("secondary-w");
     std::fs::remove_dir_all(app.profile.trees()).unwrap();
     app.v.executor().advance_clock(Duration::from_secs(30));
     app.v.run_until_parked();
@@ -600,7 +600,7 @@ fn a_tree_read_for_a_closed_tab_is_not_read_twice(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_closed_tab_does_not_bring_back_a_title_from_before_a_save(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.type_keys("cmd-w");
+    app.type_keys("secondary-w");
     std::fs::remove_dir_all(app.profile.trees()).unwrap();
     let reads = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = reads.clone();
@@ -659,7 +659,7 @@ fn a_missing_tab_whose_tree_is_on_disk_by_now_opens_as_it_was_left(cx: &mut Test
         app.type_keys("/ x y z escape");
         let before = kept(&mut app, "TEAM-10");
         assert_eq!((before.0.as_str(), before.2.len()), ("xyz", 1));
-        app.type_keys("cmd-2");
+        app.type_keys("secondary-2");
         app.go(Action::Cancel);
         // Its tree isn't written yet when the workspace opens.
         let (trees, later) = (app.profile.trees(), app.home.path().join("later"));
@@ -701,7 +701,7 @@ fn a_closed_tab_says_when_its_issue_is_hidden_now(cx: &mut TestAppContext) {
             app.type_keys("home down");
         }
         assert_eq!(app.place().unwrap().1, "TEAM-11");
-        app.type_keys("cmd-w");
+        app.type_keys("secondary-w");
         std::fs::remove_dir_all(app.profile.trees()).unwrap();
         ANSWER.set(Box::new(|_, _, rows| {
             rows[1]["status"] = json!("Waiting");

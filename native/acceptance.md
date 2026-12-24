@@ -90,6 +90,8 @@ On the Mac desktop, a first live check failed. macOS reported the window as the 
 
 We repeated the check on macOS arm64 with the offline sample. The selected row was the focused element from launch. It followed Up and Down in the outline and in Next tasks, returned to the outline on Escape, and stayed correct after switching to another app and back. With VoiceOver on, the selected Next tasks row was the focused element too. In the Accounts list, with sample accounts, focus followed Up and Down between accounts. Still to do by ear: check that VoiceOver reads each row aloud.
 
+In the list of commands, the offscreen tests found focus on the chosen row while Up, Down, Page Up, Page Down, Home and End moved through it. Typing moved focus back to the text field. We haven't checked this list on the Mac desktop, with VoiceOver or with Orca.
+
 ### Contrast
 
 Using the solid sRGB fills, the outline connector has 4.94∶1 contrast on a selected row and 8.12∶1 on the ordinary background. The standard graph border measures 5.00∶1 against the panel and 3.43∶1 against its hover fill. These spot checks cover neither every state nor text rendered under system display overrides.

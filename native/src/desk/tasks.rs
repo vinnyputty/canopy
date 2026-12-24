@@ -175,27 +175,14 @@ impl Desk {
             .line_height(u(20.))
             .bg(rgb(l.bg))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                let key = e.keystroke.key.as_str();
-                let m = e.keystroke.modifiers;
-                if m.platform && key == "r" {
-                    s.do_it(Refresh, w, cx);
+                let Some(command) = pressed(&e.keystroke, Area::NextTasks, cx) else {
                     return;
-                }
-                if m.platform || m.control || m.alt {
-                    return;
-                }
+                };
                 let Some(tasks) = &mut s.tasks else { return };
-                match key {
-                    "escape" | "n" => s.do_it(Tasks, w, cx),
-                    "enter" => {
-                        if let Some(ix) = tasks.cursor {
-                            let id = tasks.ids[ix];
-                            s.do_it(RevealTask(id), w, cx)
-                        }
-                    }
-                    "up" | "down" | "home" | "end" if !tasks.ids.is_empty() => {
+                match command {
+                    Command::Select | Command::SelectEnd if !tasks.ids.is_empty() => {
                         let last = tasks.ids.len() - 1;
-                        let ix = match key {
+                        let ix = match e.keystroke.key.as_str() {
                             "home" => 0,
                             "end" => last,
                             "up" => tasks.cursor.map_or(last, |i| i.saturating_sub(1)),
@@ -204,7 +191,11 @@ impl Desk {
                         tasks.select(ix);
                         cx.notify();
                     }
-                    _ => {}
+                    _ => {
+                        if let Some(act) = s.plan(command).and_then(|plan| plan.act) {
+                            s.do_it(act, w, cx)
+                        }
+                    }
                 }
             }))
             .child(
@@ -225,7 +216,7 @@ impl Desk {
                         .truncate(),
                     )
                     .when(self.trial.connected(), |d| {
-                        d.child(self.btn("refresh-tasks", "Refresh", Refresh, l.accent, cx))
+                        d.child(self.btn("refresh-tasks", Command::Refresh.name(), Refresh, l.accent, cx))
                     })
                     .child(
                         self.btn("leave-tasks", "Back  ×", Tasks, l.ink, cx)

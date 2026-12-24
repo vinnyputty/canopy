@@ -104,7 +104,9 @@ Run `bazel run //native:pilot`. Accounts waits for you to choose what to load.
 - Enter another issue and choose **Open** to add its tree. Use **Save view** to name the current root with its search, filters, **Hide done** and sort. Choose the name under Accounts to apply them again. **Remove view** deletes the shortcut.
 - Choose **Next tasks** on Accounts to read unfinished issues from open roots and named views across all saved accounts. Each row includes its account and path. Choosing a task reveals it in its tree, which keeps its search, filters and folds. A warning means some results may be missing. If a root can't be read, the list uses its saved tree and says so. Use ↑ and ↓ to select a row, Home and End to reach the first or last task, and Page Up and Page Down to move by the visible rows. Enter opens the selected task. Escape returns to Accounts. Refresh keeps the same selection when that task is still available. Inside a tree, N still lists tasks for just that root.
 
-When you return to Accounts or quit normally, the pilot saves issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins and views are saved as soon as you make them. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot cannot save, retry before leaving or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
+The pilot saves your tabs half a second after you change them, and again when you return to Accounts or quit. A change is a search, filter, sort, **Hide done**, fold, a switch between Outline and Graph, or opening, closing or switching a tab. If the app crashes, you lose at most the last moment. Your place in the tree, such as the selected issue and the scroll position, is saved along with the next change.
+
+The pilot keeps issue references, positions, searches, filters, sorts, view names, and your pinned, recent and closed roots in `~/Library/Application Support/Canopy Native/workspaces-v1.json` on macOS or `$XDG_STATE_HOME/canopy-native/workspaces-v1.json` on Linux (default `~/.local/state/canopy-native/workspaces-v1.json`). Pins and views are saved at once. The file is plain text. It includes what you searched for, and the people, statuses, priorities and labels you filtered by, so keep secrets out of searches and view names. It excludes provider titles, descriptions, comments, credentials and edit drafts. If the pilot can't save in the background, for example because another program changed the file, it leaves the file alone and tells you when you leave the tree. Then retry, or choose **Leave without saving**. Command-line launches and **Use for this session** keep no workspace.
 
 This version opens workspace files from earlier versions. An earlier version can't open a file that this one saved. It says that the file is damaged or that a newer version wrote it, leaves it unchanged, and saves no new tabs or views. You can still open issues there, but you can't disconnect an account. Your tabs and views come back when you open this version again.
 
@@ -129,9 +131,23 @@ Choose **Roots** above a tree, or press B.
 
 - **Pin** keeps a root in the list for that account until you choose **Unpin**.
 - **Recent** lists up to 20 roots you had on screen, newest first.
-- **Reopen** brings back the tab you closed last, with its place, filters and sort. Press ⇧⌘T, or Ctrl+Shift+T on Linux. Press it again for the one before. If the root was deleted or moved to another repository, or your account can't see it any more, the next press tries the one before. If you're offline, signed out or asked to wait, the same tab stays next. The pilot remembers up to 20 closed tabs for each account.
+- **Reopen** brings back the tab you closed last, with its place, filters and sort. Press ⇧⌘T (Ctrl+Shift+T on Linux). Press it again for the one before. If the root was deleted or moved to another repository, or your account can't see it any more, the next press tries the one before. If you're offline, signed out or asked to wait, the same tab stays next. The pilot remembers up to 20 closed tabs for each account.
 
 Pinned and recent roots also appear under the account in Accounts. If a root can't be opened, the pilot says why and keeps it in the list.
+
+### Find an action, issue or root
+
+Choose **Commands** on Accounts or above a tree (the three lines in a narrow window), or press ⌘K (Ctrl+K on Linux). It opens over what you were doing. Escape takes you back to exactly where you were, even in the middle of typing a new title.
+
+The list shows what you can do on the screen you're on, with the same names as the buttons and with each shortcut. It also has your open tabs, pinned and recent roots, saved views, and every choice in Settings. Type to find issues in your open tabs by key or title, and to find single filters and sorts. The pilot asks GitHub or Jira for nothing until you choose something.
+
+- Capitals and accents don't matter, and words can come in any order. `cafe review` finds `Review the café menu`.
+- An exact key comes first, then keys that start with what you typed, then names that do. A number alone finds `TEAM-12` or `#12`.
+- The list shows up to 50 results and says when there are more.
+- Something you can't do right now is dimmed and says why. For example, **Close tab** is dimmed when only one tab is open.
+- Press Down or Tab to go to the results and Enter to choose one. Keep typing at any time to change the search.
+
+If a search or filter hides the issue you choose, the pilot shows it anyway and keeps the search and filters.
 
 ### Change the theme and text size
 
@@ -238,7 +254,7 @@ Canopy Pilot can't use the folder /Users/you/Library/Application Support/Canopy 
 
 ### Quit the pilot
 
-Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl-Q on Linux) all save your tabs first. The pilot asks before it quits in these cases:
+Closing the window, choosing **Quit Canopy Pilot** and pressing ⌘Q (Ctrl+Q on Linux) all save your tabs first. The pilot asks before it quits in these cases:
 
 | The window says                 | Your choices                                                                      |
 | ------------------------------- | --------------------------------------------------------------------------------- |
@@ -380,8 +396,8 @@ These controls also work when you open a tree from Accounts. The pilot shows one
 - Use Left and Right to fold and expand a branch. Press Enter to open or close the selected issue’s details.
 - Select a linked row and press O, or open its details and choose **Follow**. The pilot reveals the issue in an open tree when possible. Otherwise it opens a new tab. If the issue is unavailable or outside the account’s scope, the pilot explains why and leaves your place intact.
 - Press / to search. Escape returns focus to the tree. On an ordinary result, press O or choose **Reveal in tree**. On a linked result, O follows the link.
-- Use Option-Left and Option-Right or ⌘[ and ⌘] to go Back and Forward. Each restores the search, folds, selection, details and scroll position. ⌘W closes the active tab when another is open. Back can reopen a closed tab.
-- Choose **Refresh** or press ⌘R with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Choose **Retry** to try again.
+- Use ⌘[ and ⌘] (Ctrl+[ and Ctrl+] on Linux) to go Back and Forward. Each restores the search, folds, selection, details and scroll position. ⌘W (Ctrl+W on Linux) closes the active tab when another is open. Back can reopen a closed tab.
+- Choose **Refresh** or press ⌘R (Ctrl+R on Linux) with focus in the tree to update just the active tab. A failed read leaves the previous tree visible with a warning. Choose **Retry** to try again.
 - Close the window to end the session. Trees you opened from a saved account stay [on this computer](#issue-trees-saved-on-this-computer). The launcher removes the temporary app and exits 0. If the pilot can’t start, it prints the reason and exits nonzero.
 
 The readers use GET requests and the limits described below. GitHub includes available comments. Jira uses Electron’s tree reader and loads up to ten pages of comments per issue. Descriptions and comments show headings, lists, quotes, code and link text. If a comment page fails, earlier comments stay visible with a warning. Direct launches stay within the original GitHub repository or Jira site. They skip edits, account storage and importing a workspace. Run `bazel test //:jira_read_test` for synthetic Jira responses.
@@ -477,38 +493,52 @@ It treats every token and GitHub account in the file as connected, prints the pr
 
 ## Keyboard and history
 
-Press `/` to search by key, title, status or person. Search shows the paths to matches, including folded branches. Clear the field to restore the folds. In the Filters, Sort and Roots menus, use Up, Down and Tab to move, Space to choose and Escape to close. Escape returns focus to the tree. While you edit the query, the tree’s navigation shortcuts stay inactive.
+Press `/` to search by key, title, status or person. Search shows the paths to matches, including folded branches. Clear the field to restore the folds. In the Filters, Sort and Roots menus, use Up, Down and Tab to move, Space to choose and Escape to close. Escape returns focus to the tree. While you type in any field, single letters are only text.
 
-| Action                                         | Keys                          |
-| ---------------------------------------------- | ----------------------------- |
-| Open or close Next tasks                       | N                             |
-| Show the selected task in Outline              | Enter                         |
-| Leave Next tasks without changing the tree     | Escape                        |
-| Clear the search, filters and Hide done        | R                             |
-| Open the filters                               | F                             |
-| Show or hide done issues                       | D                             |
-| Open the sort choices                          | T                             |
-| Pin or unpin the current root                  | P                             |
-| Open the list of roots                         | B                             |
-| Reopen the last closed tab                     | ⇧⌘T, Ctrl+Shift+T on Linux    |
-| Move the selection                             | Up, Down, Home, End           |
-| Collapse or go to the parent                   | Left                          |
-| Expand or go to the first child                | Right                         |
-| Toggle or close details                        | Enter, Escape                 |
-| Scroll a long description                      | Page Up, Page Down            |
-| Follow the selected issue’s link               | O                             |
-| Filter by status or clear that filter          | S                             |
-| Show or hide links                             | L                             |
-| Switch between Outline and Graph               | G                             |
-| Switch tabs                                    | ⌘1, ⌘2                        |
-| Go back or forward                             | Alt+Left, Alt+Right or ⌘[, ⌘] |
-| Close the current tab                          | ⌘W                            |
-| Request trial edits or edit a title or summary | E                             |
-| Open the GitHub trial or disconnect            | ⌘Shift+G                      |
-| Confirm or cancel setup                        | Enter, Escape                 |
-| Open the Jira trial or disconnect              | ⌘Shift+J                      |
-| Refresh the current tree                       | ⌘R                            |
-| Open Settings                                  | ⌘, or Ctrl+, on Linux         |
+On Linux, shortcuts use Ctrl where macOS uses ⌘. **Help** (H) lists the ones for your computer.
+
+| Action                                                      | macOS                | Linux                         |
+| ----------------------------------------------------------- | -------------------- | ----------------------------- |
+| Switch between Outline and Graph                            | G                    | G                             |
+| Open or close Next tasks                                    | N                    | N                             |
+| Go back                                                     | ⌥←, ⌘[ or Backspace  | Alt+Left, Ctrl+[ or Backspace |
+| Go forward                                                  | ⌥→ or ⌘]             | Alt+Right or Ctrl+]           |
+| Refresh the current tree                                    | ⌘R                   | Ctrl+R                        |
+| Find issues or people                                       | /                    | /                             |
+| Open the filters                                            | F                    | F                             |
+| Show or hide done issues                                    | D                    | D                             |
+| Open the sort choices                                       | T                    | T                             |
+| Clear the search, filters and Hide done                     | R                    | R                             |
+| Select the issue above or below                             | ↑ or ↓               | ↑ or ↓                        |
+| Select the first or last issue                              | Home or End          | Home or End                   |
+| Open or close details                                       | Enter                | Enter                         |
+| Close details                                               | Esc                  | Esc                           |
+| Scroll a long description                                   | Page Up or Page Down | Page Up or Page Down          |
+| Fold children, or go to the parent                          | ←                    | Left                          |
+| Unfold children, or go to the first child                   | →                    | Right                         |
+| Follow the selected issue’s link                            | O                    | O                             |
+| Filter by the selected issue’s status, or clear that filter | S                    | S                             |
+| Edit a title or summary, or ask to turn editing on          | E                    | E                             |
+| Show the selected task in Outline                           | Enter                | Enter                         |
+| Switch to a tab by its number                               | ⌘1 to ⌘9             | Ctrl+1 to Ctrl+9              |
+| Close the current tab                                       | ⌘W                   | Ctrl+W                        |
+| Reopen the last closed tab                                  | ⇧⌘T                  | Ctrl+Shift+T                  |
+| Pin or unpin the current root                               | P                    | P                             |
+| Open the list of roots                                      | B                    | B                             |
+| Show or hide linked issues in the sample                    | L                    | L                             |
+| Open the GitHub trial of the sample, or disconnect          | ⇧⌘G                  | Ctrl+Shift+G                  |
+| Open the Jira trial of the sample, or disconnect            | ⇧⌘J                  | Ctrl+Shift+J                  |
+| Start the trial                                             | Enter                | Enter                         |
+| Don’t start the trial                                       | Esc                  | Esc                           |
+| Leave Next tasks or Help                                    | Esc                  | Esc                           |
+| Save a new title or summary                                 | Enter                | Enter                         |
+| Stop editing                                                | Esc                  | Esc                           |
+| Open the issue typed on Accounts                            | Enter                | Enter                         |
+| Cancel, or go back to Accounts                              | Esc                  | Esc                           |
+| Open or close Commands                                      | ⌘K                   | Ctrl+K                        |
+| Open Settings                                               | ⌘,                   | Ctrl+,                        |
+| Open or close Help                                          | H or F1              | H or F1                       |
+| Quit Canopy Pilot                                           | ⌘Q                   | Ctrl+Q                        |
 
 Following #514 opens its details in Storage and reuses that tab if it’s open. Back and Forward restore the query, folds, selection, open description, view and scroll position. They can reopen a closed tab. Canopy keeps the last tab open. If a destination is missing or fails to load, the message appears at the bottom and the current view stays put.
 

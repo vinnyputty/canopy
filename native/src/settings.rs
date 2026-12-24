@@ -4,9 +4,9 @@ mod screen;
 
 use crate::look::Look;
 use gpui_kit::{App, Global, SharedString, Window, WindowAppearance};
-pub(crate) use screen::{KEYS, above, button, hold, offer};
+pub(crate) use screen::{above, button, close, offer, offers};
 #[cfg(feature = "pilot")]
-pub(crate) use screen::{OpenSettings, close};
+pub(crate) use screen::OpenSettings;
 use serde_json::{Map, Value};
 
 /// A choice with its names. The stored names are the ones Electron saves.

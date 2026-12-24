@@ -26,7 +26,7 @@ const SORTS: [SortBy; 6] = [
 
 const PRIORITY_PROBLEM: &str = "Jira hasn't said which priority is more urgent, so issues stay in Jira's order. Canopy asks again every few minutes.";
 
-fn sort_name(by: SortBy, provider: Provider) -> &'static str {
+pub(super) fn sort_name(by: SortBy, provider: Provider) -> &'static str {
     match (by, provider) {
         (SortBy::Provider, Provider::Jira) => "Jira rank",
         (SortBy::Provider, Provider::Github) => "GitHub order",
@@ -38,7 +38,7 @@ fn sort_name(by: SortBy, provider: Provider) -> &'static str {
     }
 }
 
-fn direction_names(by: SortBy) -> [&'static str; 2] {
+pub(super) fn direction_names(by: SortBy) -> [&'static str; 2] {
     if by == SortBy::Priority {
         ["Highest first", "Lowest first"]
     } else {
@@ -46,14 +46,14 @@ fn direction_names(by: SortBy) -> [&'static str; 2] {
     }
 }
 
-fn hide_done_name(provider: Provider) -> &'static str {
+pub(super) fn hide_done_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Jira => "Hide done",
         Provider::Github => "Hide closed",
     }
 }
 
-fn filter_name(facet: Facet, choice: &Choice, name: &str) -> String {
+pub(super) fn filter_name(facet: Facet, choice: &Choice, name: &str) -> String {
     match choice {
         Choice::Me => "Assigned to me".into(),
         Choice::Missing => name.into(),
@@ -163,7 +163,7 @@ impl Desk {
     fn sort_label(&self) -> String {
         let by = self.page.arrangement.sort.by;
         if by == SortBy::Provider {
-            return "Sort".into();
+            return Command::Sort.name().into();
         }
         let name = sort_name(by, self.page.provider());
         let off = if self.lacks_order() { " (off)" } else { "" };
@@ -186,7 +186,7 @@ impl Desk {
         let count = filters.iter().count();
         let filter = Button::new("filters")
             .label(if count == 0 {
-                "Filters".to_owned()
+                Command::Filters.name().to_owned()
             } else {
                 format!("Filters ({count})")
             })
@@ -330,17 +330,20 @@ impl Desk {
             .into_any_element()
     }
 
+    pub(super) fn sorts(&self) -> Vec<SortBy> {
+        let (provider, chosen) = (self.page.provider(), self.page.arrangement.sort.by);
+        // GitHub issues have no priority.
+        let known = |by: &SortBy| {
+            *by != SortBy::Priority || provider == Provider::Jira || chosen == *by
+        };
+        SORTS.into_iter().filter(known).collect()
+    }
+
     fn sort_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let l = look(cx);
         let provider = self.page.provider();
         let sort = self.page.arrangement.sort;
-        // GitHub issues have no priority.
-        let sorts: Vec<_> = SORTS
-            .into_iter()
-            .filter(|by| {
-                *by != SortBy::Priority || provider == Provider::Jira || sort.by == *by
-            })
-            .collect();
+        let sorts = self.sorts();
         let chosen = sorts.iter().position(|by| *by == sort.by);
         let radios = sorts
             .iter()
@@ -499,7 +502,7 @@ impl Desk {
         Button::new(id)
             .ghost()
             .xsmall()
-            .label("Reset filters")
+            .label(Command::ResetFilters.name())
             .on_click(cx.listener(|s, _, w, cx| s.do_it(DeskAction::ResetFilters, w, cx)))
     }
 

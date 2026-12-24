@@ -779,6 +779,22 @@ impl Page {
     pub(crate) fn root_key(&self) -> &str {
         &self.data.issues[&self.root].key
     }
+    /// Every loaded issue with its key and title.
+    #[cfg(feature = "kit")]
+    pub(crate) fn headings(&self) -> impl Iterator<Item = (Id, &str, &str)> {
+        let issues = self.data.issues.values();
+        issues.map(|issue| (issue.id, issue.key.as_str(), issue.title.as_str()))
+    }
+    /// The key and title of a loaded issue.
+    #[cfg(feature = "kit")]
+    pub(crate) fn heading(&self, id: Id) -> (&str, &str) {
+        let issue = &self.data.issues[&id];
+        (&issue.key, &issue.title)
+    }
+    #[cfg(feature = "kit")]
+    pub(crate) fn status(&self, id: Id) -> &str {
+        &self.data.issues[&id].status
+    }
     pub fn issue(&self, n: Id) -> Issue {
         if let Ok(id) = self.destination(n) {
             return self.data.issues[&id].clone();

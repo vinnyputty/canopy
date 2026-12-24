@@ -188,7 +188,7 @@ fn a_limited_account_waits_and_another_does_not(cx: &mut TestAppContext) {
     assert!(shown.contains("Jira asked Canopy to slow down."));
     assert!(shown.contains("Next update in less than a minute."));
     OPENED.take();
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     let waiting = "Jira asked Canopy to slow down. Try again in less than a minute.";
     assert!(app.shown().contains(waiting));
     assert_eq!(OPENED.take(), Vec::<String>::new());
@@ -236,7 +236,7 @@ fn an_expired_sign_in_is_not_tried_again_by_itself(cx: &mut TestAppContext) {
     assert_eq!(app.reads(3600), [(30, "TEAM-10".into())]);
     let expired = "Your Jira sign-in expired or was revoked. Choose Reconnect to update this tree.";
     assert!(app.shown().contains(expired));
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     assert!(app.shown().contains("Refresh failed."));
     assert_eq!(OPENED.take(), ["TEAM-10"]);
     assert_eq!(app.reads(3600), []);
@@ -323,7 +323,7 @@ fn an_answer_goes_to_its_own_tab(cx: &mut TestAppContext) {
     app.v.run_until_parked();
     rename("Quay");
     app.ask();
-    app.v.simulate_keystrokes("cmd-2");
+    app.v.simulate_keystrokes("secondary-2");
     let shown = app.shown();
     assert_eq!(app.place().unwrap().0, "TEAM-20");
     assert_eq!(app.title("TEAM-10"), "Quay");
@@ -372,7 +372,7 @@ fn nothing_is_read_on_the_way_out(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_reader_stays_where_they_were(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.v.simulate_keystrokes("cmd-2 down down enter");
+    app.v.simulate_keystrokes("secondary-2 down down enter");
     assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-22".into())));
     app.v.simulate_keystrokes("/ m e a");
     app.v.run_until_parked();
@@ -411,9 +411,9 @@ fn the_reader_stays_where_they_were(cx: &mut TestAppContext) {
     app.v.simulate_keystrokes("e");
     assert!(!app.desk(|desk, _, _| desk.editing()));
     // It is still said after a tab switch and another update.
-    app.v.simulate_keystrokes("cmd-1");
+    app.v.simulate_keystrokes("secondary-1");
     assert!(!app.shown().contains(lost));
-    app.v.simulate_keystrokes("cmd-2 cmd-r");
+    app.v.simulate_keystrokes("secondary-2 secondary-r");
     assert!(app.shown().contains(lost));
     app.v.simulate_keystrokes("down");
     assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-21".into())));
@@ -437,7 +437,7 @@ fn an_issue_that_no_longer_matches_the_search_is_not_replaced(cx: &mut TestAppCo
         rows[1]["title"] = json!("Lighthouse");
         Ok(())
     });
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     let shown = app.shown();
     assert!(shown.contains("TEAM-11 is now hidden. Choose another issue."));
     assert!(!shown.contains("Enable edits") && !shown.contains("Updated with changes."));
@@ -458,7 +458,7 @@ fn resetting_the_filters_brings_a_hidden_issue_back(cx: &mut TestAppContext) {
         rows[1]["title"] = json!("Lighthouse");
         Ok(())
     });
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     assert!(app.shown().contains("TEAM-11 is now hidden."));
     app.v.simulate_keystrokes("r");
     let shown = app.shown();
@@ -478,7 +478,7 @@ fn an_issue_that_comes_back_is_selected_again(cx: &mut TestAppContext) {
             rows.truncate(1);
             Ok(())
         });
-        app.v.simulate_keystrokes("cmd-r");
+        app.v.simulate_keystrokes("secondary-r");
         assert!(app.shown().contains("TEAM-21 is no longer in this tree."));
         answer(|_, _, _| Ok(()));
     };
@@ -486,7 +486,7 @@ fn an_issue_that_comes_back_is_selected_again(cx: &mut TestAppContext) {
     let there = Some(("TEAM-20".to_owned(), "TEAM-21".to_owned()));
     select(&mut app);
     lose(&mut app);
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     let shown = app.shown();
     assert!(!shown.contains("Choose another issue.") && shown.contains("Enable edits"));
     assert_eq!(app.place(), there);
@@ -501,7 +501,7 @@ fn an_issue_that_comes_back_is_selected_again(cx: &mut TestAppContext) {
     // The person's own choice counts, even of the row that stood in for it.
     app.allow_edits();
     lose(&mut app);
-    app.v.simulate_keystrokes("home cmd-r");
+    app.v.simulate_keystrokes("home secondary-r");
     app.shown();
     assert_eq!(app.place(), Some(("TEAM-20".into(), "TEAM-20".into())));
 }
@@ -559,7 +559,7 @@ fn following_a_link_to_a_closed_root_shows_it_as_new(cx: &mut TestAppContext) {
         });
     };
     titled("Older");
-    app.v.simulate_keystrokes("cmd-2 cmd-r");
+    app.v.simulate_keystrokes("secondary-2 secondary-r");
     app.shown();
     let follow = |app: &mut App| {
         app.v.simulate_keystrokes("home down down down");
@@ -570,7 +570,7 @@ fn following_a_link_to_a_closed_root_shows_it_as_new(cx: &mut TestAppContext) {
         shown
     };
     follow(&mut app);
-    app.v.simulate_keystrokes("cmd-w cmd-2");
+    app.v.simulate_keystrokes("secondary-w secondary-2");
     app.pass(120);
     titled("Newer");
     // Nothing but the link itself may read it.
@@ -596,7 +596,7 @@ fn links_that_could_not_be_read_stay(cx: &mut TestAppContext) {
         Ok(())
     });
     // The search in the first tab hides links.
-    app.v.simulate_keystrokes("cmd-2");
+    app.v.simulate_keystrokes("secondary-2");
     app.pass(30);
     assert!(app.shown().contains("FAR-1"));
     answer(|_, _, rows| {
@@ -776,7 +776,7 @@ fn a_command_uses_a_saved_tree_only_if_it_has_the_issue(cx: &mut TestAppContext)
 
     // The same goes for a tree that is added to the open ones.
     app.resume();
-    app.v.simulate_keystrokes("cmd-1");
+    app.v.simulate_keystrokes("secondary-1");
     app.desk(|desk, w, cx| {
         desk.show("TEAM-10", &Goal::Issue("TEAM-10".into()), None, w, cx);
     });
@@ -784,7 +784,7 @@ fn a_command_uses_a_saved_tree_only_if_it_has_the_issue(cx: &mut TestAppContext)
     app.desk(|desk, w, cx| {
         desk.show("TEAM-30", &Goal::Issue("TEAM-30".into()), None, w, cx);
     });
-    app.v.simulate_keystrokes("cmd-w");
+    app.v.simulate_keystrokes("secondary-w");
     let kept = app.roots();
     assert_eq!(kept.len(), 2);
     app.update(|s, _, _| {
@@ -803,7 +803,7 @@ fn a_command_uses_a_saved_tree_only_if_it_has_the_issue(cx: &mut TestAppContext)
 fn a_command_reads_an_open_tree_again_before_it_gives_up(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     // A refresh is under way, and what it found is from before the issue was there.
-    app.v.simulate_keystrokes("cmd-2");
+    app.v.simulate_keystrokes("secondary-2");
     app.ask();
     while OPENED.with_borrow(|opened| opened.is_empty()) {
         assert!(app.v.executor().tick());
@@ -832,7 +832,7 @@ fn a_command_reads_an_open_tree_again_before_it_gives_up(cx: &mut TestAppContext
             "label": "blocks", "direction": "outward", "done": false}]);
         Ok(())
     });
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     assert!(app.shown().contains("FAR-1"));
     answer(|_, _, rows| {
         rows[1]["linksIncomplete"] = json!(true);
@@ -876,10 +876,10 @@ fn an_answer_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
 
 /// Closes the tab of `TEAM-20` and brings it back with `then` in between.
 fn reopen(app: &mut App, then: impl FnOnce(&mut App)) {
-    app.v.simulate_keystrokes("cmd-2 cmd-w");
+    app.v.simulate_keystrokes("secondary-2 secondary-w");
     assert_eq!(app.roots(), ["TEAM-10"]);
     then(app);
-    app.v.simulate_keystrokes("cmd-[");
+    app.v.simulate_keystrokes("secondary-[");
     assert_eq!(app.place().unwrap().0, "TEAM-20");
 }
 
@@ -912,7 +912,7 @@ fn a_closed_tab_comes_back_with_its_age(cx: &mut TestAppContext) {
     assert!(shown.contains("Updated just now") && shown.contains("Enable edits"));
 
     // It is read at once, however short the tab was closed, and says what it is until then.
-    app.v.simulate_keystrokes("cmd-w");
+    app.v.simulate_keystrokes("secondary-w");
     app.desk(|desk, w, cx| desk.go_back(w, cx));
     let shown = app.drawn();
     assert!(shown.contains(CLOSED) && shown.contains("Updated just now · Updating…"));
@@ -924,7 +924,7 @@ fn a_closed_tab_comes_back_with_its_age(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_answer_for_a_closed_tab_is_there_when_it_comes_back(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.v.simulate_keystrokes("cmd-2");
+    app.v.simulate_keystrokes("secondary-2");
     rename("Quay");
     app.ask();
     reopen(&mut app, |app| {
@@ -1040,7 +1040,7 @@ fn a_waiting_tree_does_not_replace_its_newer_copy_on_disk(cx: &mut TestAppContex
             s.trees.put(&permit, &newer, Turn::next(), s.now(cx), true).unwrap();
         });
     });
-    app.v.simulate_keystrokes("cmd-1");
+    app.v.simulate_keystrokes("secondary-1");
     app.desk(|desk, w, cx| {
         desk.type_title("Half typed", w, cx);
         desk.save_draft(w, cx);
@@ -1096,7 +1096,7 @@ fn open_details_scroll_back_once_their_text_is_there(cx: &mut TestAppContext) {
         rows[0]["body"] = json!("A line of text.\n\n".repeat(200));
         Ok(())
     });
-    app.v.simulate_keystrokes("cmd-2 cmd-r home enter");
+    app.v.simulate_keystrokes("secondary-2 secondary-r home enter");
     app.shown();
     app.v.simulate_keystrokes("pagedown pagedown pagedown");
     app.shown();
@@ -1112,9 +1112,9 @@ fn open_details_scroll_back_once_their_text_is_there(cx: &mut TestAppContext) {
         app.go_back();
     }
     app.resume();
-    app.v.simulate_keystrokes("cmd-1");
+    app.v.simulate_keystrokes("secondary-1");
     app.shown();
-    app.v.simulate_keystrokes("cmd-2");
+    app.v.simulate_keystrokes("secondary-2");
     app.shown();
     ONLINE.set(true);
     app.pass(1);
@@ -1127,7 +1127,7 @@ fn open_details_scroll_back_once_their_text_is_there(cx: &mut TestAppContext) {
 fn old_news_goes_away_when_nothing_changed(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     fail(OFFLINE);
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     assert!(app.shown().contains("Refresh failed."));
     // It is as true after another failure, which has nothing new to announce.
     app.pass(30);
@@ -1135,18 +1135,18 @@ fn old_news_goes_away_when_nothing_changed(cx: &mut TestAppContext) {
     answer(|_, _, _| Ok(()));
     app.pass(30);
     assert!(!app.shown().contains("Refresh failed."));
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     assert!(app.shown().contains("Up to date."));
     app.pass(60);
     assert!(app.shown().contains("Up to date."));
 
     app.limit().refused(clock(), Some(seconds(90)));
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     assert!(app.shown().contains("Try again in 2 minutes."));
     app.pass(91);
     assert!(!app.shown().contains("Try again in"));
     app.limit().refused(clock(), Some(seconds(90)));
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     fail(OFFLINE);
     app.pass(91);
     assert!(!app.shown().contains("Try again in"));
@@ -1156,7 +1156,7 @@ fn old_news_goes_away_when_nothing_changed(cx: &mut TestAppContext) {
 fn a_read_that_breaks_is_reported_and_tried_again(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
     answer(|_, _, _| panic!("a defect that this test puts there"));
-    app.v.simulate_keystrokes("cmd-r");
+    app.v.simulate_keystrokes("secondary-r");
     let shown = app.shown();
     assert!(shown.contains("This tree couldn't be updated. Something went wrong inside Canopy."));
     assert!(shown.contains("Retry") && !shown.contains("Updating…"));
@@ -1320,7 +1320,7 @@ fn a_session_only_account_leaves_nothing_behind(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_tab_that_was_on_screen_comes_first(cx: &mut TestAppContext) {
     let mut app = App::with_tree(cx);
-    app.v.simulate_keystrokes("cmd-2");
+    app.v.simulate_keystrokes("secondary-2");
     app.go_back();
     std::fs::remove_dir_all(app.profile.trees()).unwrap();
     app.resume();

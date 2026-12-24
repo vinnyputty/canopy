@@ -109,7 +109,7 @@ pub fn run() {
             ctx.update_window(handle.into(), |_, w, cx| {
                 w.dispatch_event(
                     PlatformInput::KeyDown(KeyDownEvent {
-                        keystroke: Keystroke::parse($k).unwrap(),
+                        keystroke: Keystroke::parse_with_os($k, cx.platform_info().os).unwrap(),
                         is_held: false,
                         prefer_character_input: false,
                     }),
@@ -168,7 +168,7 @@ pub fn run() {
             edit_text!("Discard me");
             key!("escape");
             key!("enter");
-            key!("cmd-r");
+            key!("secondary-r");
             assert_eq!(
                 update!(|s: &mut Desk, _, _| s.page.issue(419).title),
                 $title
@@ -302,20 +302,20 @@ pub fn run() {
         update!(|s: &mut Desk, _, _| s.page.query.clone()),
         "checksum"
     );
-    key!("cmd-w");
+    key!("secondary-w");
     assert_eq!(state!().0, 500);
-    key!("cmd-w");
+    key!("secondary-w");
     assert_eq!(update!(|s: &mut Desk, _, _| s.tabs.clone()), [500]);
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.notice),
         Some("Keep one tab open")
     );
-    key!("cmd-[");
+    key!("secondary-[");
     assert_eq!(state!(), (400, 428, Some(428), false, 6));
     assert_eq!(update!(|s: &mut Desk, _, _| s.tabs.clone()), [500, 400]);
-    key!("cmd-]");
+    key!("secondary-]");
     assert_eq!(state!().0, 500);
-    key!("cmd-2");
+    key!("secondary-2");
     assert_eq!(state!().0, 400);
     assert!(update!(|s: &mut Desk, _, _| s.forward.is_empty()));
     key!("/");
@@ -383,7 +383,7 @@ pub fn run() {
     key!("escape");
     assert!(!update!(|s: &mut Desk, _, _| s.trial.confirming()));
     assert_eq!(state!(), sample);
-    key!("cmd-shift-g");
+    key!("secondary-shift-g");
     assert!(update!(|s: &mut Desk, _, _| s.trial.confirming()));
     key!("enter");
     assert_eq!(state!(), (400, 419, Some(419), false, 11));
@@ -409,7 +409,7 @@ pub fn run() {
     key!("o");
     assert_eq!(state!(), (500, 514, Some(514), false, 8));
     key!("n");
-    key!("cmd-r");
+    key!("secondary-r");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.tasks.as_ref().unwrap().ids[0]),
         500
@@ -417,7 +417,7 @@ pub fn run() {
     key!("escape");
     key!("alt-left");
     assert_eq!(state!().1, 419);
-    key!("cmd-r");
+    key!("secondary-r");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.notice),
         Some("GitHub trial refreshed")
@@ -435,17 +435,17 @@ pub fn run() {
     key!("down");
     key!("g");
     assert_eq!(state!(), (400, 428, None, false, 6));
-    key!("cmd-shift-g");
+    key!("secondary-shift-g");
     assert_eq!(state!(), sample);
     assert_eq!(
         update!(|s: &mut Desk, _, _| (s.tabs.clone(), s.history.len(), s.forward.len())),
         history_before
     );
     assert_eq!(update!(|s: &mut Desk, _, _| s.page.issue(419).key), "#419");
-    key!("cmd-shift-j");
+    key!("secondary-shift-j");
     key!("escape");
     assert_eq!(state!(), sample);
-    key!("cmd-shift-j");
+    key!("secondary-shift-j");
     key!("enter");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.page.issue(419).key),
@@ -461,7 +461,7 @@ pub fn run() {
         .unwrap()
         .save("jira-tasks.png")
         .unwrap();
-    key!("cmd-r");
+    key!("secondary-r");
     key!("down");
     key!("up");
     key!("enter");
@@ -473,7 +473,7 @@ pub fn run() {
         "STORE-514"
     );
     key!("n");
-    key!("cmd-r");
+    key!("secondary-r");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.tasks.as_ref().unwrap().ids[0]),
         500
@@ -481,7 +481,7 @@ pub fn run() {
     key!("escape");
     key!("alt-left");
     assert_eq!(state!().1, 419);
-    key!("cmd-r");
+    key!("secondary-r");
     assert_eq!(
         update!(|s: &mut Desk, _, _| s.notice),
         Some("Jira trial refreshed")
@@ -499,7 +499,7 @@ pub fn run() {
     key!("down");
     key!("g");
     assert_eq!(state!(), (400, 428, None, false, 6));
-    key!("cmd-shift-j");
+    key!("secondary-shift-j");
     assert_eq!(state!(), sample);
     let before = state!();
     let history = update!(|s: &mut Desk, _, _| s.history.len());
@@ -771,7 +771,7 @@ pub fn run() {
     key!("pagedown");
     let offset = update!(|s: &mut Desk, _, _| s.body_scroll.offset());
     assert!(offset.y < px(0.), "long description must scroll");
-    key!("cmd-1");
+    key!("secondary-1");
     assert_eq!(state!().0, 500);
     key!("alt-left");
     assert_eq!(update!(|s: &mut Desk, _, _| s.body_scroll.offset()), offset);
@@ -869,11 +869,11 @@ mod tests {
         v.simulate_keystrokes("o");
         tree(&mut v);
         assert!(v.update(|_, cx| desk.read(cx).page.query.is_empty()));
-        v.simulate_keystrokes("alt-left cmd-r");
+        v.simulate_keystrokes("alt-left secondary-r");
         let failed = tree(&mut v);
         node(&failed, "Status", "Refresh failed");
         node(&failed, "Paragraph", "First details");
-        v.simulate_keystrokes("cmd-r");
+        v.simulate_keystrokes("secondary-r");
         let updated = tree(&mut v);
         node(&updated, "Status", "Live tree refreshed");
         node(&updated, "Paragraph", "Updated details");
@@ -950,20 +950,20 @@ mod tests {
         node(&opened, "Tab", &source_key);
         node(&opened, "Tab", &target_key);
         node(&opened, "Paragraph", "First details");
-        v.simulate_keystrokes("cmd-r");
+        v.simulate_keystrokes("secondary-r");
         node(&tree(&mut v), "Paragraph", "Updated details");
         v.simulate_keystrokes("alt-left");
         tree(&mut v);
         check_source(&mut v);
         v.simulate_keystrokes("alt-right");
         node(&tree(&mut v), "Paragraph", "Updated details");
-        v.simulate_keystrokes("cmd-w");
+        v.simulate_keystrokes("secondary-w");
         tree(&mut v);
         check_source(&mut v);
         v.update(|_, cx| assert_eq!(desk.read(cx).tabs, [source_id]));
         v.simulate_keystrokes("alt-left");
         node(&tree(&mut v), "Paragraph", "Updated details");
-        v.simulate_keystrokes("cmd-1 o");
+        v.simulate_keystrokes("secondary-1 o");
         node(&tree(&mut v), "Paragraph", "Updated details");
         v.update(|_, cx| assert_eq!(desk.read(cx).tabs, [source_id, target_id]));
     }
@@ -1079,7 +1079,7 @@ mod tests {
                 assert_eq!(page.rows().len(), 10101);
                 assert!(!desk.read(cx).trial.can_edit());
             });
-            v.simulate_keystrokes("cmd-r");
+            v.simulate_keystrokes("secondary-r");
             v.update(|_, cx| {
                 let state = desk.read(cx);
                 assert_eq!(state.rows.len(), 10101);
@@ -1097,7 +1097,7 @@ mod tests {
             return;
         }
         v.update(|_, cx| super::check_review_order(&desk.read(cx).page));
-        for keys in ["", "e", "cmd-shift-g", "cmd-shift-j", "cmd-r"] {
+        for keys in ["", "e", "secondary-shift-g", "secondary-shift-j", "secondary-r"] {
             if !keys.is_empty() {
                 v.simulate_keystrokes(keys);
             }
@@ -1136,8 +1136,8 @@ mod tests {
         v.simulate_accessibility_activation();
         for (keys, session) in [
             ("", "Local sample"),
-            ("cmd-shift-g enter", "GitHub trial"),
-            ("cmd-shift-j enter", "Jira trial"),
+            ("secondary-shift-g enter", "GitHub trial"),
+            ("secondary-shift-j enter", "Jira trial"),
         ] {
             if !keys.is_empty() {
                 v.simulate_keystrokes(keys);
@@ -1206,7 +1206,7 @@ mod tests {
         v.update(|w, _| w.activate_window());
         tree(&mut v);
         assert!(v.simulate_close());
-        v.simulate_keystrokes("cmd-shift-g enter");
+        v.simulate_keystrokes("secondary-shift-g enter");
         tree(&mut v);
         v.simulate_keystrokes("e enter e");
         tree(&mut v);
@@ -1326,7 +1326,7 @@ mod tests {
                 assert!(s.page.arrangement.filters.has(crate::model::Facet::Status, &blocked));
                 assert_eq!(s.page.selected, 419);
             });
-            v.simulate_keystrokes("cmd-2 s cmd-1 r");
+            v.simulate_keystrokes("secondary-2 s secondary-1 r");
             tree(&mut v);
             v.update(|_, cx| {
                 let s = desk.read(cx);
@@ -1376,7 +1376,7 @@ mod tests {
                 v.simulate_keystrokes("escape");
                 tree(&mut v);
             }
-            v.simulate_keystrokes("cmd-shift-j enter");
+            v.simulate_keystrokes("secondary-shift-j enter");
             tree(&mut v);
             v.simulate_keystrokes("n");
             let jira = tree(&mut v);
@@ -1399,7 +1399,7 @@ mod tests {
                 "Status",
                 "Showing previous results. Jira rate limit reached.",
             );
-            v.simulate_keystrokes("cmd-r");
+            v.simulate_keystrokes("secondary-r");
             let fresh = tree(&mut v);
             assert!(!fresh.to_string().contains("Showing previous results"));
             node(&fresh, "ListBoxOption", "REL-423 ");
@@ -1432,7 +1432,7 @@ mod tests {
         visual.simulate_accessibility_activation();
         for (first, second) in [(417, 419), (999, 1000)] {
             if first == 999 {
-                visual.simulate_keystrokes("cmd-shift-j enter");
+                visual.simulate_keystrokes("secondary-shift-j enter");
                 tree(&mut visual);
                 visual.simulate_keystrokes("o escape end");
                 let storage = tree(&mut visual);

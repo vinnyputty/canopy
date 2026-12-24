@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::Shortcut;
 
 const UPDATES: &str = "Updates unavailable in this offline study.";
 
@@ -13,6 +14,28 @@ fn diagnostics(session: &'static str) -> [(&'static str, &'static str); 5] {
 }
 
 impl Desk {
+    /// What each shortcut of this app does.
+    fn shortcuts(&self) -> impl Iterator<Item = (&'static str, Shortcut)> {
+        let live = self.trial.is_live();
+        Command::ALL.iter().filter_map(move |command| {
+            let there = match command {
+                Command::LinkedIssues
+                | Command::GithubTrial
+                | Command::JiraTrial
+                | Command::ConnectTrial
+                | Command::CancelTrial => !live,
+                Command::Pin
+                | Command::Roots
+                | Command::ReopenTab
+                | Command::OpenIssue
+                | Command::Cancel
+                | Command::Quit => live,
+                _ => true,
+            };
+            Some((command.definition().help, command.shortcut().filter(|_| there)?))
+        })
+    }
+
     pub(super) fn help_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let updates = if self.trial.is_live() {
@@ -45,8 +68,8 @@ impl Desk {
         let retry = "If setup fails, choose the trial again and retry. Trial edits last until disconnect or quit.";
         let (setup, retry) = if self.trial.is_live() {
             (
-                "Press / to search, F to filter, T to sort and D to hide done issues. R clears all but the sort. Escape returns to the tree. Enter toggles details. O follows a link or reveals a search result. Alt+Left goes back.",
-                "P pins or unpins this root. B lists pinned and recent roots and the last closed tab. Refresh reads the active tree. Return to Accounts to switch accounts. Only saved accounts can resume a workspace.",
+                "Choose Commands to find everything you can do here, and any issue, tab or root by its key or title.",
+                "Refresh reads the active tree. Return to Accounts to switch accounts. Only saved accounts can resume a workspace.",
             )
         } else if self.trial.review && option_env!("CANOPY_LARGE_TREE").is_some() {
             (
@@ -61,10 +84,18 @@ impl Desk {
         } else {
             (setup, retry)
         };
-        let look = format!(
-            "Settings ({}) has the theme, the text size and the row spacing.",
-            settings::KEYS
-        );
+        let mut keys = div().flex().flex_col().gap(u(4.)).w_full();
+        for (help, shortcut) in self.shortcuts() {
+            keys = keys.child(
+                bar()
+                    .id(help)
+                    .role(Role::Paragraph)
+                    .aria_label(format!("{help}: {}", shortcut.spoken))
+                    .items_start()
+                    .child(text(help, l.ink, 13.).flex_1().min_w_0())
+                    .child(text(shortcut.shown, l.soft, 13.).flex_none().max_w(relative(0.5))),
+            );
+        }
         div()
             .id("help-panel")
             .role(Role::Dialog)
@@ -79,9 +110,21 @@ impl Desk {
             .line_height(u(19.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if matches!(e.keystroke.key.as_str(), "escape" | "f1" | "h") {
-                    s.do_it(DeskAction::Help, w, cx)
+                if pressed(&e.keystroke, Area::Help, cx).is_some() {
+                    return s.do_it(DeskAction::Help, w, cx);
                 }
+                let (now, page) = (s.help_scroll.offset(), s.help_scroll.bounds().size.height * 0.9);
+                let by = match e.keystroke.key.as_str() {
+                    "up" => px(40.),
+                    "down" => px(-40.),
+                    "pageup" => page,
+                    "pagedown" => -page,
+                    "home" => -now.y,
+                    "end" => -s.help_scroll.max_offset().y - now.y,
+                    _ => return,
+                };
+                s.help_scroll.set_offset(point(now.x, now.y + by));
+                cx.notify();
             }))
             .child(
                 bar()
@@ -104,6 +147,7 @@ impl Desk {
                     .w_full()
                     .max_w(u(720.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.help_scroll)
                     .flex_1()
                     .min_h_0()
                     .child(
@@ -129,11 +173,13 @@ impl Desk {
                                     .aria_label(retry),
                             )
                             .child(
-                                text(look.clone(), l.soft, 13.)
-                                    .id("setup-look")
-                                    .role(Role::Paragraph)
-                                    .aria_label(look),
+                                text("Shortcuts", l.accent, 15.)
+                                    .id("shortcuts")
+                                    .role(Role::Heading)
+                                    .aria_label("Shortcuts")
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
+                            .child(keys)
                             .child(
                                 div()
                                     .flex()
@@ -158,3 +204,7 @@ impl Desk {
             )
     }
 }
+
+#[cfg(all(test, feature = "pilot"))]
+#[path = "help_tests.rs"]
+mod tests;
