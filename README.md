@@ -127,12 +127,14 @@ Your data stays in the folder it was in, which is still named `Canopy`:
 
 Your sign-ins stay protected by the same entry in your computer's password store. On macOS that entry is still called `Canopy Safe Storage`. macOS may ask whether Canopy Electron can use it the first time you open a new build, as it could for any rebuild. Enter your Mac password and choose **Always Allow**.
 
-To move to the new app, quit Canopy first, then:
+The old app can't find the new one with **Check for updates**, so install it yourself. Quit Canopy first, then:
 
 - **macOS**. Open the DMG and drag Canopy Electron to Applications. The old `Canopy.app` stays there until you move it to the Trash. Both use the same data, so only one can be open at a time: opening the second one shows the window of the first. If you keep Canopy in the Dock, remove it and add Canopy Electron.
 - **Windows**. Run the installer. It removes the old app and its shortcuts and adds ones named Canopy Electron. The app stays in the same folder, `%LOCALAPPDATA%\Programs\canopy`. If you pinned Canopy to the taskbar, pin the new one.
-- **Linux, from the DEB**. Run `sudo apt install ./release/Canopy-Electron-0.1.0-linux-amd64.deb` with the name of the file you built. It removes the `canopy` package. The app is now in `/opt/Canopy Electron`, and the command is `canopy-electron` instead of `canopy`.
+- **Linux, from the DEB**. Run `sudo apt install ./release/Canopy-Electron-0.1.0-linux-amd64.deb` with the name of the file you built. It removes the `canopy` package. The app is now in `/opt/Canopy Electron`, and the command is `canopy-electron` instead of `canopy`. If you pinned Canopy to a dock or favorites, pin the new one.
 - **Linux, from the AppImage**. Open the new file and delete the old one.
+
+If a script opens Canopy, for example with [`--canopy-open`](docs/work-handoff.md), change the path in it. The program is now `/Applications/Canopy Electron.app/Contents/MacOS/Canopy Electron` on macOS, `%LOCALAPPDATA%\Programs\canopy\Canopy Electron.exe` on Windows and `canopy-electron` on Linux.
 
 To go back, quit Canopy Electron and install the earlier build. Your data stays where it is, and the earlier app opens it. On macOS, delete `Canopy Electron.app` if you no longer want it. On Linux, run `sudo apt remove canopy-electron` before you install the old DEB.
 
