@@ -10,7 +10,7 @@ use crate::{
     electron::{self, Root, Tab, View},
     handoff,
     limits::plural,
-    model::{Choice, Facet},
+    model::{Choice, Facet, SortBy},
     settings::{self, Palette, Spacing, TextSize, Theme},
 };
 use serde_json::{Map, Value};
@@ -50,7 +50,8 @@ impl Plan {
         self.accounts.is_empty() && self.look.is_none()
     }
     pub(in crate::account_window) fn has_tabs(&self) -> bool {
-        self.accounts.values().any(|change| !change.after.tabs.is_empty())
+        let mut after = self.accounts.values().filter_map(|change| change.after.as_ref());
+        after.any(|ws| !ws.tabs.is_empty())
     }
     /// The first of `accounts` that something comes along for.
     pub(in crate::account_window) fn first(&self, accounts: &[Account]) -> Option<usize> {
@@ -75,7 +76,9 @@ pub(super) fn listed<T: AsRef<str>>(names: &[T], most: usize) -> String {
     text
 }
 
+/// A name as people read it. Something stands in for characters that can't be shown.
 pub(super) fn quoted(name: &str) -> String {
+    let name = name.replace(char::is_control, "\u{fffd}");
     format!("“{name}”")
 }
 
@@ -122,6 +125,7 @@ struct Notes {
     no_root: Vec<String>,
     renamed: Vec<String>,
     focused: Vec<String>,
+    by_priority: Vec<String>,
     links: usize,
     by_id: usize,
     closed: usize,
@@ -129,20 +133,22 @@ struct Notes {
     known: Vec<String>,
 }
 
-/// A name no other view of the account has. `None` if a view with the same contents has it.
+/// A name no other view of the account has. `None` if a view with the same contents has it. A view
+/// whose name can't be shown is called after its issue.
 fn free_name(
     views: &BTreeMap<String, SavedView>,
     name: &str,
     view: &SavedView,
 ) -> Option<String> {
-    let name: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let cleaned = name.replace(char::is_control, " ");
+    let name = Some(cleaned.trim()).filter(|name| !name.is_empty()).unwrap_or(&view.root);
     for number in 1.. {
         let end = match number {
             1 => String::new(),
             _ => format!(" ({number})"),
         };
-        let cut = name.trim().floor_char_boundary(LONGEST_NAME - end.len());
-        let candidate = format!("{}{end}", name.trim()[..cut].trim_end());
+        let cut = name.floor_char_boundary(LONGEST_NAME - end.len());
+        let candidate = format!("{}{end}", name[..cut].trim_end());
         match views.get(&candidate) {
             None => return Some(candidate),
             Some(known) if known == view => return None,
@@ -240,6 +246,9 @@ fn add(
             continue;
         }
         notes.by_id += usize::from(filters_by_id(tab));
+        if let Some(focus) = &tab.focus {
+            notes.focused.push(format!("{focus} in {root}"));
+        }
         ws.closed.push(position(account, root, tab));
     }
     for root in file.pinned.iter().filter(|root| root.connection == id) {
@@ -278,6 +287,9 @@ fn add(
             Some(name) => {
                 if name != view.name {
                     notes.renamed.push(format!("{} is now {}", quoted(&view.name), quoted(&name)));
+                }
+                if saved.arrangement.sort.by == SortBy::Priority {
+                    notes.by_priority.push(quoted(&name));
                 }
                 names.push(quoted(&name));
                 ws.views.insert(name, saved);
@@ -345,12 +357,16 @@ fn stranger(id: &str, file: &electron::Workspace) -> Line {
         let host = connection.url.trim_start_matches("https://");
         format!("{kind}: {} ({host})", connection.name)
     });
+    line(name, belongings_listed(id, file))
+}
+
+fn belongings_listed(id: &str, file: &electron::Workspace) -> String {
     let (roots, views) = belongings(id, file);
     let mut has = listed(&roots, 40);
     if views > 0 {
         has.push_str(&format!(". Also {}", plural(views as u64, "saved view")));
     }
-    line(name, has)
+    has
 }
 
 fn from_browser(id: &str) -> bool {
@@ -360,7 +376,12 @@ fn from_browser(id: &str) -> bool {
 const DEMO: &str = "demo";
 const READING: Option<&str> = Some("reading");
 
-fn left_behind(file: &electron::Workspace, notes: Notes, matched: &[(&Account, &str)]) -> Vec<Line> {
+fn left_behind(
+    file: &electron::Workspace,
+    notes: Notes,
+    matched: &[(&Account, &str)],
+    unused: &[String],
+) -> Vec<Line> {
     let mut left = vec![];
     let mut say = |when: bool, text: String, more: &str| {
         if when {
@@ -386,6 +407,16 @@ fn left_behind(file: &electron::Workspace, notes: Notes, matched: &[(&Account, &
         !unknown.is_empty(),
         format!("Unknown issues: {}", listed(&unknown, MOST_LISTED)),
         "These don't look like issue keys, so Canopy can't open them.",
+    );
+    say(
+        mentioned(file).contains(&DEMO),
+        format!("Issues of the demo: {}", belongings_listed(DEMO, file)),
+        "They're samples from Canopy Electron and belong to none of your accounts.",
+    );
+    say(
+        !unused.is_empty(),
+        format!("How Canopy looks: {}", listed(unused, MOST_LISTED)),
+        "Canopy can't read its own settings file. Choose these in Settings, which also writes a new file.",
     );
     say(
         !notes.several_roots.is_empty(),
@@ -491,19 +522,34 @@ fn setting<T: settings::Choice + Default>(value: &str) -> (&str, bool) {
     known.map_or((value, false), |(choice, _, label)| (label, *choice == T::default()))
 }
 
-/// The change, what it takes over, and what it leaves out because the person chose it here.
-type Restyled = (Option<LookChange>, Vec<String>, Vec<String>);
+/// What an import makes of the look here.
+#[derive(Default)]
+struct Restyled {
+    change: Option<LookChange>,
+    taken: Vec<String>,
+    /// What stays, because the person chose it here.
+    kept: Vec<String>,
+    /// What can't be taken, because the settings here can't be read.
+    unused: Vec<String>,
+}
 
-/// What the look becomes. A settings file that can't be read stays as it is.
-fn restyled(theirs: &electron::Look, stored: Option<Vec<u8>>) -> Restyled {
-    let before = stored.map(String::from_utf8).transpose();
-    let settings = before.as_ref().map(|text| match text {
+/// `chosen` are choices made here that aren't in `stored` yet. A settings file that can't be read
+/// stays as it is.
+fn restyled(
+    theirs: &electron::Look,
+    stored: std::io::Result<Option<Vec<u8>>>,
+    chosen: &Map<String, Value>,
+) -> Restyled {
+    let before = stored.ok().and_then(|stored| stored.map(String::from_utf8).transpose().ok());
+    let settings = before.as_ref().and_then(|text| match text {
         Some(text) => serde_json::from_str::<Map<String, Value>>(text).ok(),
         None => Some(Map::new()),
     });
-    let (Ok(before), Ok(Some(mut settings))) = (before.clone(), settings) else {
-        return (None, vec![], vec![]);
-    };
+    let reading = settings.as_ref().and_then(|settings| settings.get("reading"));
+    let readable = settings.is_some() && reading.is_none_or(Value::is_object);
+    let mut settings = settings.unwrap_or_default();
+    let mut here = settings.clone();
+    settings::merge(&mut here, chosen);
     let (mut taken, mut kept) = (vec![], vec![]);
     for (name, group, key, value, (label, usual)) in [
         ("theme", None, "theme", &theirs.theme, setting::<Theme>(&theirs.theme)),
@@ -511,43 +557,57 @@ fn restyled(theirs: &electron::Look, stored: Option<Vec<u8>>) -> Restyled {
         ("text size", READING, "textSize", &theirs.text_size, setting::<TextSize>(&theirs.text_size)),
         ("row spacing", READING, "spacing", &theirs.spacing, setting::<Spacing>(&theirs.spacing)),
     ] {
-        let here = group.map_or(settings.get(key), |group| settings.get(group)?.get(key));
+        let here = group.map_or(here.get(key), |group| here.get(group)?.get(key));
         if let Some(here) = here {
             if here != value {
                 kept.push(format!("{name} ({label})"));
             }
         } else if !usual {
             taken.push(format!("{name} ({label})"));
-            match group {
-                None => settings.insert(key.into(), value.as_str().into()),
-                Some(group) => {
-                    let group = settings.entry(group).or_insert_with(|| Map::new().into());
-                    let Some(group) = group.as_object_mut() else {
-                        return (None, vec![], vec![]);
-                    };
-                    group.insert(key.into(), value.as_str().into())
-                }
+            let value = Map::from_iter([(key.to_owned(), value.as_str().into())]);
+            let value = match group {
+                Some(group) => Map::from_iter([(group.to_owned(), value.into())]),
+                None => value,
             };
+            settings::merge(&mut settings, &value);
         }
     }
-    let after = Value::from(settings).to_string();
-    let change = (!taken.is_empty()).then_some(LookChange { before, after });
-    (change, taken, kept)
+    if !readable {
+        return Restyled {
+            unused: taken,
+            ..Default::default()
+        };
+    }
+    let after = Some(Value::from(settings).to_string());
+    let before = before.flatten();
+    Restyled {
+        change: (!taken.is_empty()).then_some(LookChange { before, after }),
+        taken,
+        kept,
+        unused: vec![],
+    }
 }
 
 impl Store {
-    /// What `file` would add. Changes nothing.
+    /// What `file` would add. Changes nothing. `chosen` are settings that aren't saved yet.
     pub(in crate::account_window) fn plan(
         &self,
         accounts: &[Account],
         file: &electron::Workspace,
+        chosen: &Map<String, Value>,
     ) -> Plan {
         let ids: Vec<_> = accounts.iter().map(handoff::connection).collect();
-        self.plan_for(accounts, &ids, file)
+        self.plan_for(accounts, &ids, file, chosen)
     }
 
     /// The same for accounts whose IDs in Electron are known.
-    fn plan_for(&self, accounts: &[Account], ids: &[String], file: &electron::Workspace) -> Plan {
+    fn plan_for(
+        &self,
+        accounts: &[Account],
+        ids: &[String],
+        file: &electron::Workspace,
+        chosen: &Map<String, Value>,
+    ) -> Plan {
         let mut matched = vec![];
         let mut session = vec![];
         let mut connect = vec![];
@@ -581,7 +641,7 @@ impl Store {
             let here = before.clone().unwrap_or_default();
             let (after, lines) = add(account, id, here, file, &mut notes);
             if !lines.is_empty() {
-                changed.insert(account.name(), Change { before, after });
+                changed.insert(account.name(), Change { before, after: Some(after) });
                 moves.push(Line {
                     text: account_label(account),
                     more: None,
@@ -589,10 +649,8 @@ impl Store {
                 moves.extend(lines);
             }
         }
-        let (look, taken, kept) = match read(&self.profile.settings()) {
-            Ok(stored) => restyled(&file.look, stored),
-            Err(_) => Default::default(),
-        };
+        let stored = read(&self.profile.settings());
+        let Restyled { change: look, taken, kept, unused } = restyled(&file.look, stored, chosen);
         if !taken.is_empty() {
             moves.push(line("How Canopy looks", listed(&taken, MOST_LISTED)));
         }
@@ -606,7 +664,13 @@ impl Store {
         if !notes.renamed.is_empty() {
             also.push(line(
                 format!("New names: {}", listed(&notes.renamed, MOST_LISTED)),
-                "A view here already has the name, or the name is too long.",
+                "A view here already has the name, or the name is too long or can't be shown.",
+            ));
+        }
+        if !notes.by_priority.is_empty() {
+            also.push(line(
+                format!("Saved views sorted by priority: {}", listed(&notes.by_priority, MOST_LISTED)),
+                "Canopy puts the most urgent issues first. Canopy Electron sorts these views by the name of the priority.",
             ));
         }
         if notes.by_id > 0 {
@@ -651,7 +715,7 @@ impl Store {
             Section {
                 heading: "What stays behind".into(),
                 about: Some("All of it is still in Canopy Electron."),
-                lines: left_behind(file, notes, &matched),
+                lines: left_behind(file, notes, &matched, &unused),
             },
         ];
         Plan {

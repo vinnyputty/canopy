@@ -283,6 +283,7 @@ impl Accounts {
         if self.tree.is_some() {
             return;
         }
+        self.writable = false;
         self.problem = self.refresh_store(cx).err();
         self.screen = Screen::Loading;
         self.fallback = None;
@@ -310,6 +311,7 @@ impl Accounts {
                     s.problem = also(s.problem, e);
                 }
             }
+            s.look_for_import();
         });
     }
     fn run<T: Send + 'static>(
@@ -653,6 +655,8 @@ impl Accounts {
             }
             Leave(_) => unreachable!(),
         }
+        // Saving can end an import or an undo that was still open.
+        self.restyle(cx);
         cx.notify();
     }
 }

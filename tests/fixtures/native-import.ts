@@ -280,3 +280,49 @@ export function githubWorkspace({
     },
   };
 }
+
+/** What Electron loads from an odd or hand-edited file, although no button writes it. */
+export function hostileWorkspace({ jira }: { jira: Connection }): Workspace {
+  const odd = (n: number, rest: object = {}) =>
+    ({ ...tab(jira, `ODD-${n}`), ...rest }) as TabState;
+  const half = '\ud83d';
+  return {
+    ...empty,
+    theme: 'dark',
+    tabs: [
+      odd(1, { scrollTop: 1e300, expanded: ['', half, '__proto__'] }),
+      odd(2, { scrollTop: -1e300, selectedKey: 7 }),
+      odd(3, { selectedKey: { key: 'ODD-4' }, summary: 7 }),
+      odd(4, { selectedKey: ['ODD-4'], focusKey: ['ODD-5'] }),
+      odd(5, { selectedKey: null, linkedExpanded: [''] }),
+      odd(6, { selectedKey: ' ', filters: { status: half } }),
+      odd(7, { connectionId: '__proto__' }),
+      odd(8, { connectionId: half }),
+    ],
+    closedTabs: [
+      odd(9, { filters: { status: half, priority: '\u0001' } }),
+      odd(10, { selectedKey: 0, focusKey: ['ODD-11'], scrollTop: 1e300 }),
+    ],
+    pinnedRoots: [{ connectionId: jira.id, rootKey: 'odd-1', summary: half }],
+    recentRoots: [{ connectionId: jira.id, rootKey: 'ODD-12' }],
+    savedViews: [
+      '\u0001',
+      '\u007f\u0000',
+      half,
+      '\u0001',
+      '\u0085',
+      '\u200b',
+      `ab\u0007c${'\u{1f600}'.repeat(48)}`,
+    ].map((name, n) => ({
+      ...saved(name, [[jira, `ODD-${20 + n}`]], {
+        filters: {
+          assignee: 'any',
+          statuses: ['', half, '\u0000'],
+          priority: half,
+          hideDone: false,
+        },
+      }),
+      id: `odd-${n}`,
+    })),
+  };
+}

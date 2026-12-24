@@ -10,6 +10,12 @@ pub(crate) fn github() -> Workspace {
     serde_json::from_str(include_str!("../fixtures/electron-github.json")).unwrap()
 }
 
+/// What it answers for a workspace that only a hand-edited file can hold.
+pub(crate) fn hostile() -> Result<Workspace, Problem> {
+    let data: Value = serde_json::from_str(include_str!("../fixtures/electron-hostile.json")).unwrap();
+    parse("", |_| Ok(serde_json::json!({"ok": true, "data": data})))
+}
+
 fn folder(home: &Home) -> PathBuf {
     let folder = home.path().join("Canopy");
     fs::create_dir(&folder).unwrap();
@@ -142,4 +148,15 @@ fn passes_on_what_the_reader_says() {
         Ok(serde_json::json!({"ok": true, "data": data}))
     });
     assert_eq!(read.unwrap().tabs.len(), jira().tabs.len());
+}
+
+#[test]
+fn another_name_for_the_sign_ins_is_refused_too() {
+    let home = Home::new();
+    let folder = folder(&home);
+    let other = home.path().join("backup.json");
+    fs::hard_link(folder.join(SIGN_INS), &other).unwrap();
+    assert_eq!(read(&other, Some(&folder)), Err(Problem::Private));
+    fs::remove_file(folder.join(SIGN_INS)).unwrap();
+    assert!(read(&other, Some(&folder)).is_ok(), "nothing says what it was");
 }

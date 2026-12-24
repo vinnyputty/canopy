@@ -11,6 +11,7 @@ import {
   connections,
   empty,
   githubWorkspace,
+  hostileWorkspace,
   jiraWorkspace,
   tab,
 } from './fixtures/native-import';
@@ -33,6 +34,7 @@ const refused = (value: unknown) =>
 for (const [name, workspace] of [
   ['jira', jiraWorkspace],
   ['github', githubWorkspace],
+  ['hostile', hostileWorkspace],
 ] as const)
   test(`the native app reads this ${name} workspace from its own copy`, () => {
     const file = join(__dirname, `../native/fixtures/electron-${name}.json`);
@@ -114,6 +116,19 @@ test('a focused root is not a focus', () => {
   });
   assert.equal(data.tabs[0].focus, undefined);
   assert.deepEqual([data.tabs[1].focus, data.tabs[1].selected], ['A-3', 'A-4']);
+});
+
+test('what Electron does not check itself never stops an import', () => {
+  const data = read(hostileWorkspace(accounts));
+  const text = JSON.stringify(data);
+  assert.ok(data.tabs.every((item) => item.selected !== null));
+  for (const item of [...data.tabs, ...data.closed]) {
+    assert.ok(['string', 'undefined'].includes(typeof item.selected), text);
+    assert.ok(['string', 'undefined'].includes(typeof item.focus), text);
+    assert.ok(Number.isFinite(Math.fround(item.place!.rows)), text);
+  }
+  // Half of a character can't be written as UTF-8.
+  assert.doesNotMatch(text, /\\ud[89a-f]/);
 });
 
 test('only what the person changed is left behind', () => {

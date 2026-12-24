@@ -393,7 +393,7 @@ fn the_preview_says_why_there_is_nothing_to_import(cx: &mut TestAppContext) {
         assert!(screen.named("Button", "Import").is_none());
         let before = files(app);
         app.act(Action::Import(Do::Import));
-        app.shown();
+        assert!(app.shown().contains("Nothing to import"));
         assert!(files(app) == before);
         app.act(Action::Cancel);
     };
@@ -569,4 +569,113 @@ fn enter_opens_the_typed_issue_and_nothing_from_a_button(cx: &mut TestAppContext
     app.update(|s, w, cx| s.root.update(cx, |input, cx| input.focus(w, cx)));
     app.press("enter");
     assert_eq!(app.place().unwrap().0, "TEAM-50");
+}
+
+#[gpui_kit::test]
+fn a_choice_that_was_not_saved_stays(cx: &mut TestAppContext) {
+    let mut app = ready(cx, &theirs());
+    let settings = app.profile.settings();
+    let tmp = settings.with_extension("tmp");
+    fs::create_dir(&tmp).unwrap();
+    fs::write(tmp.join("full"), "").unwrap();
+    change(&mut app, |c| c.theme = Theme::Light);
+    assert!(!settings.exists());
+    let shown = go(&mut app, Do::Look);
+    assert!(shown.contains("Not used: theme (Dark)") && !shown.contains("How Canopy looks. theme"), "{shown}");
+    fs::remove_dir_all(&tmp).unwrap();
+    go(&mut app, Do::Import);
+    let now = look_now(&mut app);
+    assert_eq!((now.theme, now.palette), (Theme::Light, settings::Palette::Forest));
+    let saved = fs::read_to_string(&settings).unwrap();
+    assert!(saved.contains("light") && saved.contains("forest"), "{saved}");
+    go(&mut app, Do::AskUndo);
+    go(&mut app, Do::Undo);
+    assert_eq!(look_now(&mut app).palette, settings::Palette::Default);
+}
+
+
+#[gpui_kit::test]
+fn a_separate_profile_does_not_open_what_electron_keeps(cx: &mut TestAppContext) {
+    let mut app = ready(cx, &theirs());
+    let usual = electron::usual(app.profile.electron().unwrap());
+    let private = usual.with_file_name("cache.json");
+    let sign_ins = usual.with_file_name("credentials.json");
+    let link = app.home.path().join("backup.json");
+    fs::write(&private, theirs()).unwrap();
+    fs::write(&sign_ins, theirs()).unwrap();
+    fs::hard_link(&sign_ins, &link).unwrap();
+    let separate = app.home.isolated("separate");
+    app.update(|s, _, _| s.profile = separate);
+    app.act(Action::Cancel);
+    for path in [private, link] {
+        go(&mut app, Do::Look);
+        app.update(|s, w, cx| s.chosen(Ok(Some(vec![path.clone()])), w, cx));
+        app.shown();
+        app.screen().get("Alert", &Problem::Private.explain(&path));
+    }
+    app.update(|s, w, cx| s.chosen(Ok(Some(vec![usual])), w, cx));
+    assert!(app.shown().contains("From "));
+}
+
+#[gpui_kit::test]
+fn accounts_that_cannot_be_read_are_not_taken_for_disconnected(cx: &mut TestAppContext) {
+    let mut app = ready(cx, &theirs());
+    go(&mut app, Do::Look);
+    go(&mut app, Do::Import);
+    let after = files(&app);
+    let load = app.update(|s, _, _| std::mem::replace(&mut s.services.load, |_| Err("no list")));
+    app.act(Action::Retry);
+    let shown = app.shown();
+    assert!(!shown.contains(UNDO), "{shown}");
+    assert!(files(&app) == after);
+    let shown = go(&mut app, Do::Look);
+    assert!(shown.contains("can't read your accounts") && shown.contains(NOTHING), "{shown}");
+    app.act(Action::Cancel);
+    app.shown();
+    assert!(files(&app) == after);
+    app.update(|s, _, _| s.services.load = load);
+    app.act(Action::Retry);
+    assert!(app.shown().contains(UNDO));
+    assert!(files(&app) == after);
+}
+
+#[gpui_kit::test]
+fn a_disconnected_account_does_not_stay_in_the_undo_record(cx: &mut TestAppContext) {
+    let mut app = ready(cx, &theirs());
+    go(&mut app, Do::Look);
+    go(&mut app, Do::Import);
+    // Its tabs can't be removed while something else is saving.
+    let held = app.profile.lock(&app.profile.workspaces().with_extension("lock")).unwrap();
+    app.act(Action::Remove(0));
+    app.act(Action::Confirm(0));
+    assert!(app.shown().contains("were not removed"));
+    drop(held);
+    app.act(Action::Cancel);
+    assert!(app.shown().contains(UNDO), "the look can still be undone");
+    assert!(app.saved().contains("HARBOR-900"));
+    assert!(!fs::read_to_string(app.profile.import()).unwrap().contains("HARBOR-"));
+    go(&mut app, Do::AskUndo);
+    go(&mut app, Do::Undo);
+    assert_eq!(notice(&mut app), UNDONE);
+    assert!(app.saved().contains("HARBOR-900"), "nothing comes back for the account");
+}
+
+#[gpui_kit::test]
+fn saving_after_a_change_that_stopped_half_way_shows_the_look_that_is_back(cx: &mut TestAppContext) {
+    let mut app = ready(cx, &theirs());
+    let before = files(&app);
+    go(&mut app, Do::Look);
+    go(&mut app, Do::Import);
+    let [_, settings, record] = files(&app);
+    go(&mut app, Do::AskUndo);
+    go(&mut app, Do::Undo);
+    let profile = app.profile.clone();
+    fs::write(profile.next_import(), record.unwrap()).unwrap();
+    fs::write(profile.settings(), settings.unwrap()).unwrap();
+    app.v.update(|_, cx| settings::reload(&profile, cx));
+    assert_eq!(look_now(&mut app).theme, Theme::Dark);
+    app.act(Action::Forget(0));
+    assert!(app.saved().as_bytes() != before[0].as_deref().unwrap());
+    assert_eq!(look_now(&mut app), Choices::default());
+    assert!(files(&app)[1..] == before[1..] && !profile.next_import().exists());
 }

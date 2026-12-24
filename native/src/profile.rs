@@ -15,7 +15,7 @@ const ACCOUNTS_LOCK: &str = "accounts-v1.lock";
 pub struct Profile {
     directory: PathBuf,
     pilot: Option<PathBuf>,
-    /// Electron's folder. An isolated profile doesn't look for it.
+    /// Electron's folder.
     electron: Option<PathBuf>,
     isolated: Option<String>,
 }
@@ -183,7 +183,7 @@ impl Profile {
         Ok(Self {
             directory,
             pilot: None,
-            electron: None,
+            electron: folders.electron.clone(),
             isolated: Some(name),
         })
     }
@@ -269,7 +269,13 @@ impl Profile {
         self.directory.join("import-v1.next.json")
     }
 
+    /// Electron's folder, if this profile looks for a workspace there.
     pub fn electron(&self) -> Option<&Path> {
+        self.electron_private().filter(|_| self.isolated.is_none())
+    }
+
+    /// Electron's folder, which no profile may read private data from.
+    pub fn electron_private(&self) -> Option<&Path> {
         self.electron.as_deref()
     }
 

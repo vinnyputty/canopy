@@ -309,6 +309,10 @@ impl Store {
             return Err(COPIED);
         }
         let _lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
+        // A new workspace could pass for the end of an import or an undo that is still open.
+        if self.profile.next_import().symlink_metadata().is_ok() {
+            self.settle_import()?;
+        }
         if self.current()?.0 != self.previous {
             return Err(CHANGED);
         }
@@ -316,7 +320,7 @@ impl Store {
         if let Some(w) = workspace {
             next.insert(a.name(), w);
         } else {
-            self.forget_import(&a.name())?;
+            self.drop_damaged();
             if next.remove(&a.name()).is_none() {
                 return Ok(());
             }

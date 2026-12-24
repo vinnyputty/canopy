@@ -9,21 +9,24 @@ use std::time::Duration;
 const RECORD: u32 = 1;
 const NOTHING_IMPORTED: &str = "Nothing was imported.";
 const NOTHING_UNDONE: &str = "Nothing was undone.";
+const NEWER: &str = "A newer version of Canopy made the last import. Update Canopy to undo it or to import again.";
+const UNREADABLE: &str = "Canopy stopped, because it couldn't have read your workspace again afterwards. This is a fault in Canopy, so trying again won't help.";
+const STUCK: &str = "Canopy had to stop half way, because it can't write to its folder any more. Canopy may look different for now. Check that this computer has free space and that you can write to Canopy's folder, then go back to Accounts. Canopy then puts everything back.";
 
-/// One account before and after an import.
-#[derive(Clone, Serialize, Deserialize)]
+/// One account before and after an import or an undo.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Change {
     pub(super) before: Option<Workspace>,
-    pub(super) after: Workspace,
+    pub(super) after: Option<Workspace>,
 }
 
-/// The text of the settings file before and after an import.
+/// The text of the settings file before and after an import or an undo.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LookChange {
     pub(super) before: Option<String>,
-    pub(super) after: String,
+    pub(super) after: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,17 +38,33 @@ struct Record {
     at: u64,
     accounts: BTreeMap<String, Change>,
     look: Option<LookChange>,
+    /// Whether this takes the last import back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    undo: bool,
 }
 
 impl Record {
-    /// Whether nothing of the import is left.
+    fn read(bytes: &[u8]) -> Result<Self, Unreadable> {
+        #[derive(Deserialize)]
+        struct Numbered {
+            version: u32,
+        }
+        match serde_json::from_slice(bytes) {
+            Ok(Numbered { version: RECORD }) => {
+                serde_json::from_slice(bytes).map_err(|_| Unreadable::Damaged)
+            }
+            Ok(Numbered { version }) if version > RECORD => Err(Unreadable::Newer),
+            _ => Err(Unreadable::Damaged),
+        }
+    }
+    /// Whether nothing of the change is left.
     fn is_undone(&self, data: &BTreeMap<String, Workspace>, settings: Option<&str>) -> bool {
         untouched(&self.accounts, data)
             && self.look.as_ref().is_none_or(|look| look.before.as_deref() == settings)
     }
 }
 
-/// Whether every account is as it was before the import.
+/// Whether every account is as it was before the change.
 fn untouched(changes: &BTreeMap<String, Change>, data: &BTreeMap<String, Workspace>) -> bool {
     changes.iter().all(|(name, change)| data.get(name) == change.before.as_ref())
 }
@@ -77,6 +96,7 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 fn refused(problem: &'static str, outcome: &str) -> &'static str {
     let why = match problem {
+        STUCK => return STUCK,
         BUSY => "Another copy of Canopy is saving. Wait a moment, then try again.",
         CHANGED => "Your saved workspace changed in the meantime. Go back to Accounts, then try again.",
         COPIED => "Canopy just brought over your workspace from an earlier version. Go back to Accounts, then try again.",
@@ -117,7 +137,7 @@ fn own_views(ws: &Workspace, others: &[&Workspace]) -> Vec<String> {
 /// What Undo takes back of what the person did in one account after the import.
 fn since(change: &Change, now: &Workspace) -> Vec<Line> {
     let none = Workspace::default();
-    let (before, after) = (change.before.as_ref().unwrap_or(&none), &change.after);
+    let [before, after] = [&change.before, &change.after].map(|ws| ws.as_ref().unwrap_or(&none));
     let mut lines = vec![];
     for (names, what, then) in [
         (
@@ -174,59 +194,51 @@ impl Store {
         Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
-    fn put_settings_back(&mut self, look: &LookChange) -> std::io::Result<()> {
-        let path = self.profile.settings();
-        self.restyled = true;
-        match &look.before {
-            Some(text) => self.profile.replace(&path, text.as_bytes()),
-            None => remove(&path),
-        }
-    }
-
     fn record(&self, path: &Path) -> Result<Option<Record>, Unreadable> {
-        let Some(bytes) = read(path).map_err(|_| Unreadable::Damaged)? else {
-            return Ok(None);
-        };
-        let record: Record = serde_json::from_slice(&bytes).map_err(|_| Unreadable::Damaged)?;
-        (record.version == RECORD).then_some(Some(record)).ok_or(Unreadable::Newer)
+        let bytes = read(path).map_err(|_| Unreadable::Damaged)?;
+        bytes.map(|bytes| Record::read(&bytes)).transpose()
     }
 
-    /// Finishes or takes back an import that the app didn't live to finish. If that can't be done
-    /// now, the next start tries again.
+    /// Finishes or takes back an import or an undo that the app didn't live to finish. If that can't
+    /// be done now, the next start tries again.
     pub(super) fn recover_import(&mut self) {
-        let unfinished = |path: &Path| path.symlink_metadata().is_ok();
-        if unfinished(&self.profile.next_import()) || unfinished(&self.profile.import()) {
+        let left = |path: &Path| path.symlink_metadata().is_ok();
+        if left(&self.profile.next_import()) || left(&self.profile.import()) {
             let Ok(_lock) = self.lock() else { return };
             let _ = self.settle_import();
         }
     }
 
-    /// The caller holds the lock.
-    fn settle_import(&mut self) -> Check<()> {
+    /// Leaves a record that can't be read where it is. The caller holds the lock.
+    pub(super) fn settle_import(&mut self) -> Check<()> {
         let (next, last) = (self.profile.next_import(), self.profile.import());
         let (_, data) = self.current()?;
-        match self.record(&next) {
-            Ok(None) => {}
-            Ok(Some(record)) => {
-                let settings = self.settings().map_err(|_| FAILED)?;
-                let landed = if record.accounts.is_empty() {
-                    !record.is_undone(&data, settings.as_deref())
-                } else {
-                    !untouched(&record.accounts, &data)
-                };
+        if let Ok(Some(record)) = self.record(&next) {
+            let settings = self.settings().map_err(|_| FAILED)?;
+            // The workspace is replaced last. Without one, the settings are all there is.
+            let landed = if record.accounts.is_empty() {
+                !record.is_undone(&data, settings.as_deref())
+            } else {
+                !untouched(&record.accounts, &data)
+            };
+            if landed && !record.undo {
+                fs::rename(&next, &last).map_err(|_| FAILED)?;
+            } else {
                 if landed {
-                    fs::rename(&next, &last).map_err(|_| FAILED)?;
-                } else {
-                    if let Some(look) = &record.look
-                        && settings.as_ref() == Some(&look.after)
-                    {
-                        self.put_settings_back(look).map_err(|_| FAILED)?;
+                    remove(&last).map_err(|_| FAILED)?;
+                } else if let Some(look) = &record.look
+                    && settings == look.after
+                {
+                    self.restyled = true;
+                    let path = self.profile.settings();
+                    match &look.before {
+                        Some(text) => self.profile.replace(&path, text.as_bytes()),
+                        None => remove(&path),
                     }
-                    remove(&next).map_err(|_| FAILED)?;
+                    .map_err(|_| FAILED)?;
                 }
+                remove(&next).map_err(|_| FAILED)?;
             }
-            // It is complete before anything else changes, so nothing else did.
-            Err(_) => remove(&next).map_err(|_| FAILED)?,
         }
         if let Ok(Some(record)) = self.record(&last)
             && record.is_undone(&data, self.settings().map_err(|_| FAILED)?.as_deref())
@@ -243,10 +255,19 @@ impl Store {
         }
         let lock = self.lock().or_else(|e| self.current().and(Err(e)))?;
         self.settle_import()?;
+        if self.is_newer() {
+            return Err(NEWER);
+        }
         if self.current()?.0 != self.previous {
             return Err(CHANGED);
         }
         Ok(lock)
+    }
+
+    /// Whether a newer version of the app made the last import, or began one.
+    fn is_newer(&self) -> bool {
+        let paths = [self.profile.import(), self.profile.next_import()];
+        paths.iter().any(|path| matches!(self.record(path), Err(Unreadable::Newer)))
     }
 
     /// Adds everything in `plan`, or changes nothing.
@@ -265,7 +286,7 @@ impl Store {
         plan: &Plan,
         source: &Path,
         now: SystemTime,
-        mut at: impl FnMut(Step),
+        at: impl FnMut(Step),
     ) -> Check<()> {
         let _lock = self.hold()?;
         if !untouched(&plan.accounts, &self.data) {
@@ -276,44 +297,57 @@ impl Store {
         {
             return Err(CHANGED);
         }
-        let record = Record {
-            version: RECORD,
-            source: source.display().to_string(),
-            at: now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs(),
-            accounts: plan.accounts.clone(),
-            look: plan.look.clone(),
-        };
+        self.change(
+            Record {
+                version: RECORD,
+                source: source.display().to_string(),
+                at: now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs(),
+                accounts: plan.accounts.clone(),
+                look: plan.look.clone(),
+                undo: false,
+            },
+            at,
+        )
+    }
+
+    /// Makes the change in `record`, or none of it. The caller holds the lock.
+    fn change(&mut self, record: Record, at: impl FnMut(Step)) -> Check<()> {
         let mut data = self.data.clone();
-        for (name, change) in &plan.accounts {
-            data.insert(name.clone(), change.after.clone());
+        for (name, change) in &record.accounts {
+            match &change.after {
+                Some(after) => data.insert(name.clone(), after.clone()),
+                None => data.remove(name),
+            };
         }
-        let look = plan.look.as_ref().map(|look| Some(look.after.clone()));
-        let next = self.profile.next_import();
-        let bytes = serde_json::to_vec(&record).map_err(|_| FAILED)?;
-        self.profile.replace(&next, &bytes).map_err(|_| FAILED)?;
-        at(Step::Recorded);
-        if let Err(problem) = self.change(data, look, &mut at) {
-            // What is left is settled when the workspace is read again.
-            let _ = self.settle_import();
-            return Err(problem);
+        let bytes = encode(&data)?;
+        let plan = serde_json::to_vec(&record).map_err(|_| FAILED)?;
+        if !decode(&bytes).is_ok_and(|read| read == data) {
+            return Err(UNREADABLE);
         }
-        let _ = fs::rename(&next, self.profile.import());
-        Ok(())
+        self.profile.replace(&self.profile.next_import(), &plan).map_err(|_| FAILED)?;
+        let changed = self.replace_both(data, bytes, record.look, at);
+        // A change that is complete can also be settled later.
+        match (changed, self.settle_import()) {
+            (Err(_), Err(_)) => Err(STUCK),
+            (changed, _) => changed,
+        }
     }
 
     /// Replaces the settings and then the workspace. Everything that needs space comes first.
-    fn change(
+    fn replace_both(
         &mut self,
         data: BTreeMap<String, Workspace>,
-        look: Option<Option<String>>,
-        at: &mut impl FnMut(Step),
+        bytes: Vec<u8>,
+        look: Option<LookChange>,
+        mut at: impl FnMut(Step),
     ) -> Check<()> {
+        at(Step::Recorded);
         let path = self.profile.settings();
-        let bytes = encode(&data)?;
         let staged = (data != self.data)
             .then(|| self.profile.stage(&self.profile.workspaces(), &bytes))
             .transpose()
             .map_err(|_| FAILED)?;
+        let look = look.map(|look| look.after);
         let settings = match &look {
             Some(Some(text)) => Some(self.profile.stage(&path, text.as_bytes()).map_err(|_| FAILED)?),
             _ => None,
@@ -335,26 +369,40 @@ impl Store {
         Ok(())
     }
 
-    /// The import that Undo takes back, if there is one.
+    /// What Undo can take back of the last import for `accounts`, and the settings now.
+    fn undoable(&self, accounts: &[Account]) -> Check<Option<(Record, Option<String>)>> {
+        let unreadable = |path: &Path, then: &str| {
+            intern_name(&format!(
+                "Canopy can't undo the last import, because {} is damaged or can't be read. Your workspace stays as it is. {then}",
+                path.display()
+            ))
+        };
+        if self.is_newer() {
+            return Err(NEWER);
+        }
+        let path = self.profile.import();
+        let record = self.record(&path).map_err(|_| {
+            unreadable(&path, "To stop seeing this, move that file to another folder.")
+        })?;
+        let Some(mut record) = record else {
+            return Ok(None);
+        };
+        record.accounts.retain(|name, _| is_connected(accounts, name));
+        let path = self.profile.settings();
+        let settings = self
+            .settings()
+            .map_err(|_| unreadable(&path, "Check that you're allowed to read that file."))?;
+        Ok((!record.is_undone(&self.data, settings.as_deref())).then_some((record, settings)))
+    }
+
+    /// The import that Undo takes back, if there is one. `accounts` are all that are connected.
     pub(in crate::account_window) fn last_import(
         &self,
         accounts: &[Account],
     ) -> Check<Option<LastImport>> {
-        let unreadable = |path: &Path| {
-            intern_name(&format!(
-                "Canopy can't undo the last import, because {} can't be read. Your workspace stays as it is.",
-                path.display()
-            ))
-        };
-        let path = self.profile.import();
-        let Some(record) = self.record(&path).map_err(|_| unreadable(&path))? else {
+        let Some((record, settings)) = self.undoable(accounts)? else {
             return Ok(None);
         };
-        let path = self.profile.settings();
-        let settings = self.settings().map_err(|_| unreadable(&path))?;
-        if record.is_undone(&self.data, settings.as_deref()) {
-            return Ok(None);
-        }
         let mut sections = vec![];
         let none = Workspace::default();
         for (name, change) in &record.accounts {
@@ -368,7 +416,7 @@ impl Store {
                 });
             }
         }
-        if record.look.as_ref().is_some_and(|look| settings.as_ref() != Some(&look.after)) {
+        if record.look.as_ref().is_some_and(|look| settings != look.after) {
             sections.push(Section {
                 heading: "Settings".into(),
                 about: None,
@@ -399,47 +447,56 @@ impl Store {
         &mut self,
         accounts: &[Account],
         agreed: &LastImport,
-        mut at: impl FnMut(Step),
+        at: impl FnMut(Step),
     ) -> Check<()> {
         let _lock = self.hold()?;
         if self.last_import(accounts)?.as_ref() != Some(agreed) {
             return Err(CHANGED);
         }
-        let path = self.profile.import();
-        let record = self.record(&path).ok().flatten().ok_or(CHANGED)?;
-        let mut data = self.data.clone();
-        for (name, change) in record.accounts {
-            match change.before {
-                Some(before) => data.insert(name, before),
-                None => data.remove(&name),
-            };
+        let (mut record, settings) = self.undoable(accounts)?.ok_or(CHANGED)?;
+        for (name, change) in &mut record.accounts {
+            change.after = std::mem::replace(&mut change.before, self.data.get(name).cloned());
         }
-        self.change(data, record.look.map(|look| look.before), &mut at)?;
-        // The next start removes it otherwise, because nothing of the import is left.
-        let _ = remove(&path);
-        Ok(())
+        record.accounts.retain(|_, change| change.before != change.after);
+        record.look = record.look.map(|look| LookChange { before: settings, after: look.before });
+        record.undo = true;
+        self.change(record, at)
     }
 
-    /// Removes a disconnected account from what Undo would put back. The caller holds the lock.
-    pub(super) fn forget_import(&self, name: &str) -> Check<()> {
-        for path in [self.profile.import(), self.profile.next_import()] {
-            let left = match self.record(&path) {
-                Ok(None) => continue,
-                Ok(Some(mut record)) => {
-                    if record.accounts.remove(name).is_none() {
-                        continue;
-                    }
-                    let any = !record.accounts.is_empty() || record.look.is_some();
-                    any.then(|| serde_json::to_vec(&record).ok()).flatten()
-                }
-                Err(_) => None,
+    /// Removes the accounts that aren't connected any more from what Undo would put back. If that
+    /// can't be done now, the next look at the accounts tries again.
+    pub(in crate::account_window) fn forget_others(&self, accounts: &[Account]) {
+        let path = self.profile.import();
+        let other = |name: &String| !is_connected(accounts, name);
+        let found = self.record(&path).ok().flatten();
+        if !found.is_some_and(|record| record.accounts.keys().any(other)) {
+            return;
+        }
+        let Ok(_lock) = self.lock() else { return };
+        if let Ok(Some(mut record)) = self.record(&path) {
+            record.accounts.retain(|name, _| !other(name));
+            let _ = if record.accounts.is_empty() && record.look.is_none() {
+                remove(&path)
+            } else {
+                serde_json::to_vec(&record)
+                    .map_err(Into::into)
+                    .and_then(|bytes| self.profile.replace(&path, &bytes))
             };
-            if left.is_none_or(|bytes| self.profile.replace(&path, &bytes).is_err()) {
-                remove(&path).map_err(|_| FAILED)?;
+        }
+    }
+
+    /// Removes records that may hold an account and can't be cleaned. The caller holds the lock.
+    pub(super) fn drop_damaged(&self) {
+        for path in [self.profile.import(), self.profile.next_import()] {
+            if matches!(self.record(&path), Err(Unreadable::Damaged)) {
+                let _ = remove(&path);
             }
         }
-        Ok(())
     }
+}
+
+fn is_connected(accounts: &[Account], name: &str) -> bool {
+    accounts.iter().any(|a| !a.temporary && a.name() == name)
 }
 
 #[cfg(test)]

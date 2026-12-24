@@ -46,7 +46,7 @@ pub(in crate::account_window::workspace) fn store(profile: &Profile) -> Store {
 }
 
 fn after(plan: &Plan, account: &Account) -> Workspace {
-    plan.accounts[&account.name()].after.clone()
+    plan.accounts[&account.name()].after.clone().unwrap()
 }
 
 fn roots(tabs: &[Position]) -> Vec<&str> {
@@ -133,7 +133,7 @@ fn everything_of_a_large_workspace_that_native_has_room_for_moves() {
     let store = store(&home.default());
     let accounts = accounts();
     for (account, file) in accounts.iter().zip([jira(), github()]) {
-        let plan = store.plan(&accounts, &file);
+        let plan = store.plan(&accounts, &file, &Map::new());
         assert_eq!(plan.accounts.keys().collect::<Vec<_>>(), [&account.name()]);
         let after = after(&plan, account);
         let id = handoff::connection(account);
@@ -173,7 +173,7 @@ fn only_the_very_same_account_gets_anything() {
     let store = store(&home.default());
     let same = accounts().remove(0);
     let moves = |accounts: &[Account]| {
-        let plan = store.plan(accounts, &jira());
+        let plan = store.plan(accounts, &jira(), &Map::new());
         assert_eq!(plan.accounts.is_empty(), section(&plan, "Connect these accounts first").len() == 1);
         !plan.accounts.is_empty()
     };
@@ -191,23 +191,26 @@ fn only_the_very_same_account_gets_anything() {
     let same = accounts().remove(1);
     let mut other = same.clone();
     other.label = "Mira-Sample-2".into();
-    assert!(store.plan(&[other], &github()).accounts.is_empty());
+    assert!(store.plan(&[other], &github(), &Map::new()).accounts.is_empty());
     let mut other = same;
     other.credentials.repositories = vec!["another/lantern".into()];
-    assert!(store.plan(&[other], &github()).accounts.is_empty());
+    assert!(store.plan(&[other], &github(), &Map::new()).accounts.is_empty());
 }
 
 #[test]
 fn accounts_that_do_not_match_are_listed_with_their_roots() {
     let home = Home::new();
     let store = store(&home.default());
-    let plan = store.plan(&[], &jira());
+    let plan = store.plan(&[], &jira(), &Map::new());
     assert!(plan.accounts.is_empty());
     let first = told(&plan, "Connect these accounts first", "Jira account with an API token");
     assert!(first.contains("HARBOR-100, HARBOR-300") && first.contains("4 saved views"), "{first}");
     let browser = told(&plan, "Browser sign-ins", "Jira account you signed in to in the browser");
     assert!(browser.contains("COVE-7") && browser.contains("1 saved view"), "{browser}");
-    assert!(!text(&plan.sections).contains("CAN-100"), "Electron's demo is no account");
+    let elsewhere = |heading| text(&[Section { heading: "".into(), about: None, lines: section(&plan, heading).into() }]);
+    for heading in ["Connect these accounts first", "Browser sign-ins"] {
+        assert!(!elsewhere(heading).contains("CAN-100"), "Electron's demo is no account");
+    }
 
     let mut file = github();
     file.backup = true;
@@ -216,7 +219,7 @@ fn accounts_that_do_not_match_are_listed_with_their_roots() {
         name: "Mira-Sample".into(),
         url: "https://github.com".into(),
     }];
-    let plan = store.plan(&accounts()[..1], &file);
+    let plan = store.plan(&accounts()[..1], &file, &Map::new());
     told(&plan, "Connect these accounts first", "GitHub account: Mira-Sample (github.com)");
 }
 
@@ -226,13 +229,13 @@ fn an_account_for_this_session_only_is_not_touched() {
     let store = store(&home.default());
     let mut accounts = accounts();
     accounts[0].temporary = true;
-    let plan = store.plan(&accounts, &jira());
+    let plan = store.plan(&accounts, &jira(), &Map::new());
     assert!(plan.accounts.is_empty());
     assert_eq!(section(&plan, "Save these accounts first").len(), 1);
     assert!(section(&plan, "Connect these accounts first").is_empty());
     // One that is saved as well gets everything.
     accounts.push(super::tests::accounts().remove(0));
-    let plan = store.plan(&accounts, &jira());
+    let plan = store.plan(&accounts, &jira(), &Map::new());
     assert_eq!(plan.accounts.len(), 1);
     assert!(section(&plan, "Save these accounts first").is_empty());
 }
@@ -265,7 +268,7 @@ fn what_is_here_already_stays_as_it_is_and_comes_first() {
     file.recent = ["MINE-3", "NEW-1", "NEW-2"].map(|key| root(a, key)).into();
     file.views = vec![view(a, "Same", "VIEW-1"), view(a, "Taken", "VIEW-1"), view(a, "New", "VIEW-1")];
 
-    let plan = store.plan(&accounts, &file);
+    let plan = store.plan(&accounts, &file, &Map::new());
     let now = after(&plan, a);
     assert_eq!(roots(&now.tabs), ["MINE-1", "OPEN-1", "NEW-1"]);
     assert!(now.tabs[..2] == before.tabs[..], "the native tabs are untouched");
@@ -285,7 +288,7 @@ fn what_is_here_already_stays_as_it_is_and_comes_first() {
     // Not even without a tab that was active in Electron.
     file.active = None;
     file.recent = vec![root(a, "NEW-1")];
-    assert_eq!(after(&store.plan(&accounts, &file), a).active, 1);
+    assert_eq!(after(&store.plan(&accounts, &file, &Map::new()), a).active, 1);
 }
 
 #[test]
@@ -294,9 +297,9 @@ fn importing_twice_adds_nothing_twice() {
     let mut store = store(&home.default());
     let accounts = accounts();
     for file in [jira(), github()] {
-        let plan = store.plan(&accounts, &file);
+        let plan = store.plan(&accounts, &file, &Map::new());
         store.import(&plan, Path::new("/file"), SystemTime::now()).unwrap();
-        let again = store.plan(&accounts, &file);
+        let again = store.plan(&accounts, &file, &Map::new());
         assert!(again.is_empty(), "{}", text(&again.sections));
         assert!(again.known);
         assert!(section(&again, "What comes along").is_empty());
@@ -313,14 +316,14 @@ fn the_tab_that_was_active_is_active_again() {
     file.tabs = vec![tab(a, "A-1"), tab(b, "harbor/lantern#1"), tab(b, "harbor/lantern#2"), tab(a, "A-2")];
     file.active = Some(3);
     file.recent = vec![root(a, "A-1"), root(b, "harbor/meadow#9"), root(b, "harbor/lantern#2")];
-    let plan = store.plan(&accounts, &file);
+    let plan = store.plan(&accounts, &file, &Map::new());
     assert_eq!((after(&plan, a).active, after(&plan, b).active), (1, 1));
     // A tab that can't come along leaves no gap.
     file.tabs[0].root = "nonsense".into();
-    assert_eq!(after(&store.plan(&accounts, &file), a).active, 0);
+    assert_eq!(after(&store.plan(&accounts, &file, &Map::new()), a).active, 0);
     file.recent.clear();
     file.active = None;
-    let plan = store.plan(&accounts, &file);
+    let plan = store.plan(&accounts, &file, &Map::new());
     assert_eq!((after(&plan, a).active, after(&plan, b).active), (0, 0));
 }
 
@@ -346,7 +349,7 @@ fn everything_left_behind_has_a_reason() {
     let home = Home::new();
     let store = store(&home.default());
     let accounts = accounts();
-    let plan = store.plan(&accounts, &github());
+    let plan = store.plan(&accounts, &github(), &Map::new());
     let left = |text: &str| told(&plan, "What stays behind", text);
     assert!(left("Issues in other repositories: harbor/quarry#8").contains("Reconnect"));
     assert!(left("Whole repositories: harbor/lantern |").contains("single issues"));
@@ -371,7 +374,7 @@ fn everything_left_behind_has_a_reason() {
     file.backup = true;
     file.transitions = true;
     file.unreadable = electron::Unreadable { views: true, layouts: 2 };
-    let plan = store.plan(&accounts, &file);
+    let plan = store.plan(&accounts, &file, &Map::new());
     let left = |text: &str| told(&plan, "What stays behind", text);
     left("Unknown issues: ?");
     left("Views of whole accounts: “Both”");
@@ -387,45 +390,129 @@ fn everything_left_behind_has_a_reason() {
 fn a_file_with_nothing_in_it_adds_nothing() {
     let home = Home::new();
     let store = store(&home.default());
-    let plan = store.plan(&accounts(), &nothing());
+    let plan = store.plan(&accounts(), &nothing(), &Map::new());
     assert!(plan.is_empty() && !plan.known && plan.sections.is_empty(), "{}", text(&plan.sections));
 }
 
 #[test]
 fn the_look_is_taken_only_where_nothing_was_chosen_here() {
     let theirs = jira().look;
-    let look = |here: Option<&str>| restyled(&theirs, here.map(|text| text.as_bytes().to_vec()));
-    let json = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-    let (change, taken, kept) = look(None);
-    let change = change.unwrap();
+    let chosen = |here: Option<&str>, chosen: Value| {
+        let here = here.map(|text| text.as_bytes().to_vec());
+        restyled(&theirs, Ok(here), chosen.as_object().unwrap())
+    };
+    let look = |here| chosen(here, serde_json::json!({}));
+    let json = |text: Option<String>| serde_json::from_str::<Value>(&text.unwrap()).unwrap();
+    let all = look(None);
+    let change = all.change.unwrap();
     assert_eq!(change.before, None);
     assert_eq!(
-        json(&change.after),
+        json(change.after),
         serde_json::json!({
             "theme": "dark", "palette": "forest",
             "reading": {"textSize": "large", "spacing": "compact"}
         })
     );
-    assert_eq!((taken.len(), kept.len()), (4, 0));
+    assert_eq!((all.taken.len(), all.kept.len(), all.unused.len()), (4, 0, 0));
 
     // Choosing the system's theme is a choice too. Anything unknown stays.
     let here = r#"{"theme":"system","reading":{"textSize":"large","more":1},"later":[2]}"#;
-    let (change, taken, kept) = look(Some(here));
-    let change = change.unwrap();
+    let some = look(Some(here));
+    let change = some.change.unwrap();
     assert_eq!(change.before.as_deref(), Some(here));
     assert_eq!(
-        json(&change.after),
+        json(change.after),
         serde_json::json!({
             "theme": "system", "palette": "forest", "later": [2],
             "reading": {"textSize": "large", "spacing": "compact", "more": 1}
         })
     );
-    assert_eq!(taken, ["palette (Forest)", "row spacing (Compact)"]);
-    assert_eq!(kept, ["theme (Dark)"]);
+    assert_eq!(some.taken, ["palette (Forest)", "row spacing (Compact)"]);
+    assert_eq!(some.kept, ["theme (Dark)"]);
 
-    for damaged in ["{", "[]", r#"{"reading":1}"#] {
-        assert_eq!(look(Some(damaged)).0, None, "{damaged}");
+    // A choice that isn't saved yet counts, and saving it is not the import's business.
+    let unsaved = serde_json::json!({"palette": "ocean", "reading": {"spacing": "comfortable"}});
+    let some = chosen(Some(r#"{"reading":{"textSize":"small"}}"#), unsaved);
+    assert_eq!(
+        json(some.change.unwrap().after),
+        serde_json::json!({"theme": "dark", "reading": {"textSize": "small"}})
+    );
+    assert_eq!(some.kept, ["palette (Forest)", "text size (Large)", "row spacing (Compact)"]);
+    assert!(restyled(&nothing().look, Ok(None), &Map::new()).change.is_none());
+}
+
+#[test]
+fn a_view_whose_name_cannot_be_shown_is_named_after_its_issue() {
+    let home = Home::new();
+    let mut store = store(&home.default());
+    let accounts = accounts();
+    let a = &accounts[0];
+    let mut file = nothing();
+    let mut other = view(a, "\u{7f}\0", "A-1");
+    other.arrangement.hide_done = true;
+    file.views = vec![view(a, "\u{1}", "A-1"), other, view(a, " \u{85}", "A-2")];
+    let plan = store.plan(&accounts, &file, &Map::new());
+    let now = after(&plan, a);
+    assert_eq!(now.views.keys().collect::<Vec<_>>(), ["A-1", "A-1 (2)", "A-2"]);
+    let told = told(&plan, "Good to know", "New names");
+    assert!(told.contains("“\u{fffd}” is now “A-1”, “\u{fffd}\u{fffd}” is now “A-1 (2)”"), "{told}");
+    store.import(&plan, Path::new("/x"), SystemTime::now()).unwrap();
+    assert!(super::tests::store(&home.default()).data == store.data);
+    assert!(store.plan(&accounts, &file, &Map::new()).is_empty(), "nothing is added twice");
+}
+
+#[test]
+fn a_view_that_sorts_by_priority_is_named_because_the_order_differs() {
+    let home = Home::new();
+    let store = store(&home.default());
+    let accounts = accounts();
+    let plan = store.plan(&accounts, &jira(), &Map::new());
+    let told = told(&plan, "Good to know", "Saved views sorted by priority: “Unowned”");
+    assert!(told.contains("most urgent") && told.contains("name"), "{told}");
+    assert_eq!(told.matches('“').count(), 1, "{told}");
+}
+
+#[test]
+fn what_the_demo_has_is_named() {
+    let home = Home::new();
+    let store = store(&home.default());
+    let plan = store.plan(&accounts(), &jira(), &Map::new());
+    told(&plan, "What stays behind", "Issues of the demo: CAN-100 |");
+    let mut file = nothing();
+    file.views = vec![view(&accounts()[0], "Demo", "CAN-1")];
+    file.views[0].roots[0].connection = DEMO.into();
+    let plan = store.plan(&accounts(), &file, &Map::new());
+    told(&plan, "What stays behind", "Issues of the demo: CAN-1. Also 1 saved view |");
+    assert!(plan.is_empty());
+}
+
+#[test]
+fn the_focus_of_a_closed_tab_is_named() {
+    let home = Home::new();
+    let store = store(&home.default());
+    let accounts = accounts();
+    let mut file = nothing();
+    file.closed = vec![tab(&accounts[0], "A-1")];
+    file.closed[0].focus = Some("A-7".into());
+    told(&store.plan(&accounts, &file, &Map::new()), "What stays behind", "The focus on part of a tree: A-7 in A-1");
+}
+
+#[test]
+fn the_look_is_named_when_the_settings_here_cannot_be_read() {
+    let home = Home::new();
+    let profile = home.default();
+    let store = store(&profile);
+    let left = "How Canopy looks: theme (Dark), palette (Forest), text size (Large), row spacing (Compact)";
+    let says = || told(&store.plan(&accounts(), &jira(), &Map::new()), "What stays behind", left);
+    fs::create_dir_all(profile.settings()).unwrap();
+    assert!(says().contains("Settings"), "a folder is in its place");
+    fs::remove_dir(profile.settings()).unwrap();
+    for damaged in [&b"{"[..], b"[]", br#"{"reading":1}"#, b"\xff"] {
+        fs::write(profile.settings(), damaged).unwrap();
+        says();
+        assert!(store.plan(&accounts(), &jira(), &Map::new()).look.is_none());
     }
-    assert_eq!(restyled(&theirs, Some(vec![0xff])).0, None);
-    assert_eq!(restyled(&nothing().look, None).0, None);
+    let mut file = jira();
+    file.look = nothing().look;
+    assert!(!text(&store.plan(&accounts(), &file, &Map::new()).sections).contains("How Canopy looks"));
 }

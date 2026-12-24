@@ -68,16 +68,16 @@ fn there_and_back(
 ) -> Result<Vec<Section>, String> {
     let mut store = opened(profile);
     let (before, data) = (files(profile), store.data.clone());
-    let plan = store.plan_for(accounts, ids, file);
+    let plan = store.plan_for(accounts, ids, file, &Map::new());
     if plan.is_empty() {
         return Ok(plan.sections);
     }
     store.import(&plan, Path::new("rehearsal"), SystemTime::now())?;
     let mut store = opened(profile);
-    if !plan.accounts.iter().all(|(name, change)| store.data.get(name) == Some(&change.after)) {
+    if !plan.accounts.iter().all(|(name, change)| store.data.get(name) == change.after.as_ref()) {
         return Err("The import saved something else than the preview says.".into());
     }
-    if !store.plan_for(accounts, ids, file).is_empty() {
+    if !store.plan_for(accounts, ids, file, &Map::new()).is_empty() {
         return Err("Importing the file a second time would add something again.".into());
     }
     let last = store.last_import(accounts)?.ok_or("There is no import to undo.")?;
@@ -148,7 +148,7 @@ fn a_file_of_your_own() {
         let allowed = name != "CANOPY_USER_DATA";
         allowed.then(|| std::env::var_os(name)).flatten()
     });
-    let folder = everyday.as_ref().ok().and_then(Profile::electron);
+    let folder = everyday.as_ref().ok().and_then(Profile::electron_private);
     let stamp = || {
         let file = std::fs::metadata(&path).ok()?;
         Some((file.modified().ok()?, std::fs::read(&path).ok()?))

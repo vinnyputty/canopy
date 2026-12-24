@@ -295,23 +295,26 @@ Bring your tabs, views and pinned issues from Canopy Electron. The import only r
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Open tabs with their order, selection, folds, scroll, filters and sort | Yes. A backup has no selection, folds or scroll.                                                        |
 | Pinned, recent and recently closed roots                               | Yes. The pilot remembers 20 recent and 20 closed roots for each account, and those you have come first. |
-| Saved views of one root                                                | Yes. A view gets a number after its name if you already have a different one with that name.            |
+| Saved views of one root                                                | Yes. A view gets another name if its own is taken or can't be shown here.                               |
 | Views of several roots, or of whole accounts                           | No. A view in the pilot shows one root.                                                                 |
 | Theme, palette, text size and row spacing                              | Yes, except the ones you have already chosen in the pilot's Settings.                                   |
 | Anything that belongs to a browser sign-in                             | No. Its ID in Electron doesn't say which Jira account it is.                                            |
 | Columns, shortcuts, inbox, seen history and copy template              | No. The pilot doesn't have them yet.                                                                    |
+| Issues of Electron's demo                                              | No. They're samples and belong to none of your accounts.                                                |
 
 An import adds to what you have. It never closes a tab or removes a view, and importing the same file again adds nothing twice. If you connect another account later, import again to bring its tabs.
 
-A [separate profile](#use-a-separate-profile) doesn't look for Electron's file by itself, but you can choose one.
+The pilot opens nothing in Electron's folder except `workspace.json`, and never the file with your sign-ins. A [separate profile](#use-a-separate-profile) follows the same rule. It doesn't look for `workspace.json` by itself, but you can choose it.
 
 #### Undo an import
 
 Choose **Undo import…** on Accounts. It works after a restart too. Undo puts back the accounts that the import changed, and your settings if it changed those. Work in other accounts stays. If you opened tabs, saved views or changed settings since the import, Undo lists what would go before you confirm.
 
-You can undo only the latest import. Disconnecting an account removes it from Undo.
+You can undo only the latest import. Disconnecting an account removes it from Undo. If the pilot can't read your accounts, it offers Import and Undo again once it can.
 
-If the app or the computer stops during an import, the next start gives you either your old workspace or all of the new one. The pilot keeps what Undo needs in `import-v1.json` beside the workspace file. It's plain text, like the workspace file, and goes away when you undo.
+If the app or the computer stops during an import or an undo, the next start gives you either everything from before it or everything from after it. The pilot keeps what Undo needs in `import-v1.json` beside the workspace file. It's plain text, like the workspace file, and goes away when you undo.
+
+If Accounts says that `import-v1.json` is damaged, you can't undo that import. Your workspace is fine. Move the file to another folder and the message goes away. If a newer version of Canopy made the last import, update Canopy to undo it or to import again.
 
 ### Use a separate profile
 

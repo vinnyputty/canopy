@@ -159,13 +159,22 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
     fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
 }
 
-/// Whether the file may hold sign-ins or other private data. `folder` is Electron's.
+/// Whether the file may hold sign-ins or other private data, whatever it is called. `folder` is
+/// Electron's.
 fn is_private(path: &Path, folder: Option<&Path>) -> bool {
     let name = path.file_name().unwrap_or_default();
     if name.eq_ignore_ascii_case(SIGN_INS) {
         return true;
     }
-    let Some(folder) = folder.and_then(identity) else {
+    let Some(folder) = folder else {
+        return false;
+    };
+    if let Some(sign_ins) = identity(&folder.join(SIGN_INS))
+        && identity(path) == Some(sign_ins)
+    {
+        return true;
+    }
+    let Some(folder) = identity(folder) else {
         return false;
     };
     let mut parents = path.ancestors().skip(1);
@@ -208,8 +217,8 @@ fn read_during(
     }
     let mut file = OpenOptions::new()
         .read(true)
-        // Opening a pipe must not wait, and a link put here since must not be followed.
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        // Opening a pipe must not wait.
+        .custom_flags(libc::O_NONBLOCK)
         .open(&found)
         .map_err(refused)?;
     let before = file.metadata().map_err(refused)?;

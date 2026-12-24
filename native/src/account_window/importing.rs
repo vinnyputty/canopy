@@ -24,6 +24,7 @@ const FOUND: &str = "Your workspace from Canopy Electron is on this computer.";
 const READING: &str = "Reading the file…";
 const CHOOSING: &str = "Choose a file in the window that just opened.";
 const NOTHING: &str = "Nothing was imported.";
+const NO_ACCOUNTS: &str = "Canopy can't read your accounts, so it can't tell what belongs to them. Go back to Accounts and choose Retry, then import again. Nothing was imported.";
 const NO_CHOOSER: &str = if cfg!(target_os = "linux") {
     "Canopy couldn't open the window for choosing a file. It comes from your desktop's portal service (xdg-desktop-portal). Install that service or start it, then try again. Nothing was imported."
 } else {
@@ -107,7 +108,7 @@ impl Accounts {
     }
 
     /// Shows the settings that an import or its end left in the profile.
-    fn restyle(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restyle(&mut self, cx: &mut Context<Self>) {
         if self.store.take_restyled() {
             settings::reload(&self.profile, cx);
         }
@@ -116,7 +117,13 @@ impl Accounts {
     pub(super) fn look_for_import(&mut self) {
         let usual = self.profile.electron().map(electron::usual);
         self.importing.found = usual.is_some_and(|path| there(&path));
-        self.importing.last = self.store.last_import(&self.book.entries);
+        // A list that can't be read looks like one without accounts.
+        self.importing.last = if self.writable {
+            self.store.forget_others(&self.book.entries);
+            self.store.last_import(&self.book.entries)
+        } else {
+            Ok(None)
+        };
     }
 
     /// Keeps what is on screen true when Settings changes beside it.
@@ -126,7 +133,10 @@ impl Accounts {
         }
         let accounts = &self.book.entries;
         match &mut self.importing.step {
-            Step::Preview(file, plan) => *plan = self.store.plan(accounts, file),
+            Step::Preview(file, plan) => {
+                let chosen = cx.global::<settings::Settings>().unsaved();
+                *plan = self.store.plan(accounts, file, chosen);
+            }
             Step::Undo(last) => {
                 if let Ok(Some(now)) = self.store.last_import(accounts) {
                     *last = now;
@@ -235,9 +245,13 @@ impl Accounts {
 
     fn read_import(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
         self.importing.source = path.clone();
+        if !self.writable {
+            self.importing.show(Step::Failed(NO_ACCOUNTS.into()));
+            return;
+        }
         self.importing.show(Step::Reading);
         self.focus.focus(w, cx);
-        let folder = self.profile.electron().map(Path::to_owned);
+        let folder = self.profile.electron_private().map(Path::to_owned);
         let ask = self.services.workspace;
         self.run(
             w,
@@ -246,10 +260,11 @@ impl Accounts {
                 let contents = electron::read(&path, folder.as_deref());
                 Ok(contents.and_then(|contents| electron::parse(&contents, ask)))
             },
-            |s, result, _, _| {
+            |s, result, _, cx| {
                 let step = match result.unwrap_or(Err(Problem::NoReader)) {
                     Ok(file) => {
-                        let plan = s.store.plan(&s.book.entries, &file);
+                        let chosen = cx.global::<settings::Settings>().unsaved();
+                        let plan = s.store.plan(&s.book.entries, &file, chosen);
                         Step::Preview(Box::new(file), plan)
                     }
                     Err(problem) => Step::Failed(problem.explain(&s.importing.source)),

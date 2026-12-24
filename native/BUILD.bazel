@@ -50,7 +50,7 @@ js_library(
 
 js_library(
     name = "electron_fixtures",
-    srcs = ["fixtures/electron-github.json", "fixtures/electron-jira.json"],
+    srcs = ["fixtures/electron-github.json", "fixtures/electron-hostile.json", "fixtures/electron-jira.json"],
     visibility = ["//:__pkg__"],
 )
 

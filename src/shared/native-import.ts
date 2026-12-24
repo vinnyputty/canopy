@@ -94,6 +94,21 @@ const VIEW_SORT: Record<
 /** Stops compiling when Electron saves something this file doesn't handle. */
 function handled(_: Record<string, never>) {}
 
+/** The furthest place that is worth keeping. A larger number may not fit in the native one. */
+const LAST_ROW = 1e6;
+/** Electron reads `selectedKey` and `focusKey` as they are, even if they aren't text. */
+const key = (value: unknown) =>
+  typeof value === 'string' && value.trim() ? value : undefined;
+/** The same with whole characters. Rust can't read half of one, and Electron saves them. */
+const legible = <T>(value: T): T =>
+  JSON.parse(
+    JSON.stringify(value, (_, part) =>
+      typeof part === 'string'
+        ? part.replace(/\p{Surrogate}/gu, '\ufffd')
+        : (part as unknown),
+    ),
+  );
+
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -160,15 +175,16 @@ function tab(
     ...rest
   } = value;
   handled(rest);
+  const selected = key(selectedKey);
+  const focus = key(focusKey);
+  const rows = Math.min(LAST_ROW, Math.max(0, scrollTop / rowHeight));
   return {
     connection: connectionId,
     root: rootKey,
     arrangement: arrangement(view),
-    ...(backup
-      ? {}
-      : { place: { expanded, rows: Math.max(0, scrollTop / rowHeight) } }),
-    ...(selectedKey ? { selected: selectedKey } : {}),
-    ...(focusKey && focusKey !== rootKey ? { focus: focusKey } : {}),
+    ...(backup ? {} : { place: { expanded, rows } }),
+    ...(selected ? { selected } : {}),
+    ...(focus && focus !== rootKey ? { focus } : {}),
     links: Boolean(linkedExpanded?.length),
   };
 }
@@ -271,7 +287,7 @@ function describe(
   });
   const active = tabs.findIndex(({ id }) => id === activeTabId);
   const { theme: _theme, ...look } = { theme, ...reading! };
-  return {
+  return legible({
     backup,
     connections: connections.map(({ id, name, url }) => ({ id, name, url })),
     tabs: tabs.map((item) => tab(item, item.view!, row, backup)),
@@ -320,7 +336,7 @@ function describe(
       ({ summary }) => Boolean(summary),
     ),
     unreadable,
-  };
+  });
 }
 
 /** Counts the views that Electron leaves out because it can't read them. */

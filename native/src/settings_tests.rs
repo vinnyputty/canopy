@@ -260,6 +260,33 @@ fn settings_that_something_else_wrote_are_shown_and_kept(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_choice_that_was_not_saved_outlives_what_something_else_wrote(cx: &mut TestAppContext) {
+    let mut app = Window_::with_tree(cx);
+    let (path, profile) = (app.profile.settings(), app.profile.clone());
+    choose(&mut app, |c| c.palette = Palette::Ocean);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    choose(&mut app, |c| c.theme = Theme::Dark);
+    choose(&mut app, |c| c.text = TextSize::Large);
+    choose(&mut app, |c| c.text = TextSize::Medium);
+    app.v.update(|_, cx| reload(&profile, cx));
+    assert!(dark(&mut app), "it still can't be saved");
+    assert_eq!(chosen(&mut app).palette, Palette::Default);
+    fs::remove_dir(&path).unwrap();
+    let theirs = br#"{"theme":"light","palette":"forest","reading":{"textSize":"small","spacing":"compact"}}"#;
+    profile.replace(&path, theirs).unwrap();
+    app.v.update(|_, cx| reload(&profile, cx));
+    let expected = json!({"theme": "dark", "palette": "forest", "reading": {"textSize": "medium", "spacing": "compact"}});
+    assert_eq!(on_disk(&app), expected);
+    let now = chosen(&mut app);
+    assert_eq!((now.theme, now.text, now.spacing), (Theme::Dark, TextSize::Medium, Spacing::Compact));
+    // Once it is saved, what others write counts again.
+    profile.replace(&path, theirs).unwrap();
+    app.v.update(|_, cx| reload(&profile, cx));
+    assert_eq!(chosen(&mut app).theme, Theme::Light);
+}
+
+#[gpui_kit::test]
 fn every_control_has_a_name_a_role_and_a_state(cx: &mut TestAppContext) {
     let mut app = Window_::with_tree(cx);
     let screen = app.press(OPEN);
