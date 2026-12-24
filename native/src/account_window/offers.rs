@@ -19,7 +19,7 @@ impl Accounts {
             }
             None => self.list_plan(command, cx)?,
         };
-        let waits = self.pending && command != Command::Cancel;
+        let waits = self.pending && !matches!(command, Command::Cancel | Command::LeaveTree);
         Some(plan.unless(waits, BUSY))
     }
 
@@ -138,15 +138,21 @@ impl Accounts {
                 trees: vec![],
                 open: Rc::new(|_, _, _, _| {}),
                 held: None,
+                close_menus: Rc::new(|_, _| {}),
             },
         };
+        let view = cx.weak_entity();
+        contents.close_menus = Rc::new(move |w, cx| {
+            let _ = view.update(cx, |s, cx| s.close_menus(w, cx));
+        });
         let entries = &mut contents.entries;
         for &command in Command::ALL {
             let Some(plan) = self.plan(command, cx) else {
                 continue;
             };
             let run = Self::later(cx, move |s, cx| s.plan(command, cx)?.act);
-            entries.push(Entry::command(command, &plan, run));
+            let shown = command == Command::Roots && self.roots_open;
+            entries.push(Entry::command(command, &plan, run).shown(shown));
         }
         self.offer_saved(entries, cx);
         if self.tree.is_none() {
@@ -159,6 +165,14 @@ impl Accounts {
             Rc::new(|w, cx| w.dispatch_action(Box::new(leaving::Quit), cx)),
         ));
         Some(contents)
+    }
+
+    /// Closes the menus over a tree. The tree gets the focus, which was in one of them.
+    fn close_menus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tree) = &self.tree else { return };
+        let roots = std::mem::take(&mut self.roots_open);
+        tree.update(cx, |tree, cx| tree.close_menu(roots, w, cx));
+        cx.notify();
     }
 
     /// Does what `find` comes up with when it's chosen. By then the lists may have changed.
@@ -238,26 +252,28 @@ impl Accounts {
         match self.screen {
             Screen::List => {
                 for (i, account) in self.book.entries.iter().enumerate() {
-                    let name = account_label(account);
-                    let sought = name.clone();
+                    // Two accounts can look alike.
+                    let sought = account.name();
                     let select = Self::later(cx, move |s, _| {
                         let accounts = &mut s.book.entries.iter();
-                        let ix = accounts.position(|account| account_label(account) == sought)?;
+                        let ix = accounts.position(|account| account.name() == sought)?;
                         Some(Action::Select(ix))
                     });
                     let on = self.selected == Some(i);
-                    entries.push(Entry::new(Group::Accounts, name, select).on(on));
+                    let entry = Entry::new(Group::Accounts, account_label(account), select);
+                    entries.push(entry.id(account.name()).on(on));
                 }
             }
             Screen::Tasks => {
                 for task in &self.tasks {
-                    let sought = task.label.clone();
+                    let sought = task.id();
+                    let id = sought.clone();
                     let open = Self::later(cx, move |s, _| {
-                        let ix = s.tasks.iter().position(|task| task.label == sought)?;
+                        let ix = s.tasks.iter().position(|task| task.id() == sought)?;
                         Some(Action::Task(ix))
                     });
                     let entry = Entry::new(Group::Tasks, task.label.trim(), open);
-                    entries.push(entry.key(&task.key).quiet());
+                    entries.push(entry.id(id).key(&task.key).quiet());
                 }
             }
             _ => {}

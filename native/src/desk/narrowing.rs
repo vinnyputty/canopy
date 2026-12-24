@@ -262,9 +262,9 @@ impl Desk {
         let sought = self.find_filter.read(cx).value().trim().to_lowercase();
         let unavailable = self.page.me_unavailable();
         let mut items = vec![];
-        for facet in Facet::ALL {
+        for (facet, offers) in self.page.offers() {
             let mut heading = Some(text(facet.name(), l.soft, 12.).pt(u(4.)));
-            for (ix, offer) in self.page.offers(facet).into_iter().enumerate() {
+            for (ix, offer) in offers.into_iter().enumerate() {
                 if !offer.name.to_lowercase().contains(&sought) {
                     continue;
                 }

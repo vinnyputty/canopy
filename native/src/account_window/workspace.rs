@@ -459,6 +459,13 @@ pub(super) struct Task {
     pub(super) label: String,
 }
 
+impl Task {
+    /// Finds it among the tasks again after they were read once more.
+    pub(super) fn id(&self) -> String {
+        format!("{} {} {}", self.account, self.root, self.key)
+    }
+}
+
 /// A tree and where it came from.
 pub(super) struct Opened {
     pub(super) page: Page,
@@ -1007,7 +1014,7 @@ impl Accounts {
         self.run(w, cx, move || Ok(tasks(roots, &source, now)), |s, result, _, _| {
             if let Ok(found) = result {
                 s.task_selected = s.tasks.get(s.task_selected)
-                    .and_then(|old| found.tasks.iter().position(|t| t.account == old.account && t.root == old.root && t.key == old.key))
+                    .and_then(|old| found.tasks.iter().position(|t| t.id() == old.id()))
                     .unwrap_or(0);
                 s.tasks = found.tasks;
                 s.task_scroll.scroll_to_item(s.task_selected);

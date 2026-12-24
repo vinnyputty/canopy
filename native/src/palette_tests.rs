@@ -226,7 +226,25 @@ fn nothing_is_read_until_something_is_chosen(cx: &mut TestAppContext) {
     assert_eq!(OPENED.take(), [""; 0]);
     app.choose("later");
     assert!(OPENED.take().contains(&"TEAM-30".to_owned()));
-    assert_eq!(app.place().unwrap().0, "TEAM-30");
+    let shown = |app: &mut App| app.desk(|desk, _, _| {
+        let (mut tabs, active) = desk.capture();
+        let tab = tabs.swap_remove(active);
+        (tab.root, tab.query, tab.arrangement)
+    });
+    assert_eq!(shown(&mut app), ("TEAM-30".into(), "harbor".into(), Default::default()));
+    // So does a view that also filters and sorts.
+    for name in ["Status: Active", "Sort by Title", "Hide done", "Save view"] {
+        app.choose(name);
+    }
+    app.v.simulate_input("mine");
+    app.choose("Save");
+    let saved = shown(&mut app);
+    assert!(saved.2 != Default::default());
+    app.choose("Close tab");
+    OPENED.take();
+    app.choose("mine");
+    assert!(OPENED.take().contains(&"TEAM-30".to_owned()));
+    assert_eq!(shown(&mut app), saved);
 }
 
 fn beside(titles: &'static [(&'static str, &'static str)]) {
@@ -507,6 +525,11 @@ fn a_change_under_way_blocks_the_window_actions(cx: &mut TestAppContext) {
         };
         assert!(first.ends_with("Wait until this has finished, or cancel it."), "{first}");
     }
+    // Leaving is how to cancel it.
+    app.choose("Accounts");
+    assert!(app.place().is_none());
+    app.update(|s, _, _| s.wait_for_test(false));
+    assert!(app.find("Resume workspace")[0].starts_with("Resume workspace"));
 }
 
 #[gpui_kit::test]
@@ -590,11 +613,12 @@ fn the_button_of_a_narrow_window_has_a_picture() {
     assert!(Assets.load(ICON).unwrap().is_some());
 }
 
-#[gpui_kit::test]
-fn the_sample_has_a_list_too(cx: &mut TestAppContext) {
+/// The app as it starts without the pilot.
+fn sample(cx: &mut TestAppContext) -> VisualTestContext {
     cx.update(gpui_kit::init);
     cx.update(|cx| {
         super::offer(cx);
+        settings::offer(cx);
         settings::start(Default::default(), WindowAppearance::Light, cx);
     });
     let window = cx.open_window(size(px(1000.), px(650.)), |w, cx| {
@@ -602,7 +626,14 @@ fn the_sample_has_a_list_too(cx: &mut TestAppContext) {
         Root::new(desk, w, cx)
     });
     let mut v = VisualTestContext::from_window(window.into(), cx);
+    v.simulate_accessibility_activation();
     v.update(|w, _| w.activate_window());
+    v
+}
+
+#[gpui_kit::test]
+fn the_sample_has_a_list_too(cx: &mut TestAppContext) {
+    let mut v = sample(cx);
     let mut choose = |text: &str, name: &str| {
         v.simulate_keystrokes("secondary-k");
         v.simulate_input(text);
@@ -667,6 +698,12 @@ fn a_command_of_the_tree_leaves_help_and_next_tasks(cx: &mut TestAppContext) {
     app.choose("Help");
     app.choose("Next tasks");
     assert!(!panel(&mut app).0);
+    // Help lies over Next tasks here, and both go.
+    app.choose("Help");
+    assert!(panel(&mut app).0);
+    app.choose("Show in Outline");
+    assert_eq!(panel(&mut app), (false, false));
+    assert_eq!(app.place().unwrap().1, key);
 }
 
 #[gpui_kit::test]
@@ -695,6 +732,65 @@ fn something_that_is_gone_by_then_does_nothing(cx: &mut TestAppContext) {
     assert!(app.find("Unpin TEAM-10").is_empty());
     assert!(!app.find("Unpin TEAM-20").is_empty());
     assert_eq!(app.place(), place);
+}
+
+fn pinned(app: &mut App) -> Vec<String> {
+    let all = app.find("unpin team");
+    app.press("escape");
+    let pins = all.iter().filter(|entry| entry.contains("Pinned roots"));
+    pins.map(|entry| entry[..13].to_owned()).collect()
+}
+
+#[gpui_kit::test]
+fn what_takes_the_place_of_the_chosen_one_is_not_chosen(cx: &mut TestAppContext) {
+    let picked = |app: &mut App| {
+        let screen = app.screen();
+        let row = screen.nodes().find(|node| node["role"] == "ListBoxOption" && node["selected"] == true);
+        (row.map(|row| row["label"].as_str().unwrap().to_owned()), screen.focused().to_owned())
+    };
+    let field = "Find a command, issue or root";
+    // With the focus in the text, and in the list.
+    for keys in ["", "down up", "down down", "end"] {
+        let mut app = App::with_tree(cx);
+        app.press("p secondary-2 p secondary-1");
+        app.find("unpin team");
+        if !keys.is_empty() {
+            app.press(keys);
+        }
+        let (row, focused) = picked(&mut app);
+        let (gone, stays) = match row.unwrap() {
+            row if row.starts_with("Unpin TEAM-10") => (0, "Unpin TEAM-20"),
+            _ => (1, "Unpin TEAM-10"),
+        };
+        app.act_unpin(gone);
+        // Nothing has been drawn since, so the person can't have seen it.
+        app.press("enter");
+        let none = if focused == field { field } else { "Results" };
+        assert_eq!(picked(&mut app), (None, none.to_owned()), "{keys}");
+        assert_eq!(app.press("enter").focused(), none, "{keys}");
+        // The next key picks the first one again.
+        assert!(app.press("down").focused().starts_with("Unpin TEAM"), "{keys}");
+        assert_eq!(picked(&mut app).0, Some(app.results()[0].clone()), "{keys}");
+        app.press("escape");
+        assert_eq!(pinned(&mut app), [stays], "{keys}");
+    }
+    let mut app = App::with_tree(cx);
+    app.press("secondary-2 p secondary-1");
+    for (key, focused) in [("up", field), ("pagedown", ""), ("pageup", ""), ("t", field)] {
+        app.press("p");
+        app.find("unpin team");
+        assert!(app.press("down up").focused().starts_with("Unpin TEAM-10"));
+        app.act_unpin(1);
+        assert_eq!(app.screen().focused(), "Results");
+        let screen = app.press(key);
+        if focused.is_empty() {
+            assert_eq!(screen.focused(), app.results()[0], "{key}");
+        } else {
+            assert_eq!(screen.focused(), focused, "{key}");
+        }
+        app.press("escape");
+        assert_eq!(pinned(&mut app), ["Unpin TEAM-20"], "{key}");
+    }
 }
 
 #[gpui_kit::test]
@@ -831,7 +927,7 @@ fn the_list_follows_what_changes_under_it(cx: &mut TestAppContext) {
         s.wait_for_test(true);
         cx.notify();
     });
-    app.shown();
+    assert!(app.screen().with_role("Alert").is_empty());
     assert_eq!(app.status(), "2 results");
     app.update(|s, _, _| s.wait_for_test(false));
     // Without any result the text has the focus.
@@ -873,4 +969,179 @@ fn a_filter_that_cannot_be_checked_can_only_be_taken_off(cx: &mut TestAppContext
     assert!(app.find("Assigned to me")[0].starts_with("Assigned to me, on"));
     app.press("enter");
     assert_eq!(on(&mut app), 0);
+}
+
+/// The menus over a tree that are open.
+fn menus(app: &mut App) -> Vec<&'static str> {
+    let screen = app.screen();
+    let mut open = vec![];
+    for (name, role, label) in [
+        ("Roots", "Group", "Roots"),
+        ("Filters", "TextInput", "Find a filter"),
+        ("Sort", "Group", "Sort issues under each parent"),
+    ] {
+        open.extend(screen.named(role, label).map(|_| name));
+    }
+    open
+}
+
+#[gpui_kit::test]
+fn a_command_closes_the_menu_it_was_called_over(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    for (key, menu) in [("b", "Roots"), ("f", "Filters"), ("t", "Sort")] {
+        for (command, focused) in [
+            ("Graph", "TEAM-10"),
+            ("Outline", "TEAM-10"),
+            ("Hide done", "TEAM-10"),
+            ("Theme: Dark", "TEAM-10"),
+            ("Pin", "TEAM-10"),
+            ("Unpin", "TEAM-10"),
+            ("TEAM-11", "TEAM-11"),
+            ("Find issues or people", "Find issues or people"),
+        ] {
+            app.press(key);
+            assert_eq!(menus(&mut app), [menu], "{command}");
+            app.choose(command);
+            assert_eq!(menus(&mut app), [""; 0], "{menu}, {command}");
+            let now = app.screen().focused().to_owned();
+            assert!(now.starts_with(focused), "{menu}, {command}: {now}");
+            app.press("escape home");
+        }
+        // The list opens the menus too, the one that is open already included.
+        for command in ["Roots", "Filters", "Sort"] {
+            app.press(key);
+            app.choose(command);
+            assert_eq!(menus(&mut app), [command], "{menu}");
+            assert!(!app.screen().focused().starts_with("TEAM-1"), "{menu}, {command}");
+            assert!(app.press("escape").focused().starts_with("TEAM-10"), "{menu}, {command}");
+            assert_eq!(menus(&mut app), [""; 0], "{menu}, {command}");
+        }
+        // Something that can't run closes nothing.
+        app.press(key);
+        app.choose("Forward");
+        assert!(app.status().starts_with("Forward isn’t available now."));
+        app.press("escape");
+        assert_eq!(menus(&mut app), [menu]);
+        app.press("escape");
+    }
+}
+
+fn screen(v: &mut VisualTestContext) -> String {
+    v.run_until_parked();
+    v.update(|w, cx| {
+        w.refresh();
+        w.draw(cx).clear(cx);
+        w.debug_a11y_tree_json().unwrap()
+    })
+}
+
+#[gpui_kit::test]
+fn a_command_of_the_sample_closes_a_menu(cx: &mut TestAppContext) {
+    let mut v = sample(cx);
+    screen(&mut v);
+    v.simulate_keystrokes("f");
+    screen(&mut v);
+    assert!(screen(&mut v).contains("Find a filter"));
+    v.simulate_keystrokes("secondary-k");
+    v.simulate_input("hide closed");
+    screen(&mut v);
+    v.simulate_keystrokes("enter");
+    assert!(!screen(&mut v).contains("Find a filter"));
+}
+
+#[gpui_kit::test]
+fn closing_the_window_of_the_sample_asks_in_place_of_the_list(cx: &mut TestAppContext) {
+    let mut v = sample(cx);
+    v.simulate_keystrokes("secondary-shift-g enter");
+    screen(&mut v);
+    v.simulate_keystrokes("e enter");
+    screen(&mut v);
+    v.simulate_keystrokes("e");
+    screen(&mut v);
+    v.simulate_input("Half typed");
+    for keys in ["secondary-k", "secondary-,"] {
+        v.simulate_keystrokes(keys);
+        let over = screen(&mut v);
+        assert!(over.contains("Results") || over.contains("Theme"), "{keys}");
+        assert!(!v.simulate_close());
+        let asked = screen(&mut v);
+        assert!(!v.update(|_, cx| is_open(cx)));
+        assert!(!v.update(|w, cx| w.has_active_sheet(cx) || w.has_active_dialog(cx)), "{keys}");
+        assert!(asked.contains("Discard changes and close?"), "{keys}");
+        v.simulate_keystrokes("escape");
+        assert!(screen(&mut v).contains("Half typed"), "{keys}");
+    }
+}
+
+/// Where result `ix` is in the window, if the results have no headings.
+fn row_at(app: &mut App, ix: usize) -> gpui_kit::Point<gpui_kit::Pixels> {
+    app.v.update(|_, cx| {
+        let list = current(cx).unwrap();
+        let list = list.read(cx);
+        list.scroll.bounds_for_item(ix).unwrap().center()
+    })
+}
+
+#[gpui_kit::test]
+fn a_click_only_chooses_what_it_was_aimed_at(cx: &mut TestAppContext) {
+    let mut app = App::with_tree(cx);
+    app.press("p secondary-2 p");
+    let first = app.find("unpin team").remove(0);
+    assert!(first.starts_with("Unpin TEAM-20") && !first.contains("Pinned roots"), "{first}");
+    // It's already gone, but the window hasn't shown that yet.
+    let view = app.view.clone();
+    app.v.update(|w, cx| {
+        view.update(cx, |s, cx| s.unpin_for_test(1, w, cx));
+        let list = current(cx).unwrap();
+        list.update(cx, |list, cx| {
+            list.stale = true;
+            list.choose(w, cx)
+        });
+    });
+    assert_eq!(pinned(&mut app), ["Unpin TEAM-10"]);
+
+    // It goes between pressing the button and letting go.
+    app.press("p");
+    app.find("unpin team");
+    let (at, left) = (row_at(&mut app, 1), gpui_kit::MouseButton::Left);
+    app.v.simulate_mouse_down(at, left, Default::default());
+    app.act_unpin(0);
+    app.shown();
+    assert_eq!(app.results().len(), 2);
+    app.v.simulate_mouse_up(at, left, Default::default());
+    app.press("escape");
+    assert_eq!(pinned(&mut app), ["Unpin TEAM-20"]);
+    // An ordinary click works.
+    app.find("unpin team");
+    let at = row_at(&mut app, 1);
+    app.v.simulate_click(at, Default::default());
+    app.shown();
+    assert!(!app.v.update(|_, cx| is_open(cx)));
+    assert_eq!(pinned(&mut app), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn two_people_with_one_name_are_told_apart(cx: &mut TestAppContext) {
+    let mut app = App::answered(cx, Box::new(|_, _, rows| {
+        for (row, id) in rows.iter_mut().zip(["id-1", "id-2", "id-2"]) {
+            row["whoId"] = json!(id);
+        }
+        Ok(())
+    }));
+    app.press("r");
+    let both = app.find("assignee: sam");
+    assert!(both.len() == 2 && both[0] == both[1], "{both:?}");
+    let marks = app.v.update(|_, cx| {
+        let list = current(cx).unwrap();
+        let list = list.read(cx);
+        let entries = (0..list.contents.entries.len()).map(super::Found::Entry);
+        entries.map(|found| list.mark(found)).collect::<Vec<_>>()
+    });
+    let single: std::collections::BTreeSet<_> = marks.iter().collect();
+    assert_eq!(single.len(), marks.len(), "{marks:?}");
+    app.press("down");
+    app.desk(|_, _, cx| cx.notify());
+    app.press("enter");
+    let kept = app.desk(|desk, _, _| serde_json::to_string(&desk.capture().0[0].arrangement).unwrap());
+    assert!(kept.contains("id-2") && !kept.contains("id-1"), "{kept}");
 }

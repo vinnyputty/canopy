@@ -22,6 +22,7 @@ fn contents(entries: Vec<Entry>, trees: Vec<Page>) -> Contents {
         trees,
         open: Rc::new(|_, _, _, _| {}),
         held: None,
+        close_menus: Rc::new(|_, _| {}),
     }
 }
 

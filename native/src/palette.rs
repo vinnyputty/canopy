@@ -28,6 +28,8 @@ pub(crate) type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Something to choose.
 #[derive(Clone)]
 pub(crate) struct Entry {
+    /// Tells it from others in its group that have the same name.
+    pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) about: String,
     /// The issue key it leads to, if it's a tab or a root.
@@ -38,12 +40,15 @@ pub(crate) struct Entry {
     pub(crate) on: Option<bool>,
     /// Only shown once something is typed, because there can be many.
     pub(crate) quiet: bool,
+    /// A menu that is open already. Choosing it only goes back there.
+    pub(crate) shown: bool,
     pub(crate) run: Run,
 }
 
 impl Entry {
     pub(crate) fn new(group: Group, name: impl Into<String>, run: Run) -> Self {
         Self {
+            id: String::new(),
             name: name.into(),
             about: String::new(),
             key: String::new(),
@@ -52,6 +57,7 @@ impl Entry {
             blocked: None,
             on: None,
             quiet: false,
+            shown: false,
             run,
         }
     }
@@ -59,6 +65,7 @@ impl Entry {
     pub(crate) fn command<A>(command: Command, plan: &Plan<A>, run: Run) -> Self {
         let definition = command.definition();
         Self {
+            id: format!("{command:?}"),
             about: plan.about.clone(),
             shortcut: command.shortcut(),
             blocked: plan.blocked,
@@ -69,6 +76,10 @@ impl Entry {
                 run,
             )
         }
+    }
+    pub(crate) fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
     }
     #[cfg(feature = "pilot")]
     pub(crate) fn about(mut self, about: impl Into<String>) -> Self {
@@ -87,6 +98,10 @@ impl Entry {
         self.quiet = true;
         self
     }
+    pub(crate) fn shown(mut self, shown: bool) -> Self {
+        self.shown = shown;
+        self
+    }
     pub(crate) fn blocked(mut self, reason: Option<&'static str>) -> Self {
         self.blocked = self.blocked.or(reason);
         self
@@ -103,6 +118,8 @@ pub(crate) struct Contents {
     pub(crate) open: Rc<dyn Fn(Id, Id, &mut Window, &mut App)>,
     /// Why no issue can be opened now.
     pub(crate) held: Option<&'static str>,
+    /// Closes an open menu before anything chosen here runs.
+    pub(crate) close_menus: Run,
 }
 
 /// Says what there is to choose, or nothing while the window needs an answer first.
@@ -187,7 +204,7 @@ fn toggle(w: &mut Window, cx: &mut App) {
             .w(u(560.).to_pixels(w.rem_size()))
             .margin_top(if room < px(500.) { px(16.) } else { room / 10. })
             .on_ok(move |_, w, cx| {
-                chosen.update(cx, |palette, cx| palette.choose(palette.chosen, w, cx));
+                chosen.update(cx, |palette, cx| palette.choose(w, cx));
                 false
             })
             // The dialog would leave the window without focus for a moment.
@@ -239,7 +256,8 @@ struct Palette {
     query: String,
     found: Vec<Found>,
     total: usize,
-    chosen: usize,
+    /// What Enter would choose. Nothing, if it went away while the list was open.
+    chosen: Option<usize>,
     /// Enter was pressed on something that can't run.
     refused: bool,
     input: Entity<InputState>,
@@ -295,7 +313,7 @@ impl Palette {
             query: String::new(),
             found: vec![],
             total: 0,
-            chosen: 0,
+            chosen: None,
             refused: false,
             input,
             list: cx.focus_handle().tab_stop(true),
@@ -316,41 +334,47 @@ impl Palette {
     fn search(&mut self, query: String) {
         self.query = query;
         self.find();
-        self.chosen = 0;
+        self.chosen = (!self.found.is_empty()).then_some(0);
         self.refused = false;
         self.scroll.set_offset(Point::default());
     }
 
-    /// Lists what there is to choose now. The chosen row stays chosen if it's still there.
+    /// Lists what there is to choose now. The chosen row stays chosen if it's still there. If it
+    /// isn't, nothing is, because nobody has seen yet what took its place.
     fn renew(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.stale = false;
         let Some(contents) = contents(w, cx) else {
             return;
         };
-        let chosen = self.found.get(self.chosen).map(|found| self.mark(*found));
+        let chosen = self.chosen_mark();
         self.contents = contents;
         self.index = OnceCell::new();
         self.find();
-        let still = self.found.iter().position(|found| Some(self.mark(*found)) == chosen);
-        self.refused &= still.is_some();
-        self.chosen = still.unwrap_or(self.chosen.min(self.found.len().saturating_sub(1)));
+        self.chosen = chosen
+            .and_then(|chosen| self.found.iter().position(|found| self.mark(*found) == chosen));
+        self.refused &= self.chosen.is_some();
         if self.found.is_empty() && self.list.is_focused(w) {
             self.write(w, cx);
         }
     }
 
-    /// What tells a result from the others, whatever else changes about it.
-    fn mark(&self, found: Found) -> (Option<Group>, String) {
+    /// What tells a result from the others, whatever else changes about it. Another name means that
+    /// it does something else now.
+    fn mark(&self, found: Found) -> String {
         match found {
             Found::Entry(ix) => {
-                let entry = &self.contents.entries[ix];
-                (Some(entry.group), entry.name.clone())
+                let Entry { group, id, name, .. } = &self.contents.entries[ix];
+                format!("{group:?} {id:?} {name}")
             }
             Found::Issue { tree, id } => {
                 let page = &self.contents.trees[tree];
-                (None, format!("{} {}", page.heading(page.root).0, page.heading(id).0))
+                format!("{} {}", page.heading(page.root).0, page.heading(id).0)
             }
         }
+    }
+
+    fn chosen_mark(&self) -> Option<String> {
+        Some(self.mark(*self.found.get(self.chosen?)?))
     }
 
     fn line(&self, found: Found) -> Line {
@@ -394,7 +418,7 @@ impl Palette {
     /// How many there are, or why the chosen one can't run.
     fn summary(&self) -> String {
         if self.refused
-            && let Some(line) = self.found.get(self.chosen).map(|found| self.line(*found))
+            && let Some(line) = self.chosen.map(|ix| self.line(self.found[ix]))
             && let Some(reason) = line.blocked
         {
             return format!("{} isn’t available now. {reason}", line.name);
@@ -413,32 +437,40 @@ impl Palette {
         }
     }
 
-    fn choose(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(found) = self.found.get(ix).copied() else {
+    /// Runs the chosen result.
+    fn choose(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.stale {
+            self.renew(w, cx);
+        }
+        let Some(found) = self.chosen.map(|ix| self.found[ix]) else {
             return;
         };
-        self.chosen = ix;
         if self.line(found).blocked.is_some() {
             self.refused = true;
             cx.notify();
             return;
         }
         let run: Run = match found {
+            Found::Entry(ix) if self.contents.entries[ix].shown => {
+                return w.defer(cx, close);
+            }
             Found::Entry(ix) => self.contents.entries[ix].run.clone(),
             Found::Issue { tree, id } => {
                 let (open, root) = (self.contents.open.clone(), self.contents.trees[tree].root);
                 Rc::new(move |w, cx| open(root, id, w, cx))
             }
         };
+        let close_menus = self.contents.close_menus.clone();
         // It runs as if the list had never been there, with the focus back where it was.
         w.defer(cx, move |w, cx| {
             close(w, cx);
+            close_menus(w, cx);
             run(w, cx);
         });
     }
 
     fn select(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
-        self.chosen = ix;
+        self.chosen = Some(ix);
         self.refused = false;
         self.scroll.scroll_to_item(self.row_of(ix));
         self.list.focus(w, cx);
@@ -458,17 +490,18 @@ impl Palette {
         }
         let in_list = self.list.is_focused(w);
         let last = self.found.len().saturating_sub(1);
-        let page = 8;
+        let (at, page) = (self.chosen.unwrap_or(0), 8);
         match key.key.as_str() {
-            "up" if in_list && self.chosen == 0 => self.write(w, cx),
+            "up" if in_list && self.chosen.is_none_or(|ix| ix == 0) => self.write(w, cx),
             _ if self.found.is_empty() => {
                 return;
             }
-            "up" if in_list => self.select(self.chosen - 1, w, cx),
+            "up" if in_list => self.select(at - 1, w, cx),
             "up" => return,
-            "down" => self.select((self.chosen + 1).min(last), w, cx),
-            "pageup" => self.select(self.chosen.saturating_sub(page), w, cx),
-            "pagedown" => self.select((self.chosen + page).min(last), w, cx),
+            "down" | "pagedown" if self.chosen.is_none() => self.select(0, w, cx),
+            "down" => self.select((at + 1).min(last), w, cx),
+            "pageup" => self.select(at.saturating_sub(page), w, cx),
+            "pagedown" => self.select((at + page).min(last), w, cx),
             "home" if in_list => self.select(0, w, cx),
             "end" if in_list => self.select(last, w, cx),
             "backspace" if in_list => {
@@ -511,12 +544,12 @@ impl Palette {
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let l = look(cx);
         let line = self.line(self.found[ix]);
-        let active = ix == self.chosen;
+        let active = self.chosen == Some(ix);
         let spoken = line.spoken();
         let color = if line.blocked.is_some() { l.soft } else { l.ink };
         let about = line.blocked.map_or(line.about, str::to_owned);
         div()
-            .id(("command", ix))
+            .id(self.mark(self.found[ix]))
             .role(Role::ListBoxOption)
             .aria_label(spoken)
             .aria_selected(active)
@@ -535,7 +568,10 @@ impl Palette {
             .bg(rgb(if active { l.selected } else { l.bg }))
             .hover(|d| d.bg(rgb(l.hover)))
             .cursor_pointer()
-            .on_click(cx.listener(move |s, _, w, cx| s.choose(ix, w, cx)))
+            .on_click(cx.listener(move |s, _, w, cx| {
+                s.chosen = Some(ix);
+                s.choose(w, cx)
+            }))
             .child(
                 div()
                     .min_w_0()

@@ -329,6 +329,8 @@ impl Desk {
         if !is_changed(&input.read(cx).value(), original) {
             return true;
         }
+        settings::close(w, cx);
+        crate::palette::close(w, cx);
         *discard = true;
         *close_after_discard = true;
         self.focus.focus(w, cx);

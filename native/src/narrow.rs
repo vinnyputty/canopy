@@ -363,13 +363,14 @@ impl Page {
         });
     }
 
-    /// The values of one facet, then the chosen ones that the tree no longer has.
-    pub fn offers(&self, facet: Facet) -> Vec<Offer> {
-        let issues: Vec<_> = self
-            .members()
-            .into_iter()
-            .map(|(id, _)| &self.data.issues[&id])
-            .collect();
+    /// The values of each facet, then the chosen ones that the tree no longer has.
+    pub fn offers(&self) -> [(Facet, Vec<Offer>); 4] {
+        let members = self.members();
+        let issues: Vec<_> = members.iter().map(|(id, _)| &self.data.issues[id]).collect();
+        Facet::ALL.map(|facet| (facet, self.offers_of(facet, &issues)))
+    }
+
+    fn offers_of(&self, facet: Facet, issues: &[&Issue]) -> Vec<Offer> {
         let mut found: BTreeMap<String, (Option<u32>, Offer)> = BTreeMap::new();
         let mut add = |key: String, rank: Option<u32>, choice: Choice, name: &str| {
             found.entry(key).or_insert_with(|| {

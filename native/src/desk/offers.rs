@@ -204,7 +204,9 @@ impl Desk {
             }
             let Some(plan) = self.plan(command) else { continue };
             let answer = matches!(command, Command::MainAnswer | Command::OtherAnswer);
+            let shown = matches!(plan.act, Some(DeskAction::Menu(menu)) if self.menu == Some(menu));
             let mut entry = Entry::command(command, &plan, run(Self::choose, command))
+                .shown(shown)
                 .blocked(held.filter(|_| !answer));
             let key = match command {
                 Command::Outline if self.graph => Command::OtherView,
@@ -221,7 +223,7 @@ impl Desk {
         self.offer_tabs(area, held, &mut entries, cx);
         self.offer_choices(held, &mut entries, cx);
         entries.extend(settings::offers(cx));
-        let open = view.clone();
+        let (open, menu) = (view.clone(), view.clone());
         Contents {
             entries,
             trees: self.trees(),
@@ -232,6 +234,17 @@ impl Desk {
                 });
             }),
             held,
+            close_menus: Rc::new(move |w, cx| {
+                let _ = menu.update(cx, |s, cx| s.close_menu(false, w, cx));
+            }),
+        }
+    }
+
+    /// Closes Filters or Sort. The tree gets the focus if one of them, or the `other` menu, was open.
+    pub(crate) fn close_menu(&mut self, other: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() || other {
+            self.focus.focus(w, cx);
+            cx.notify();
         }
     }
 
@@ -242,8 +255,8 @@ impl Desk {
         };
         match command {
             // These have a use in Help or Next tasks.
-            Command::Help | Command::Leave | Command::ShowTask | Command::Refresh => {}
-            Command::NextTasks => self.help = false,
+            Command::Help | Command::Leave | Command::Refresh => {}
+            Command::NextTasks | Command::ShowTask => self.help = false,
             _ if self.editor.is_none() => self.show_tree(),
             _ => {}
         }
@@ -300,7 +313,8 @@ impl Desk {
         entries: &mut Vec<Entry>,
         cx: &mut Context<Self>,
     ) {
-        let mut add = |name: String,
+        let mut add = |id: String,
+                       name: String,
                        on: bool,
                        blocked: Option<&'static str>,
                        act: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
@@ -314,6 +328,7 @@ impl Desk {
             });
             entries.push(
                 Entry::new(Group::Filters, name, run)
+                    .id(id)
                     .on(on)
                     .quiet()
                     .blocked(held.or(blocked)),
@@ -326,7 +341,7 @@ impl Desk {
             let act = move |s: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
                 s.do_it(DeskAction::SortBy(by), w, cx)
             };
-            add(name, arrangement.sort.by == by, None, Rc::new(act));
+            add(String::new(), name, arrangement.sort.by == by, None, Rc::new(act));
         }
         let unsorted = arrangement.sort.by == SortBy::Provider;
         for (name, down) in narrowing::direction_names(arrangement.sort.by).into_iter().zip([false, true]) {
@@ -334,6 +349,7 @@ impl Desk {
                 s.do_it(DeskAction::SortDescending(down), w, cx)
             };
             add(
+                String::new(),
                 format!("Sort direction: {name}"),
                 !unsorted && arrangement.sort.descending == down,
                 unsorted.then_some("Choose what to sort by first."),
@@ -341,16 +357,18 @@ impl Desk {
             );
         }
         let unknown = self.page.me_unavailable();
-        for facet in Facet::ALL {
-            for offer in self.page.offers(facet) {
+        for (facet, offers) in self.page.offers() {
+            for offer in offers {
                 let on = arrangement.filters.has(facet, &offer.choice);
                 let blocked = unknown.filter(|_| offer.choice == Choice::Me && !on);
                 let name = narrowing::filter_name(facet, &offer.choice, &offer.name);
                 let choice = offer.choice;
+                // Two people can have the same name.
+                let id = format!("{choice:?}");
                 let act = move |s: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                     s.toggle_filter(facet, choice.clone(), cx)
                 };
-                add(name, on, blocked, Rc::new(act));
+                add(id, name, on, blocked, Rc::new(act));
             }
         }
     }

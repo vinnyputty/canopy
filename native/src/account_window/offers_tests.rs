@@ -3,7 +3,9 @@
 use super::{
     Action, Screen,
     harness::{App, OPENED, account},
+    workspace::Workspace,
 };
+use crate::desk::position::Position;
 use gpui_kit::TestAppContext;
 
 impl App {
@@ -110,4 +112,36 @@ fn a_view_of_an_open_root_reads_nothing(cx: &mut TestAppContext) {
     app.choose("meadow");
     assert_eq!(OPENED.take(), [""; 0]);
     assert_eq!(app.roots(), ["TEAM-10", "TEAM-20"]);
+}
+
+#[gpui_kit::test]
+fn accounts_that_look_alike_are_told_apart(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    // The same person and site, connected with another account.
+    app.update(|s, _, cx| {
+        let mut twin = account("alpha");
+        twin.id = "id-twin".into();
+        let tabs = vec![Position::filtered("TEAM-10".into(), String::new())];
+        s.store.put(&twin, Some(Workspace::sample(tabs, &[]))).unwrap();
+        s.book.entries[1] = twin;
+        cx.notify();
+    });
+    app.shown();
+    let found = app.find("offline alpha");
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].replace(", on", ""), found[1]);
+    app.press("down");
+    app.update(|_, _, cx| cx.notify());
+    app.press("enter");
+    assert_eq!(app.update(|s, _, _| s.selected), Some(1));
+
+    app.act(Action::Tasks);
+    app.shown();
+    let found = app.find("team-10 lantern");
+    assert!(found.len() == 2 && found[0] == found[1], "{found:?}");
+    app.press("down");
+    app.update(|_, _, cx| cx.notify());
+    app.press("enter");
+    assert_eq!(app.place().unwrap(), ("TEAM-10".into(), "TEAM-11".into()));
+    assert_eq!(app.update(|s, _, _| s.selected), Some(1));
 }

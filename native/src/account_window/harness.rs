@@ -225,6 +225,9 @@ impl Accounts {
         self.act(super::Action::Resume, w, cx);
         assert!(self.tree.is_none());
     }
+    pub fn unpin_for_test(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.act(super::Action::Unpin(ix), w, cx);
+    }
     pub fn last_only_this_session(&mut self) {
         self.book.entries[0].temporary = true;
     }
@@ -305,7 +308,7 @@ impl App {
         app
     }
     pub fn act_unpin(&mut self, ix: usize) {
-        self.act(super::Action::Unpin(ix));
+        self.update(|s, w, cx| s.unpin_for_test(ix, w, cx));
     }
     pub fn open_tabs(&mut self) {
         self.act(super::Action::Resume);
