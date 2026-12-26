@@ -550,11 +550,28 @@ Descriptions use plain text, including the readable text from formatted content.
 
 ## Choose the next issue
 
-Choose **Next tasks** or press N from Outline or Graph. The list includes unfinished parents and descendants in tree order, even inside folded branches or outside the current search. Linked issues supply blocker evidence. To see a linked issue as a task, open its own root.
+Choose **Next tasks** or press N from Outline or Graph. The list includes unfinished parents and descendants in tree order, even inside folded branches or outside the current search. To see a linked issue as a task, open its own root.
+
+Each row also says what blocks the issue, from its links:
+
+| What a row says                                  | What it means                                                                                 |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `Blocked by TEAM-7`                              | TEAM-7 has to be finished first, and it isn’t yet. If there are more, all of them are listed. |
+| `Blocked by TEAM-7, maybe others`                | The same, but part of the tree or a linked issue couldn’t be read, so there may be more.      |
+| `Blocked by TEAM-7. Check “is caused by” TEAM-9` | TEAM-7 has to be finished first, and TEAM-9 may block this issue too.                         |
+| `Blockers unknown. Check “is caused by” TEAM-9`  | Canopy can’t tell whether TEAM-9 blocks this issue. Open the issue to decide.                 |
+| `Blockers unknown`                               | Part of the tree or a linked issue couldn’t be read.                                          |
+| `No known blockers`                              | Nothing unfinished blocks this issue, as far as Canopy could read.                            |
+
+`Check` shows the name of a link and the issue it leads to. You see it when Canopy doesn’t know the name of the link, when it couldn’t read whether that issue is finished, or when it couldn’t read the link again in the last update. It can also end with `maybe others`.
+
+Jira sites choose the names of their links. Canopy takes “is blocked by”, “blocked by” and “depends on” as a blocker. It skips “blocks”, “is depended on by”, “relates to”, “is related to”, “duplicates”, “is duplicated by”, “clones” and “is cloned by”. A link with any other name gets a `Check`, unless the issue it leads to is finished.
+
+Jira may leave out a link to an issue you aren’t allowed to see without saying so. Canopy can’t warn you about those.
 
 Use Up and Down to select a task. Enter or a click opens its details in Outline, clears the current root’s search and expands the path to that issue. The issue shows even if a filter or **Hide done** would hide it. Escape returns to your previous view with its search, folds, selection and scroll position intact. **Reset filters** or R clears just the current root’s search, filters and **Hide done**. It keeps the sort and the folds, except folds that hide the selected issue.
 
-“No unfinished issues” means the loaded root has no remaining tasks. An incomplete read shows a warning and omits issues with unknown completion. “Blockers unknown” means the available data can’t establish whether a blocker is active. A failed refresh keeps the previous list and shows a warning. If a refresh removes the selected task, use the arrow keys to choose another.
+“No unfinished issues” means the loaded root has no remaining tasks. An incomplete read shows a warning and omits issues with unknown completion. A failed refresh keeps the previous list and shows a warning. If a refresh removes the selected task, use the arrow keys to choose another.
 
 See the [workspace and triage decisions](workspace.md) for what carries over from Electron and what stays there for now.
 
