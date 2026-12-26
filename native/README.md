@@ -92,6 +92,19 @@ If nothing matches, Canopy says whether the search, the filters or **Hide done**
 
 If a filter or **Hide done** hides the issue you selected, Canopy says so and turns editing off until you select another one. Take the filter away and the issue is selected again.
 
+### See what is open in a folded branch
+
+In Outline, fold an issue to see how many issues under it are still open.
+
+| On a folded row | What it means                                                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `3 open`        | Three issues under it aren’t finished. All levels count, not just the first.                                         |
+| `0 open`        | Everything under it is finished.                                                                                     |
+| `3+ open`       | At least three. Canopy couldn’t read everything under this row, or the tree has more than the 1,000 issues it shows. |
+| `? open`        | Canopy found nothing open, but couldn’t read everything under this row.                                              |
+
+The issue itself and linked issues don’t count. **Hide done** doesn’t change the number. While you search or filter, all branches are unfolded, so no row has one. A row that is too narrow for its title and the number leaves the number out. Graph doesn’t show it. Jira doesn’t say when it leaves out issues you aren’t allowed to see, so those are missing from the number.
+
 ### Return to a root
 
 Choose **Roots** above a tree, or press B.

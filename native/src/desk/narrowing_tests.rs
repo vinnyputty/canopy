@@ -5,6 +5,8 @@ use crate::{
         Arrangement, Choice, Completeness, Connection, Facet, Identity, Issue, Link, Page, Project,
         Provider, SortBy,
     },
+    painted,
+    settings::{self, TextSize},
 };
 use gpui_kit::{
     AppContext, Bounds, Pixels, TestAppContext, VisualTestContext, base, point,
@@ -429,6 +431,152 @@ fn the_count_is_of_issues_whatever_is_folded_or_linked(cx: &mut TestAppContext) 
     app.v.simulate_input("berth");
     // Berth plan and its linked issue, and Reserve because of its linked issue.
     app.screen().get("Label", "2 matches in 7 issues");
+}
+
+#[gpui_kit::test]
+fn a_folded_row_says_how_many_issues_under_it_are_open(cx: &mut TestAppContext) {
+    let mut app = harbor_app(cx);
+    let row = |app: &mut App, key: &str| {
+        let screen = app.screen();
+        let rows = screen.with_role("TreeItem");
+        rows.into_iter().find(|row| row.starts_with(key)).unwrap().to_owned()
+    };
+    let parts = |app: &mut App, id| app.desk(|desk, _, _| desk.columns.borrow()[&id].clone());
+    const LANTERN: &str = "TEAM-14 Lantern Done";
+    assert_eq!(row(&mut app, "TEAM-14"), LANTERN);
+    let unfolded = parts(&mut app, 14);
+
+    app.press("end up up left");
+    assert_eq!(row(&mut app, "TEAM-14"), format!("{LANTERN}, 1 open under it"));
+    let folded = parts(&mut app, 14);
+    assert_eq!(folded.len(), unfolded.len() + 1);
+    let [title, count, status] = &folded[folded.len() - 3..] else { panic!() };
+    assert!(count.size.width > px(0.));
+    assert!(title.right() <= count.left() && count.right() <= status.left());
+    assert_eq!(status, unfolded.last().unwrap());
+
+    // Hide done leaves the count alone. A search shows everything under the row.
+    app.press("d");
+    assert_eq!(row(&mut app, "TEAM-14"), format!("{LANTERN}, 1 open under it"));
+    app.press("d /");
+    app.v.simulate_input("lamp");
+    assert_eq!(row(&mut app, "TEAM-14"), LANTERN);
+    app.press("secondary-a backspace escape");
+
+    answer(|rows| rows[5]["done"] = json!(true));
+    app.refresh_tree();
+    assert_eq!(row(&mut app, "TEAM-14"), format!("{LANTERN}, 0 open under it"));
+    // Now Hide done leaves nothing to show under the row.
+    answer(|rows| (rows[4]["done"], rows[5]["done"]) = (json!(false), json!(true)));
+    app.refresh_tree();
+    app.press("d");
+    assert_eq!(row(&mut app, "TEAM-14"), format!("{LANTERN}, 0 open under it"));
+    app.press("d");
+    answer(|rows| {
+        rows[5]["done"] = json!(true);
+        rows[5]["childrenIncomplete"] = json!(true);
+    });
+    app.refresh_tree();
+    assert_eq!(row(&mut app, "TEAM-14"), format!("{LANTERN}, unknown how many are open under it"));
+    app.press("home left");
+    assert_eq!(
+        row(&mut app, "TEAM-10"),
+        "TEAM-10 Harbor release In Progress, at least 3 open under it"
+    );
+
+    // A linked issue isn't under the row.
+    let link = |rows: &mut Vec<Value>| {
+        rows[6]["links"] = json!([{"id": "900", "key": "FAR-1", "title": "Berth far away",
+            "label": "blocks", "direction": "outward", "done": false}]);
+    };
+    answer(link);
+    app.refresh_tree();
+    app.press("right end up left");
+    assert_eq!(row(&mut app, "TEAM-16"), "TEAM-16 Crew notes To Do");
+    answer(move |rows| {
+        link(rows);
+        rows[6]["childrenIncomplete"] = json!(true);
+    });
+    app.refresh_tree();
+    let said = row(&mut app, "TEAM-16");
+    assert!(said.ends_with(", unknown how many are open under it"), "{said}");
+}
+
+/// A deep row in a narrow window has no room for both.
+#[test]
+fn an_open_count_is_drawn_whole_or_gives_way_to_the_title() {
+    painted::run(|cx| {
+        let mut app = harbor_app(cx);
+        answer(|rows| {
+            for n in 20..30 {
+                let mut row = rows[6].clone();
+                (row["id"], row["key"]) = (json!(n.to_string()), json!(format!("TEAM-{n}")));
+                row["parent"] = json!(format!("TEAM-{}", if n == 20 { 16 } else { n - 1 }));
+                row["title"] = json!("Collect the rosters of every crew and pin them up");
+                rows.push(row);
+            }
+        });
+        app.refresh_tree();
+        app.v.update(|_, cx| settings::change(cx, |c| c.text = TextSize::Large));
+        app.press("end up");
+        // The width of the title, and how many marks the number is drawn with. Fonts differ in that:
+        // a Mac also records the space.
+        let drawn = |app: &mut App, width: f32| {
+            app.v.simulate_resize(size(px(width), px(1200.)));
+            app.screen();
+            let parts = app.desk(|desk, _, _| desk.columns.borrow()[&28].clone());
+            let (title, number, status) = match parts[..] {
+                [_, _, title, status] => (title, None, status),
+                [_, _, title, number, status] => (title, Some(number), status),
+                _ => panic!("{parts:?} at {width}"),
+            };
+            let window = app.v.update(|w, _| w.window_handle());
+            let frame = painted::frame(window, &mut app.v, None);
+            let slack = px(2.);
+            let between = |mark: &&painted::Mark| {
+                let line = status.top()..status.bottom();
+                line.contains(&mark.seen.center().y)
+                    && mark.seen.right() > title.right() + slack
+                    && mark.seen.left() < status.left() - slack
+            };
+            let marks: Vec<_> = frame.visible().filter(between).collect();
+            let seen = marks.iter().map(|mark| format!("\n  {:?}, seen {:?}", mark.whole, mark.seen));
+            let seen = format!(
+                "at {width}\n  title {title:?}\n  number {number:?}\n  status {status:?}\nmarks between them:{}",
+                seen.collect::<String>()
+            );
+            let place = number.unwrap_or_default();
+            if number.is_some() {
+                assert!(title.right() <= place.left() && place.right() <= status.left(), "overlap {seen}");
+            }
+            for mark in &marks {
+                assert!(mark.whole == mark.seen, "cut {seen}");
+                let inside = place.left() - slack <= mark.seen.left() && mark.seen.right() <= place.right() + slack;
+                assert!(inside, "outside the number {seen}");
+            }
+            (title.size.width, marks.len(), seen)
+        };
+        let (alone, ..) = drawn(&mut app, 640.);
+        app.press("left");
+        let (title, marks, seen) = drawn(&mut app, 640.);
+        assert_eq!((title, marks), (alone, 0), "{seen}");
+        let (_, all, seen) = drawn(&mut app, 1000.);
+        assert!(all >= "1open".len(), "{all} marks {seen}");
+        let mut before = 0;
+        for width in (640..=1000).step_by(9) {
+            let (title, marks, seen) = drawn(&mut app, width as f32);
+            assert!(marks == before || (before, marks) == (0, all), "{marks} marks after {before}, {all} in all, {seen}");
+            assert!(marks == 0 || title >= px(120.), "too little title {seen}");
+            before = marks;
+        }
+    });
+}
+
+#[test]
+fn an_open_count_never_looks_complete_when_it_is_not() {
+    let shown = |open, whole| super::super::open_note((open, whole)).0;
+    assert_eq!([(3, true), (0, true)].map(|(n, whole)| shown(n, whole)), ["3 open", "0 open"]);
+    assert_eq!([(3, false), (0, false)].map(|(n, whole)| shown(n, whole)), ["3+ open", "? open"]);
 }
 
 #[gpui_kit::test]

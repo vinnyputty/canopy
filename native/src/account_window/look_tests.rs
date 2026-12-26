@@ -227,6 +227,9 @@ fn partial_tour(see: impl Fn(&mut App, &str)) {
             see(&mut app, &format!("{name}-tasks"));
             app.press("escape");
         }
+        app.press("home down left");
+        see(&mut app, "partial-folded");
+        app.press("right");
         app.press("home down down down down down enter");
         see(&mut app, "partial-details");
         app.press("g");

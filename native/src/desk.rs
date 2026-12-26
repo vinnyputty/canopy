@@ -167,6 +167,15 @@ fn graph_rows(rows: &[Row]) -> (HashMap<Id, f32>, f32) {
 fn text(t: impl Into<SharedString>, c: u32, s: f32) -> Div {
     div().text_color(rgb(c)).text_size(u(s)).child(t.into())
 }
+/// What a folded row says about the open issues it hides, to see and to hear. The number is all of
+/// them only if `whole`.
+fn open_note((open, whole): (usize, bool)) -> (String, String) {
+    match (open, whole) {
+        (_, true) => (format!("{open} open"), format!("{open} open under it")),
+        (0, false) => ("? open".into(), "unknown how many are open under it".into()),
+        (_, false) => (format!("{open}+ open"), format!("at least {open} open under it")),
+    }
+}
 /// Where the row that was at `top` is after `page` took in `fresh`.
 fn keep_place(page: &mut Page, fresh: &Page, top: ListOffset) -> ListOffset {
     match page.refresh_keeping(fresh, top.item_ix) {
@@ -955,7 +964,7 @@ impl Desk {
         let to = if on { at - by } else { at + by };
         body.set_offset(point(px(0.), to.clamp(end, px(0.))));
     }
-    fn row(&self, ix: usize, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, ix: usize, wide: bool, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         let l = look(cx);
         let r = self.rows[ix];
         let n = r.id;
@@ -967,6 +976,13 @@ impl Desk {
             Some(gap) => format!("{gap} · {}", i.title),
             None => i.title.clone(),
         };
+        let folded = !self.page.is_narrowed() && self.page.folded.contains(&n);
+        let under = folded.then(|| self.page.open_under(n)).flatten().map(open_note);
+        let indent = 9. + r.depth.min(10) as f32 * 19.;
+        let key = if self.trial.connected() { 148. } else { 50. };
+        // Fold, status and gaps take 138. The title needs 120 of the rest, and the number 62.
+        let room = f32::from(w.viewport_size().width) / l.scale() - indent - key;
+        let fits = room >= 138. + 120. + 62.;
         let col = if link { l.link } else { l.ink };
         let line = div();
         #[cfg(test)]
@@ -980,11 +996,12 @@ impl Desk {
             .id(("row", n))
             .role(Role::TreeItem)
             .aria_label(format!(
-                "{} {} {}{}",
+                "{} {} {}{}{}",
                 i.key,
                 title,
                 i.status,
-                r.relation.map_or(String::new(), |r| format!(" {r}"))
+                r.relation.map_or(String::new(), |r| format!(" {r}")),
+                under.as_ref().map_or(String::new(), |(_, aloud)| format!(", {aloud}"))
             ))
             .aria_level(r.depth + 1)
             .aria_selected(active)
@@ -995,7 +1012,7 @@ impl Desk {
             .min_h(px(l.row()))
             .flex()
             .items_center()
-            .pl(u(9. + r.depth.min(10) as f32 * 19.))
+            .pl(u(indent))
             .pr(u(10.))
             .border_l_2()
             .border_color(rgb(if active { l.accent } else { l.bg }))
@@ -1033,7 +1050,7 @@ impl Desk {
         }
         line = line.child(
             text(i.key.clone(), if link { l.link } else { l.soft }, 12.)
-                .w(u(if self.trial.connected() { 148. } else { 50. }))
+                .w(u(key))
                 .flex_none()
                 .mr(u(8.))
                 .when(!open, |d| d.truncate()),
@@ -1053,6 +1070,11 @@ impl Desk {
                     .min_w_0()
                     // An open row has room for all of a long title.
                     .when(!open, |d| d.truncate()),
+            )
+            .children(
+                under
+                    .filter(|_| fits)
+                    .map(|(shown, _)| text(shown, l.soft, 12.).flex_none().mx(u(10.))),
             )
             .child(
                 self.btn_over(
@@ -1451,8 +1473,8 @@ impl Render for Desk {
                     .min_h_0()
                     .w_full()
                     .child(
-                        list(self.list.clone(), move |i, _, cx| {
-                            v.update(cx, |s, cx| s.row(i, wide, cx))
+                        list(self.list.clone(), move |i, w, cx| {
+                            v.update(cx, |s, cx| s.row(i, wide, w, cx))
                         })
                         .size_full(),
                     ),

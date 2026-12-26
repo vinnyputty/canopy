@@ -115,6 +115,40 @@ fn the_marked_tree_has_every_mark() {
     assert!(!page.has_more() && many.has_more());
 }
 
+#[test]
+fn an_open_count_says_whether_it_is_all_of_them() {
+    let [page, _] = marked();
+    let under = |page: &Page, n: Id| page.open_under(1000 + n);
+    // Issue 2 lacks a child, the children of 3 weren't read, and those of 7 were refused.
+    assert_eq!(under(&page, 1), Some((6, false)));
+    assert_eq!(under(&page, 2), Some((2, false)));
+    assert_eq!([3, 4, 7].map(|n| under(&page, n)), [Some((0, false)), None, Some((0, false))]);
+
+    let mut short = Hub::tree(&[(1, &[2])]);
+    short.counts.insert(1, Some(2));
+    assert_eq!(under(&short.load().unwrap(), 1), Some((1, false)));
+
+    let mut hub = Hub::tree(&[(1, &[2, 3]), (2, &[4, 5]), (4, &[6])]);
+    hub.comments.insert(6, 1);
+    hub.errors.insert("/6/comments".into(), DENIED);
+    let page = hub.load().unwrap();
+    // Comments that couldn't be read don't change how many are open.
+    assert_eq!([1, 2, 4, 6].map(|n| under(&page, n)), [Some((5, true)), Some((3, true)), Some((1, true)), None]);
+    let done = |n: Id, done| {
+        let identity = page.issue(1000 + n).identity;
+        page.with_issue(&identity, |issue| issue.done = done).unwrap()
+    };
+    // What is under a finished issue still counts.
+    assert_eq!(under(&done(4, Some(true)), 1), Some((4, true)));
+    assert_eq!(under(&done(6, Some(true)), 4), Some((0, true)));
+    assert_eq!(under(&done(6, None), 4), Some((0, false)));
+    assert_eq!(under(&done(6, None), 1), Some((4, false)));
+    assert_eq!(under(&done(2, None), 2), Some((3, true)));
+
+    let mut large = Hub::wide(MOST_ISSUES as u64 + 1, 100);
+    assert_eq!(under(&large.load().unwrap(), 1), Some((MOST_ISSUES - 1, false)));
+}
+
 fn numbers(page: &Page) -> Vec<Id> {
     let rows = page.rows().into_iter().filter(|row| row.relation.is_none());
     rows.map(|row| row.id - 1000).collect()
