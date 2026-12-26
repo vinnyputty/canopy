@@ -1057,6 +1057,28 @@ impl Page {
         }
     }
 
+    /// How many issues under this one are open, at every level, and whether that is all of them.
+    /// `None` if it has none.
+    pub fn open_under(&self, id: Id) -> Option<(usize, bool)> {
+        let mut whole = !self.data.issues.get(&id)?.children_unknown;
+        let mut stack = self.data.children_of(id).to_vec();
+        if whole && stack.is_empty() {
+            return None;
+        }
+        let mut open = 0;
+        let mut seen = BTreeSet::from([id]);
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let issue = &self.data.issues[&id];
+            open += usize::from(issue.done == Some(false));
+            whole &= issue.done.is_some() && !issue.children_unknown;
+            stack.extend(self.data.children_of(id));
+        }
+        Some((open, whole))
+    }
+
     fn matches_query(&self, n: Id, query: &str) -> bool {
         if let Some(text) = self.data.search_text.get(&n) {
             return text.contains(query);
@@ -1508,6 +1530,7 @@ mod tests {
         assert_eq!(p.root, 5);
         assert_eq!(p.navigate(6).unwrap().root, 5);
         assert_eq!(ids(&p), [5, 1, 6]);
+        assert_eq!(p.open_under(5), Some((2, true)));
     }
     #[test]
     fn overlapping_pages_merge_and_reject_conflicts() {
