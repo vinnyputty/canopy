@@ -81,11 +81,7 @@ impl Desk {
         if let Some(priority) = issue.priority {
             owner.push_str(&format!("   ·   {priority} priority"));
         }
-        let evidence = if self.trial.is_live() && self.trial.provider() == Provider::Jira {
-            "Check Jira link labels for blockers".to_string()
-        } else {
-            self.page.blockers(id)
-        };
+        let evidence = self.page.blockers(id);
         let label = format!(
             "{} {}. {}. {}. {}. {}",
             issue.key, issue.title, path, issue.status, owner, evidence
@@ -112,10 +108,9 @@ impl Desk {
             .when(active, |d| d.aria_active_descendant())
             .flex()
             .flex_col()
-            .justify_center()
-            .h(u(match l.spacing {
-                Spacing::Compact => 66.,
-                Spacing::Comfortable => 78.,
+            .py(u(match l.spacing {
+                Spacing::Compact => 3.,
+                Spacing::Comfortable => 9.,
             }))
             .px(u(18.))
             .border_l_2()
@@ -149,9 +144,10 @@ impl Desk {
             )
             .child(
                 bar()
+                    .items_start()
                     .child(text(owner, l.soft, 12.).truncate())
                     .child(text("·", l.soft, 12.))
-                    .child(text(evidence, accent, 12.).truncate()),
+                    .child(text(evidence, accent, 12.).flex_1().min_w(u(240.))),
             )
             .into_any_element()
     }
@@ -357,6 +353,86 @@ mod tests {
         v.simulate_keystrokes("down");
         assert_ne!(focused(&mut v), selected);
         assert_eq!(scroll(&mut v, 0.), before);
+    }
+    #[cfg(feature = "pilot")]
+    #[gpui_kit::test]
+    fn each_jira_issue_names_what_blocks_it(cx: &mut TestAppContext) {
+        use crate::account_window::harness::App;
+        use serde_json::{Value, json};
+        let (open, done, unknown) = (json!(false), json!(true), json!(null));
+        let cases = [
+            (vec![], "No known blockers"),
+            (vec![(1, "inward", "is blocked by", &open)], "Blocked by FAR-1"),
+            (vec![(2, "inward", "is blocked by", &done)], "No known blockers"),
+            (
+                vec![(3, "inward", "is blocked by", &unknown)],
+                "Blockers unknown. Check “is blocked by” FAR-3",
+            ),
+            (vec![(1, "outward", "blocks", &open)], "No known blockers"),
+            (
+                vec![(1, "inward", "is caused by", &open), (4, "outward", "needs", &open)],
+                "Blockers unknown. Check “is caused by” FAR-1, “needs” FAR-4",
+            ),
+            (
+                vec![
+                    (1, "inward", "is caused by", &open),
+                    (4, "inward", "is blocked by", &open),
+                    (4, "outward", "depends on", &open),
+                    (5, "outward", "depends on", &open),
+                    (5, "outward", "needs", &open),
+                ],
+                "Blocked by FAR-4, FAR-5. Check “is caused by” FAR-1",
+            ),
+            (
+                vec![
+                    (1, "inward", "is linked with", &open),
+                    (1, "outward", "is linked with", &open),
+                    (3, "outward", "depends on", &unknown),
+                ],
+                "Blockers unknown. Check “is linked with” FAR-1, “depends on” FAR-3",
+            ),
+        ].map(|(links, said)| {
+            let links = links.into_iter().map(|(far, direction, label, done)| json!({
+                "id": (900 + far).to_string(), "key": format!("FAR-{far}"), "title": "Far",
+                "direction": direction, "label": label, "done": done,
+            }));
+            (Value::Array(links.collect()), said)
+        });
+        let expected = cases.each_ref().map(|(_, said)| *said);
+        let mut app = App::answered(
+            cx,
+            Box::new(move |_, root, rows| {
+                if root != "TEAM-10" {
+                    return Ok(());
+                }
+                let row = rows[0].clone();
+                *rows = (10..).zip(&cases).map(|(n, (links, _))| {
+                    let mut row = row.clone();
+                    (row["id"], row["key"]) = (json!(n.to_string()), json!(format!("TEAM-{n}")));
+                    row["parent"] = json!((n > 10).then_some("TEAM-10"));
+                    row["who"] = json!("Aleksandra Wiśniewska-Kowalczyk-Brzęczyszczykiewicz the harbor master of the north");
+                    row["links"] = links.clone();
+                    row
+                }).collect();
+                Ok(())
+            }),
+        );
+        app.v.simulate_resize(size(px(1000.), px(1000.)));
+        let screen = app.press("n");
+        let mut said = screen.with_role("ListBoxOption");
+        said.sort();
+        let evidence = |row: &&str| row.splitn(5, ". ").nth(4).unwrap().to_owned();
+        assert_eq!(said.iter().map(evidence).collect::<Vec<_>>(), expected);
+
+        // Beside a long name, a long text goes on in the next line.
+        app.v.simulate_resize(size(px(640.), px(1200.)));
+        app.shown();
+        let height = |app: &mut App, ix| {
+            app.desk(|desk, _, _| desk.tasks.as_ref().unwrap().list.bounds_for_item(ix).unwrap().size.height)
+        };
+        assert_eq!(height(&mut app, 0), px(78.));
+        let last = height(&mut app, expected.len() - 1);
+        assert!(last > px(90.) && last < px(130.), "{last}");
     }
     #[gpui_kit::test]
     fn refreshing_preserves_only_the_same_task(cx: &mut TestAppContext) {

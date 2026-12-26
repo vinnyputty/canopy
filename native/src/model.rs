@@ -252,6 +252,24 @@ pub struct Link {
     pub target: Result<Identity, &'static str>,
     pub label: &'static str,
 }
+/// The words of a link's label, without the arrow of a Jira link.
+fn wording(label: &str) -> &str {
+    label.trim_start_matches(['←', '→']).trim()
+}
+/// Whether a link leads to an issue that blocks the one it belongs to. Jira sites name their own
+/// links, so `None` means that the words don't say. Canopy Electron keeps the same names in `linkKind`
+/// and `issueRelationships`. “Related” without an arrow is GitHub's own.
+fn is_blocker(label: &str) -> Option<bool> {
+    if label == "Related" {
+        return Some(false);
+    }
+    match wording(label).to_lowercase().as_str() {
+        "blocked by" | "is blocked by" | "depends on" => Some(true),
+        "blocks" | "is depended on by" | "is dependend on by" | "relates to" | "is related to"
+        | "duplicates" | "is duplicated by" | "clones" | "is cloned by" => Some(false),
+        _ => None,
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Completeness {
     Complete,
@@ -268,6 +286,8 @@ struct Data {
     previews: BTreeMap<Identity, Issue>,
     /// Issues whose links could not all be read.
     unread: BTreeSet<Id>,
+    /// Links from an earlier read, for issues whose links could not all be read since.
+    carried: BTreeSet<Id>,
     completeness: Completeness,
     /// The provider has more issues than are here.
     more: bool,
@@ -483,6 +503,7 @@ impl Page {
             targets: BTreeMap::new(),
             previews: BTreeMap::new(),
             unread: BTreeSet::new(),
+            carried: BTreeSet::new(),
             completeness,
             more: false,
         };
@@ -721,6 +742,8 @@ impl Page {
         data.links.clear();
         data.targets.clear();
         Self::install_links(data, &links, &BTreeSet::new())?;
+        // Handles follow the order of `links`.
+        data.carried = data.targets.keys().skip(read).copied().collect();
         Ok(self)
     }
 
@@ -1034,26 +1057,51 @@ impl Page {
         }
     }
 
+    /// What the links of an issue say about what blocks it, for its row in Next tasks.
     pub fn blockers(&self, id: Id) -> String {
         let mut active = Vec::new();
-        let mut unknown = self.completeness() != Completeness::Complete;
+        let mut check = Vec::new();
+        let mut others = self.completeness() != Completeness::Complete;
         for (row, label) in self.links_for(id) {
-            if label != "Blocked by" {
+            let blocker = is_blocker(label);
+            if blocker == Some(false) {
                 continue;
             }
-            let target = self.issue(row);
+            let target = match self.destination(row) {
+                Ok(id) => self.data.issues.get(&id),
+                Err(_) => self.linked_preview(row),
+            };
+            let Some(target) = target else {
+                others = true;
+                continue;
+            };
+            let key = target.key.as_str();
+            // A link that couldn't be read again may be gone.
+            let certain = blocker.is_some() && !self.data.carried.contains(&row);
             match target.done {
-                Some(false) => active.push(target.key),
                 Some(true) => {}
-                None => unknown = true,
+                Some(false) if certain => {
+                    if !active.contains(&key) {
+                        active.push(key);
+                    }
+                }
+                _ => {
+                    if !check.contains(&(wording(label), key)) {
+                        check.push((wording(label), key));
+                    }
+                }
             }
         }
-        if !active.is_empty() {
-            format!("Blocked by {}", active.join(", "))
-        } else if unknown {
-            "Blockers unknown".into()
-        } else {
-            "No known blockers".into()
+        check.retain(|(_, key)| !active.contains(key));
+        let check: Vec<_> = check.iter().map(|(name, key)| format!("“{name}” {key}")).collect();
+        let (active, check) = (active.join(", "), check.join(", "));
+        let maybe = if others { ", maybe others" } else { "" };
+        match (active.is_empty(), check.is_empty()) {
+            (false, true) => format!("Blocked by {active}{maybe}"),
+            (false, false) => format!("Blocked by {active}{maybe}. Check {check}"),
+            (true, false) => format!("Blockers unknown. Check {check}{maybe}"),
+            (true, true) if others => "Blockers unknown".into(),
+            (true, true) => "No known blockers".into(),
         }
     }
 
@@ -1879,8 +1927,15 @@ mod task_tests {
         };
         let partial = Completeness::Partial { next_cursor: None };
         let incomplete = load(&issues, &links, partial);
-        assert_eq!(incomplete.blockers(419), "Blocked by #514");
+        assert_eq!(incomplete.blockers(419), "Blocked by #514, maybe others");
         assert_eq!(incomplete.blockers(402), "Blockers unknown");
+        let unreachable = load(&issues, &links, Completeness::Complete);
+        assert_eq!(unreachable.blockers(419), "Blocked by #514, maybe others");
+        issues.iter_mut().find(|i| i.id == 514).unwrap().done = None;
+        assert_eq!(
+            load(&issues, &links, partial).blockers(419),
+            "Blockers unknown. Check “Blocked by” #514, maybe others"
+        );
         issues.iter_mut().find(|i| i.id == 514).unwrap().done = Some(true);
         assert_eq!(
             load(&issues, &links, Completeness::Complete).blockers(419),
@@ -1894,5 +1949,87 @@ mod task_tests {
         let unknown = load(&issues, &links, partial);
         assert!(!unknown.tasks().contains(&419));
         assert!(unknown.tasks().contains(&423));
+    }
+    #[test]
+    fn the_words_of_a_link_say_whether_it_blocks() {
+        let words = |label, done| {
+            let mut issues = ALL.to_vec();
+            let target = issues.iter_mut().find(|i| i.id == 514).unwrap();
+            target.done = done;
+            let target = Ok(target.identity.clone());
+            let link = Link { from: 419, target, label };
+            Page::from_issues(&issues, &[link], Completeness::Complete, 419)
+                .unwrap()
+                .blockers(419)
+        };
+        for label in ["Blocked by", "← is blocked by", "→ Depends On ", "← depends on"] {
+            assert_eq!(words(label, Some(false)), "Blocked by #514", "{label}");
+            assert_eq!(words(label, Some(true)), "No known blockers", "{label}");
+            let name = label.trim_matches(['←', '→', ' ']);
+            let check = format!("Blockers unknown. Check “{name}” #514");
+            assert_eq!(words(label, None), check);
+        }
+        for label in [
+            "Blocks",
+            "→ blocks",
+            "← is depended on by",
+            "← is dependend on by",
+            "Related",
+            "→ relates to",
+            "← is related to",
+            "→ duplicates",
+            "← is duplicated by",
+            "→ clones",
+            "← is cloned by",
+        ] {
+            for done in [Some(false), Some(true), None] {
+                assert_eq!(words(label, done), "No known blockers", "{label}");
+            }
+        }
+        for (label, shown) in [
+            ("← is caused by", "is caused by"),
+            ("→ wird blockiert durch", "wird blockiert durch"),
+            ("→ blocks release of", "blocks release of"),
+            ("← related", "related"),
+        ] {
+            let check = format!("Blockers unknown. Check “{shown}” #514");
+            assert_eq!(words(label, Some(false)), check);
+            assert_eq!(words(label, Some(true)), "No known blockers", "{label}");
+            assert_eq!(words(label, None), check);
+        }
+    }
+    #[cfg(feature = "pilot")]
+    #[test]
+    fn a_blocker_that_was_not_read_again_is_only_worth_a_check() {
+        let mut issues = ALL.to_vec();
+        for issue in &mut issues {
+            if [417, 423].contains(&issue.id) {
+                issue.done = Some(false);
+            }
+        }
+        let blocker = |id| Link {
+            from: 419,
+            target: Ok(issues.iter().find(|i| i.id == id).unwrap().identity.clone()),
+            label: "← is blocked by",
+        };
+        let read = |links: &[Link], unread: &[Id]| {
+            Page::from_issues(&issues, &[], Completeness::Complete, 419)
+                .unwrap()
+                .with_live_links(links, vec![], !unread.is_empty())
+                .unwrap()
+                .with_unread_links(unread.iter().copied().collect())
+        };
+        let before = read(&[blocker(417), blocker(423)], &[]);
+        assert_eq!(before.blockers(419), "Blocked by #417, #423");
+        let mut page = before;
+        for _ in 0..2 {
+            page = read(&[blocker(423)], &[419]).keeping_unread_links(&page).unwrap();
+            assert_eq!(
+                page.blockers(419),
+                "Blocked by #423, maybe others. Check “is blocked by” #417"
+            );
+        }
+        page = read(&[blocker(417)], &[]).keeping_unread_links(&page).unwrap();
+        assert_eq!(page.blockers(419), "Blocked by #417");
     }
 }
